@@ -1,0 +1,88 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QtQml/qqmlregistration.h>
+
+class AppSettings : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(bool chatPanelVisible READ chatPanelVisible WRITE setChatPanelVisible NOTIFY chatPanelVisibleChanged)
+    Q_PROPERTY(bool libraryPanelVisible READ libraryPanelVisible WRITE setLibraryPanelVisible NOTIFY libraryPanelVisibleChanged)
+    Q_PROPERTY(double defaultPlaybackSpeed READ defaultPlaybackSpeed WRITE setDefaultPlaybackSpeed NOTIFY defaultPlaybackSpeedChanged)
+    Q_PROPERTY(int seekStepSeconds READ seekStepSeconds WRITE setSeekStepSeconds NOTIFY seekStepSecondsChanged)
+    Q_PROPERTY(bool defaultFollowPdfZoom READ defaultFollowPdfZoom WRITE setDefaultFollowPdfZoom NOTIFY defaultFollowPdfZoomChanged)
+    Q_PROPERTY(bool defaultDarkBoard READ defaultDarkBoard WRITE setDefaultDarkBoard NOTIFY defaultDarkBoardChanged)
+    Q_PROPERTY(bool defaultVoiceBoost READ defaultVoiceBoost WRITE setDefaultVoiceBoost NOTIFY defaultVoiceBoostChanged)
+    Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
+    Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
+
+public:
+    explicit AppSettings(QObject *parent = nullptr);
+
+    bool chatPanelVisible() const { return m_chatPanelVisible; }
+    void setChatPanelVisible(bool visible);
+
+    bool libraryPanelVisible() const { return m_libraryPanelVisible; }
+    void setLibraryPanelVisible(bool visible);
+
+    double defaultPlaybackSpeed() const { return m_defaultPlaybackSpeed; }
+    void setDefaultPlaybackSpeed(double speed);
+
+    int seekStepSeconds() const { return m_seekStepSeconds; }
+    void setSeekStepSeconds(int seconds);
+
+    bool defaultFollowPdfZoom() const { return m_defaultFollowPdfZoom; }
+    void setDefaultFollowPdfZoom(bool follow);
+
+    bool defaultDarkBoard() const { return m_defaultDarkBoard; }
+    void setDefaultDarkBoard(bool dark);
+
+    bool defaultVoiceBoost() const { return m_defaultVoiceBoost; }
+    void setDefaultVoiceBoost(bool boost);
+
+    bool promptMissingPdf() const { return m_promptMissingPdf; }
+    void setPromptMissingPdf(bool prompt);
+
+    int rememberedPdfCount() const { return m_rememberedPdfCount; }
+
+    Q_INVOKABLE void refreshRememberedPdfCount();
+    Q_INVOKABLE void clearRememberedPdfs();
+    Q_INVOKABLE void resetToDefaults();
+
+    // Auto-resume & per-recording timestamped bookmarks
+    Q_INVOKABLE void saveResumePosition(const QString &zipPath, double positionSec, double durationSec);
+    Q_INVOKABLE double loadResumePosition(const QString &zipPath) const;
+    Q_INVOKABLE double loadResumeProgress(const QString &zipPath) const;
+    Q_INVOKABLE QVariantList loadBookmarks(const QString &zipPath) const;
+    Q_INVOKABLE QVariantList addBookmark(const QString &zipPath, double timeSec, const QString &label = QString());
+    Q_INVOKABLE QVariantList removeBookmark(const QString &zipPath, int index);
+
+signals:
+    void chatPanelVisibleChanged();
+    void libraryPanelVisibleChanged();
+    void defaultPlaybackSpeedChanged();
+    void seekStepSecondsChanged();
+    void defaultFollowPdfZoomChanged();
+    void defaultDarkBoardChanged();
+    void defaultVoiceBoostChanged();
+    void promptMissingPdfChanged();
+    void rememberedPdfCountChanged();
+    void resumePositionsChanged();
+
+private:
+    static QString fileKey(const QString &zipPath);
+
+    bool m_chatPanelVisible = true;
+    bool m_libraryPanelVisible = false;
+    double m_defaultPlaybackSpeed = 1.0;
+    int m_seekStepSeconds = 10;
+    bool m_defaultFollowPdfZoom = true;
+    bool m_defaultDarkBoard = false;
+    bool m_defaultVoiceBoost = false;
+    bool m_promptMissingPdf = true;
+    int m_rememberedPdfCount = 0;
+};

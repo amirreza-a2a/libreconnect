@@ -1,0 +1,15 @@
+build/
+cmake-build-*/
+CMakeUserPresets.json
+*.user
+.vscode/
+.idea/
+.cache/
+*.o
+*.obj
+*.log
+*.zip
+*.flv
+*.m4a
+*.mp4
+*.mkv

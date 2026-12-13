@@ -1,0 +1,84 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QThread>
+#include <QtQml/qqmlregistration.h>
+
+#include <atomic>
+
+#include "TimelineEngine.h"
+
+class VideoExporter : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+
+    Q_PROPERTY(bool exporting READ exporting NOTIFY stateChanged)
+    Q_PROPERTY(bool completed READ completed NOTIFY stateChanged)
+    Q_PROPERTY(bool ffmpegAvailable READ ffmpegAvailable CONSTANT)
+    Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(QString stageText READ stageText NOTIFY progressChanged)
+    Q_PROPERTY(QString speedText READ speedText NOTIFY progressChanged)
+    Q_PROPERTY(QString etaText READ etaText NOTIFY progressChanged)
+    Q_PROPERTY(QString outputFilePath READ outputFilePath NOTIFY stateChanged)
+    Q_PROPERTY(QString outputSizeText READ outputSizeText NOTIFY stateChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+
+public:
+    explicit VideoExporter(QObject *parent = nullptr);
+    ~VideoExporter() override;
+
+    bool exporting() const { return m_exporting; }
+    bool completed() const { return m_completed; }
+    bool ffmpegAvailable() const { return !m_ffmpegExecutable.isEmpty(); }
+    double progress() const { return m_progress; }
+    QString stageText() const { return m_stageText; }
+    QString speedText() const { return m_speedText; }
+    QString etaText() const { return m_etaText; }
+    QString outputFilePath() const { return m_outputFilePath; }
+    QString outputSizeText() const { return m_outputSizeText; }
+    QString errorMessage() const { return m_errorMessage; }
+
+    Q_INVOKABLE QString suggestOutputPath(TimelineEngine *engine,
+                                          const QString &defaultDir,
+                                          const QString &presetId) const;
+    Q_INVOKABLE void startExport(TimelineEngine *engine,
+                                 const QString &outputPathOrUrl,
+                                 const QString &presetId,
+                                 bool voiceBoost,
+                                 bool includeChatSubtitles,
+                                 bool darkBoard,
+                                 bool followPdfZoom);
+    Q_INVOKABLE void cancelExport();
+    Q_INVOKABLE QString urlToLocalPath(const QString &pathOrUrl) const;
+    Q_INVOKABLE void resetStatus();
+    Q_INVOKABLE void openOutputFolder() const;
+    Q_INVOKABLE void openOutputFile() const;
+
+signals:
+    void stateChanged();
+    void progressChanged();
+    void exportCompleted(const QString &filePath);
+    void exportFailed(const QString &error);
+
+private:
+    static QString findFfmpegExecutable();
+    static QString formatBytes(qint64 bytes);
+    static QString formatDurationCompact(double seconds);
+
+    QString m_ffmpegExecutable;
+    QThread *m_worker = nullptr;
+    std::atomic<bool> m_cancelRequested{false};
+    quint64 m_jobGeneration = 0;
+
+    bool m_exporting = false;
+    bool m_completed = false;
+    double m_progress = 0.0;
+    QString m_stageText;
+    QString m_speedText;
+    QString m_etaText;
+    QString m_outputFilePath;
+    QString m_outputSizeText;
+    QString m_errorMessage;
+};

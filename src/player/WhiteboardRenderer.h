@@ -1,0 +1,32 @@
+#pragma once
+
+#include <QColor>
+#include <QRectF>
+#include <QVector>
+
+class QPainter;
+class WhiteboardEngine;
+
+namespace LibreConnect {
+struct WbShape;
+}
+
+class WhiteboardRenderer
+{
+public:
+    static void paintFrame(QPainter *painter,
+                           const QRectF &bounds,
+                           const WhiteboardEngine *engine,
+                           bool darkBoard,
+                           bool followPdfZoom);
+
+private:
+    static QColor adaptStrokeColor(const QColor &c, bool darkBoard);
+    static void drawShapes(QPainter *painter,
+                           const QVector<LibreConnect::WbShape> &shapes,
+                           const QRectF &pageRect,
+                           double logicalW,
+                           double logicalH,
+                           bool onPdfImage,
+                           bool darkBoard);
+};

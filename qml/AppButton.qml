@@ -1,0 +1,53 @@
+import QtQuick
+import QtQuick.Controls.Basic
+
+Button {
+    id: control
+
+    property bool primary: false
+    property bool active: false
+    property bool compact: false
+
+    implicitHeight: compact ? 30 : 36
+    leftPadding: compact ? 10 : 14
+    rightPadding: compact ? 10 : 14
+    topPadding: 0
+    bottomPadding: 0
+    hoverEnabled: true
+
+    contentItem: Text {
+        text: control.text
+        font.pixelSize: control.compact ? 12 : 13
+        font.weight: (control.primary || control.active) ? Font.DemiBold : Font.Normal
+        color: !control.enabled
+               ? "#5a6375"
+               : ((control.primary || control.active) ? "#ffffff" : "#e2e8f0")
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+
+    background: Rectangle {
+        radius: control.compact ? 6 : 8
+        color: {
+            if (!control.enabled) return "#161b24"
+            if (control.primary) {
+                if (control.down) return "#1d4ed8"
+                if (control.hovered) return "#3b82f6"
+                return "#2563eb"
+            }
+            if (control.active) {
+                if (control.down) return "#1e40af"
+                if (control.hovered) return "#2563eb"
+                return "#1d4ed8"
+            }
+            if (control.down) return "#273142"
+            if (control.hovered) return "#242d3d"
+            return "#1b2230"
+        }
+        border.width: 1
+        border.color: (control.primary || control.active)
+                      ? "#3b82f6"
+                      : (control.hovered && control.enabled ? "#3b475e" : "#283244")
+    }
+}
