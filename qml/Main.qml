@@ -348,12 +348,21 @@ ApplicationWindow {
                     spacing: root.compactHeader ? 6 : 10
 
                     RowLayout {
-                        spacing: 6
+                        spacing: 7
+
+                        Image {
+                            source: "qrc:/icons/libreconnect-128.png"
+                            Layout.preferredWidth: root.compactHeader ? 24 : 28
+                            Layout.preferredHeight: root.compactHeader ? 24 : 28
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
 
                         Rectangle {
-                            width: 9
-                            height: 9
-                            radius: 5
+                            width: 8
+                            height: 8
+                            radius: 4
                             color: engine.errorMessage !== ""
                                    ? "#ef4444"
                                    : (engine.loaded ? "#22c55e" : "#3b82f6")
@@ -378,7 +387,7 @@ ApplicationWindow {
                             Label {
                                 id: badgeText
                                 anchors.centerIn: parent
-                                text: qsTr("v0.5.0")
+                                text: "v" + Qt.application.version
                                 font.pixelSize: 11
                                 font.family: "monospace"
                                 color: "#93c5fd"

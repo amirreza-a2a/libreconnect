@@ -1,0 +1,210 @@
+name: Release (Linux DEB + Windows Setup & Portable)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release version tag (e.g. v0.5.1)'
+        required: true
+        default: 'v0.5.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-deb:
+    name: Build Ubuntu 24.04 (.deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Qt 6 & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config dpkg-dev fakeroot \
+            qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev \
+            libmpv-dev libgl1-mesa-dev
+
+      - name: Configure, Build & Package DEB
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build -j"$(nproc)"
+          mkdir -p dist
+          (cd build && cpack -G DEB)
+          DEB_FILE="$(ls build/*.deb | head -n 1)"
+          cp "$DEB_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-ubuntu24.04-amd64.deb"
+          ls -lh dist/
+
+      - name: Upload Linux DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: dist/*.deb
+
+  build-windows:
+    name: Build Windows x64 (Portable ZIP + Setup EXE with bundled FFmpeg & libmpv)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag_name }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $ver = $tag -replace '^v', ''
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtwebengine qtpdf qtpositioning qtwebchannel'
+
+      - name: Setup MSVC 2022 x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download & Prepare libmpv SDK (compatible x86_64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "deps/mpv" | Out-Null
+          $headers = @{ "User-Agent" = "LibreConnect-Release" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-\d+.*\.7z$" -and $_.name -notmatch "v3" } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 release asset" }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "deps/mpv-dev.7z"
+          7z x "deps/mpv-dev.7z" -o"deps/mpv" -y | Out-Null
+          $defFile = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "mpv.def" | Select-Object -First 1
+          if (-not $defFile) { throw "mpv.def not found inside mpv-dev archive" }
+          New-Item -ItemType Directory -Force -Path "deps/mpv/lib" | Out-Null
+          lib.exe /def:"$($defFile.FullName)" /out:"deps/mpv/lib/mpv.lib" /machine:x64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download FFmpeg Essentials (for bundled MP4/M4A export)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "deps/ffmpeg" | Out-Null
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "deps/ffmpeg.zip"
+          7z x "deps/ffmpeg.zip" -o"deps/ffmpeg" -y | Out-Null
+          $ffmpegExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          if (-not $ffmpegExe) { throw "ffmpeg.exe not found in archive" }
+          Copy-Item $ffmpegExe.FullName "deps/ffmpeg.exe" -Force
+
+      - name: Configure & Build Release
+        shell: pwsh
+        run: |
+          $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          cmake --build build --parallel
+
+      - name: Stage Windows Bundle (Qt + WebEngine + PDF + libmpv + FFmpeg)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "dist/win64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/libreconnect.exe" "$stage/libreconnect.exe" -Force
+
+          # Deploy Qt 6 + QML + QtWebEngine + QtPdf + MSVC runtime
+          windeployqt.exe --release --qmldir qml --no-translations --compiler-runtime "$stage/libreconnect.exe"
+
+          # Bundle libmpv-2.dll and ffmpeg.exe directly alongside libreconnect.exe
+          $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $mpvDll) { throw "libmpv-2.dll not found" }
+          Copy-Item $mpvDll.FullName "$stage/libmpv-2.dll" -Force
+          Copy-Item "deps/ffmpeg.exe" "$stage/ffmpeg.exe" -Force
+          Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
+
+          # Sanity-check critical bundled binaries
+          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "QtWebEngineProcess.exe")) {
+            if (-not (Test-Path "$stage/$req")) {
+              throw "Missing required bundled binary: $req"
+            }
+          }
+          Write-Host "All critical Windows runtime binaries verified in $stage"
+
+      - name: Package Portable ZIP & Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+
+          # 1. Portable ZIP
+          7z a -tzip "dist/LibreConnect-$tag-win64-portable.zip" ".\dist\win64\*" -mx=9
+
+          # 2. Inno Setup Installer (.exe)
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
+          & $iscc "/DAppVersion=$ver" "/DStageDir=..\..\dist\win64" "/DOutputDir=..\..\dist" "packaging\windows\installer.iss"
+          Get-ChildItem dist\*.zip, dist\*.exe | Format-Table Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            dist/*.zip
+            dist/*.exe
+
+  publish-release:
+    name: Publish Draft GitHub Release
+    needs: [ build-linux-deb, build-windows ]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          name: LibreConnect ${{ github.event.inputs.tag_name || github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          body: |
+            ## LibreConnect ${{ github.event.inputs.tag_name || github.ref_name }}
+
+            ### دانلود و نصب / Download & Install
+            - **ویندوز (پیشنهادی):** فایل `*-win64-setup.exe` را اجرا کنید (شامل تمام پیش‌نیازها، `libmpv` و `FFmpeg` — بدون نیاز به نصب جداگانه و بدون نیاز به دسترسی Admin).
+            - **ویندوز (پرتابل):** فایل `*-win64-portable.zip` را اکسترکت کرده و `libreconnect.exe` را اجرا کنید.
+            - **اوبونتو ۲۴.۰۴:**
+              ```bash
+              sudo apt install ./LibreConnect-*-ubuntu24.04-amd64.deb
+              ```
+          files: |
+            release-assets/*

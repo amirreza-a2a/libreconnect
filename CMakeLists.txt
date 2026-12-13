@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.5.0
+    VERSION 0.5.1
+    DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(GNUInstallDirs)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS
     Core
@@ -50,8 +53,14 @@ else()
     set(LIBRECONNECT_MPV_TARGET mpv_imported)
 endif()
 
+set(LIBRECONNECT_PLATFORM_SOURCES)
+if(WIN32)
+    list(APPEND LIBRECONNECT_PLATFORM_SOURCES packaging/windows/libreconnect.rc)
+endif()
+
 qt_add_executable(libreconnect
     src/main.cpp
+    ${LIBRECONNECT_PLATFORM_SOURCES}
 )
 
 qt_add_resources(libreconnect "app_fonts"
@@ -61,6 +70,14 @@ qt_add_resources(libreconnect "app_fonts"
         resources/fonts/Vazirmatn-Regular.ttf
         resources/fonts/Vazirmatn-Medium.ttf
         resources/fonts/Vazirmatn-Bold.ttf
+)
+
+qt_add_resources(libreconnect "app_icons"
+    PREFIX "/icons"
+    BASE "resources/icons"
+    FILES
+        resources/icons/libreconnect.png
+        resources/icons/libreconnect-128.png
 )
 
 qt_add_qml_module(libreconnect
@@ -142,3 +159,42 @@ if(WIN32)
         WIN32_EXECUTABLE TRUE
     )
 endif()
+
+# --- Install & Linux Packaging (CPack DEB) ---
+install(TARGETS libreconnect
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+if(UNIX AND NOT APPLE)
+    install(FILES packaging/linux/libreconnect.desktop
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications
+    )
+    install(FILES packaging/linux/io.github.amirreza_a2a.LibreConnect.metainfo.xml
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/metainfo
+    )
+    install(FILES resources/icons/libreconnect-128.png
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/128x128/apps
+        RENAME libreconnect.png
+    )
+    install(FILES resources/icons/libreconnect-256.png
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/256x256/apps
+        RENAME libreconnect.png
+    )
+    install(FILES resources/icons/libreconnect.png
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/512x512/apps
+        RENAME libreconnect.png
+    )
+endif()
+
+set(CPACK_PACKAGE_NAME "libreconnect")
+set(CPACK_PACKAGE_VENDOR "LibreConnect")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Adobe Connect client, offline ZIP player, and video exporter")
+set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/amirreza-a2a/libreconnect")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "LibreConnect Contributors <https://github.com/amirreza-a2a/libreconnect>")
+set(CPACK_DEBIAN_PACKAGE_SECTION "video")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "ffmpeg, poppler-utils, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-dialogs, qml6-module-qtquick-window, qml6-module-qtwebengine")
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+include(CPack)

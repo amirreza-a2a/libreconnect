@@ -219,12 +219,24 @@ VideoExporter::~VideoExporter()
 
 QString VideoExporter::findFfmpegExecutable()
 {
+    const QString appDir = QCoreApplication::applicationDirPath();
 #ifdef Q_OS_WIN
-    const QString besideApp = QCoreApplication::applicationDirPath() + QStringLiteral("/ffmpeg.exe");
-    if (QFileInfo::exists(besideApp)) {
-        return besideApp;
-    }
+    const QStringList candidates = {
+        appDir + QStringLiteral("/ffmpeg.exe"),
+        appDir + QStringLiteral("/bin/ffmpeg.exe")
+    };
+#else
+    const QStringList candidates = {
+        appDir + QStringLiteral("/ffmpeg"),
+        appDir + QStringLiteral("/bin/ffmpeg")
+    };
 #endif
+    for (const QString &candidate : candidates) {
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isFile()) {
+            return fi.absoluteFilePath();
+        }
+    }
     return QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
 }
 

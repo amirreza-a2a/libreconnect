@@ -4,6 +4,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -20,7 +21,9 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("LibreConnect"));
     app.setApplicationName(QStringLiteral("LibreConnect"));
-    app.setApplicationVersion(QStringLiteral("0.5.0"));
+    app.setApplicationVersion(QStringLiteral("0.5.1"));
+    app.setDesktopFileName(QStringLiteral("libreconnect"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/libreconnect.png")));
 
     // Mandatory for libmpv
     std::setlocale(LC_NUMERIC, "C");

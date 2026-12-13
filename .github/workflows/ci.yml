@@ -1,0 +1,80 @@
+name: CI Build (Linux & Windows)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux:
+    name: Ubuntu 24.04 (Qt 6 + Ninja)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6 & libmpv dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev \
+            libmpv-dev libgl1-mesa-dev
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+  build-windows:
+    name: Windows x64 (MSVC 2022 + Qt 6.8)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtwebengine qtpdf qtpositioning qtwebchannel'
+
+      - name: Setup MSVC 2022 x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download & Prepare libmpv SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "deps/mpv" | Out-Null
+          $headers = @{ "User-Agent" = "LibreConnect-CI" }
+          if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
+          $asset = $rel.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-\d+.*\.7z$" -and $_.name -notmatch "v3" } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 release asset" }
+          Write-Host "Downloading $($asset.name)..."
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "deps/mpv-dev.7z"
+          7z x "deps/mpv-dev.7z" -o"deps/mpv" -y | Out-Null
+          $defFile = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "mpv.def" | Select-Object -First 1
+          if (-not $defFile) { throw "mpv.def not found inside mpv-dev archive" }
+          New-Item -ItemType Directory -Force -Path "deps/mpv/lib" | Out-Null
+          lib.exe /def:"$($defFile.FullName)" /out:"deps/mpv/lib/mpv.lib" /machine:x64
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure & Build
+        shell: pwsh
+        run: |
+          $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
+          cmake --build build --parallel

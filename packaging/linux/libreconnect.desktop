@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LibreConnect
+GenericName=Adobe Connect Client & Offline Player
+Comment=Native desktop client, offline ZIP recording player, batch downloader, and video exporter for Adobe Connect
+Exec=libreconnect %f
+Icon=libreconnect
+Terminal=false
+Categories=Education;AudioVideo;Player;Video;
+MimeType=application/zip;
+StartupNotify=true
+StartupWMClass=libreconnect
+Keywords=Adobe Connect;Lecture;Player;Offline;Shiraz;University;Video;
