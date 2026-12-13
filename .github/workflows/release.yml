@@ -97,10 +97,18 @@ jobs:
           Write-Host "Downloading $($asset.name)..."
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "deps/mpv-dev.7z"
           7z x "deps/mpv-dev.7z" -o"deps/mpv" -y | Out-Null
-          $defFile = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "mpv.def" | Select-Object -First 1
-          if (-not $defFile) { throw "mpv.def not found inside mpv-dev archive" }
           New-Item -ItemType Directory -Force -Path "deps/mpv/lib" | Out-Null
-          lib.exe /def:"$($defFile.FullName)" /out:"deps/mpv/lib/mpv.lib" /machine:x64
+          $defFile = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "*.def" | Select-Object -First 1
+          $dllA    = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv.dll.a" | Select-Object -First 1
+          if ($defFile) {
+            Write-Host "Generating mpv.lib from $($defFile.Name)..."
+            lib.exe /def:"$($defFile.FullName)" /out:"deps/mpv/lib/mpv.lib" /machine:x64
+          } elseif ($dllA) {
+            Write-Host "Using COFF import library $($dllA.Name) as mpv.lib..."
+            Copy-Item $dllA.FullName "deps/mpv/lib/mpv.lib" -Force
+          } else {
+            throw "Neither .def nor libmpv.dll.a found inside mpv-dev archive"
+          }
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
