@@ -1,4 +1,4 @@
-name: Release (Linux Universal AppImage & Portable + Ubuntu DEB + Windows)
+name: Release (Linux AppImage/Portable + DEB + Fedora RPM + Arch + Windows)
 
 on:
   push:
@@ -95,7 +95,6 @@ jobs:
             --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/libreconnect.png \
             --plugin qt
 
-          # Ensure QtWebEngineProcess, ICU data, PAK resources & locales are bundled
           QT_ROOT="${Qt6_DIR}"
           mkdir -p AppDir/usr/libexec AppDir/usr/resources AppDir/usr/translations/qtwebengine_locales
           cp -a "$QT_ROOT/libexec/QtWebEngineProcess" AppDir/usr/libexec/
@@ -104,13 +103,11 @@ jobs:
             cp -a "$QT_ROOT/translations/qtwebengine_locales/"* AppDir/usr/translations/qtwebengine_locales/
           fi
 
-          # Ensure libmpv and its shared deps are bundled alongside Qt libs
           MPV_LIB="$(ldd AppDir/usr/bin/libreconnect | awk '/libmpv\.so/ {print $3; exit}')"
           if [ -n "$MPV_LIB" ] && [ -f "$MPV_LIB" ]; then
             ./tools/linuxdeploy-x86_64.AppImage --appdir AppDir --library "$MPV_LIB"
           fi
 
-          # Write qt.conf so QtWebEngine locates bundled resources/libexec relatively
           cat << 'EOF' > AppDir/usr/bin/qt.conf
           [Paths]
           Prefix = ..
@@ -123,7 +120,6 @@ jobs:
           Translations = translations
           EOF
 
-          # Write self-contained AppRun wrapper (handles Ubuntu 24.04 AppArmor sandbox & bundled FFmpeg)
           cat << 'EOF' > AppDir/AppRun
           #!/usr/bin/env bash
           set -e
@@ -138,8 +134,6 @@ jobs:
           export QTWEBENGINE_LOCALES_PATH="${HERE}/usr/translations/qtwebengine_locales"
           export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 
-          # Ubuntu 24.04+ restricts unprivileged user namespaces by default;
-          # allow Chromium/QtWebEngine to start cleanly without requiring sysctl changes.
           if [ -z "${QTWEBENGINE_DISABLE_SANDBOX:-}" ]; then
             export QTWEBENGINE_DISABLE_SANDBOX=1
           fi
@@ -148,7 +142,6 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
-          # Verify critical bundled files before packaging
           for req in \
             AppDir/AppRun \
             AppDir/usr/bin/libreconnect \
@@ -169,11 +162,9 @@ jobs:
           mkdir -p dist
           TAG="${{ steps.meta.outputs.tag }}"
 
-          # 1. Universal AppImage (double-click / chmod +x on any Linux distro)
           ./tools/appimagetool-x86_64.AppImage AppDir "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
           chmod +x "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
 
-          # 2. Portable tar.gz (for distros/environments without libfuse2)
           PORTABLE_DIR="LibreConnect-${TAG}-linux-x86_64"
           cp -a AppDir "$PORTABLE_DIR"
           ln -sf AppRun "$PORTABLE_DIR/run-libreconnect.sh"
@@ -225,6 +216,92 @@ jobs:
         with:
           name: linux-deb
           path: dist/*.deb
+
+  build-linux-rpm:
+    name: Build Fedora 41 (.rpm)
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:41
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Qt 6, libmpv & RPM packaging tools
+        run: |
+          dnf -y install \
+            https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-41.noarch.rpm
+          dnf -y install \
+            gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel \
+            qt6-qtwebsockets-devel mpv-libs-devel mesa-libGL-devel
+
+      - name: Configure, Build & Package RPM
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build -j"$(nproc)"
+          mkdir -p dist
+          (cd build && cpack -G RPM)
+          RPM_FILE="$(ls build/*.rpm | head -n 1)"
+          cp "$RPM_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-fedora41-x86_64.rpm"
+          ls -lh dist/
+
+      - name: Upload Fedora RPM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-rpm
+          path: dist/*.rpm
+
+  build-linux-arch:
+    name: Build Arch Linux (.pkg.tar.zst)
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Qt 6, mpv, FFmpeg & build tools
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel cmake ninja pkgconf \
+            qt6-base qt6-declarative qt6-webengine qt6-websockets \
+            mpv ffmpeg hicolor-icon-theme
+
+      - name: Build Native Arch Package (.pkg.tar.zst)
+        run: |
+          useradd -m builder
+          mkdir -p /tmp/archbuild/src/libreconnect-${{ steps.meta.outputs.version }}
+          cp -a . /tmp/archbuild/src/libreconnect-${{ steps.meta.outputs.version }}/
+          cp packaging/arch/PKGBUILD /tmp/archbuild/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${{ steps.meta.outputs.version }}/" /tmp/archbuild/PKGBUILD
+          chown -R builder:builder /tmp/archbuild
+
+          su - builder -c "cd /tmp/archbuild && makepkg --noextract --noconfirm -f"
+
+          mkdir -p dist
+          PKG_FILE="$(ls /tmp/archbuild/libreconnect-*.pkg.tar.zst | head -n 1)"
+          cp "$PKG_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-arch-x86_64.pkg.tar.zst"
+          ls -lh dist/
+
+      - name: Upload Arch Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arch
+          path: dist/*.pkg.tar.zst
 
   build-windows:
     name: Build Windows x64 (Portable ZIP + Setup EXE with bundled FFmpeg & libmpv)
@@ -350,7 +427,7 @@ jobs:
 
   publish-release:
     name: Publish Draft GitHub Release
-    needs: [ build-linux-universal, build-linux-deb, build-windows ]
+    needs: [ build-linux-universal, build-linux-deb, build-linux-rpm, build-linux-arch, build-windows ]
     runs-on: ubuntu-24.04
     steps:
       - name: Download all release artifacts
@@ -378,15 +455,23 @@ jobs:
             ### دانلود و نصب / Download & Install
             - **ویندوز (پیشنهادی):** فایل `*-win64-setup.exe` را اجرا کنید (شامل تمام پیش‌نیازها، `libmpv` و `FFmpeg`).
             - **ویندوز (پرتابل):** فایل `*-win64-portable.zip` را اکسترکت کرده و `libreconnect.exe` را اجرا کنید.
-            - **لینوکس (همهٔ توزیع‌ها — بدون نیاز به نصب پیش‌نیاز):**
+            - **لینوکس — همهٔ توزیع‌ها (بدون نیاز به نصب پیش‌نیاز):**
               ```bash
               chmod +x LibreConnect-*-linux-x86_64.AppImage
               ./LibreConnect-*-linux-x86_64.AppImage
               ```
-            - **لینوکس (پرتابل بدون FUSE):** فایل `*-linux-x86_64-portable.tar.gz` را اکسترکت کرده و `./run-libreconnect.sh` را اجرا کنید.
-            - **اوبونتو ۲۴.۰۴ (بستهٔ سیستمی `.deb`):**
+            - **لینوکس پرتابل (بدون FUSE):** فایل `*-linux-x86_64-portable.tar.gz` را اکسترکت کرده و `./run-libreconnect.sh` را اجرا کنید.
+            - **اوبونتو ۲۴.۰۴ (`.deb`):**
               ```bash
               sudo apt install ./LibreConnect-*-ubuntu24.04-amd64.deb
+              ```
+            - **فدورا ۴۱ (`.rpm`):**
+              ```bash
+              sudo dnf install ./LibreConnect-*-fedora41-x86_64.rpm
+              ```
+            - **آرچ لینوکس / مانجارو / EndeavourOS (`.pkg.tar.zst`):**
+              ```bash
+              sudo pacman -U ./LibreConnect-*-arch-x86_64.pkg.tar.zst
               ```
           files: |
             release-assets/*

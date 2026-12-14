@@ -1,0 +1,36 @@
+Maintainer: Amirreza amirreza-a2a@users.noreply.github.compkgname=libreconnect
+pkgver=0.8.1
+pkgrel=1
+pkgdesc="Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
+arch=('x86_64')
+url="https://github.com/amirreza-a2a/libreconnect"
+license=('GPL-3.0-only')
+depends=(
+'qt6-base'
+'qt6-declarative'
+'qt6-webengine'
+'qt6-websockets'
+'mpv'
+'ffmpeg'
+'hicolor-icon-theme'
+)
+makedepends=(
+'cmake'
+'ninja'
+'pkgconf'
+)
+optdepends=(
+'poppler: fallback PDF rendering via pdftoppm'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')build() {
+cd "${srcdir}/${pkgname}-${pkgver}"
+cmake -B build -G Ninja \
+-DCMAKE_BUILD_TYPE=Release \
+-DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j"$(nproc)"
+}package() {
+cd "${srcdir}/${pkgname}-${pkgver}"
+DESTDIR="${pkgdir}" cmake --install build
+install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
