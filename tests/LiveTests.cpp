@@ -17,6 +17,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "AudioFilterChain.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveRoomBootstrap.h"
@@ -57,6 +58,8 @@ private slots:
     void testPdfHttpsUpgradeAndSecureCookieDownload();
     void testPdfZipExtractionAnd404Classification();
     void testPdfDownloadFormInterstitial();
+    void testAudioFilterChainAndEscaping();
+    void testBundledModelExtraction();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1025,6 +1028,113 @@ void LiveTests::testPdfDownloadFormInterstitial()
     QCOMPARE(okSpy2.count(), 1);
     QCOMPARE(fbReqs.size(), 2);
     QVERIFY(fbReqs.at(1).startsWith(QStringLiteral("GET /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true")));
+}
+
+void LiveTests::testAudioFilterChainAndEscaping()
+{
+    using namespace LibreConnect;
+
+    QCOMPARE(clampVoiceEnhanceMode(-5), VoiceEnhanceMode::Off);
+    QCOMPARE(clampVoiceEnhanceMode(1), VoiceEnhanceMode::Clear);
+    QCOMPARE(clampVoiceEnhanceMode(99), VoiceEnhanceMode::Studio);
+
+    // Cross-platform 2-level avfilter path escaping (Windows drive colon, space, apostrophe, brackets)
+    const QString winPath = QStringLiteral(R"(C:\Users\Ali's [Lab]\AppData\Local\LibreConnect\bd.rnnn)");
+    const QString escaped = escapeAvFilterPath(winPath);
+    QVERIFY(!escaped.contains(QStringLiteral(R"(\Users)")));
+    QVERIFY(escaped.contains(QStringLiteral(R"(C\\\:/Users/)")));
+    QVERIFY(escaped.contains(QStringLiteral(R"(Ali\\\'s\ \\\[Lab\\\])")));
+
+    // Off -> empty chain
+    AudioFilterOptions offOpts;
+    offOpts.mode = VoiceEnhanceMode::Off;
+    const AudioFilterResult offRes = buildVoiceFilterChain(offOpts);
+    QVERIFY(offRes.filterExpression.isEmpty());
+    QCOMPARE(offRes.activeBackend, StudioBackend::None);
+
+    // Clear -> highpass=100, lowpass=7500, clarity EQ, acompressor, capped dynaudnorm (m=4:r=0.5), alimiter
+    AudioFilterOptions clearOpts;
+    clearOpts.mode = VoiceEnhanceMode::Clear;
+    const AudioFilterResult clearPlay = buildVoiceFilterChain(clearOpts);
+    QVERIFY(clearPlay.filterExpression.startsWith(QStringLiteral("highpass=f=100,lowpass=f=7500,")));
+    QVERIFY(clearPlay.filterExpression.contains(QStringLiteral("equalizer=f=300:t=q:w=1.2:g=-3")));
+    QVERIFY(clearPlay.filterExpression.contains(QStringLiteral("equalizer=f=3000:t=q:w=1.2:g=3.5")));
+    QVERIFY(clearPlay.filterExpression.contains(QStringLiteral("acompressor=threshold=-20dB:ratio=3:attack=15:release=150")));
+    QVERIFY(clearPlay.filterExpression.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=4:r=0.5:p=0.92")));
+    QVERIFY(clearPlay.filterExpression.contains(QStringLiteral("alimiter=limit=0.95")));
+    QVERIFY(!clearPlay.filterExpression.contains(QStringLiteral("loudnorm")));
+
+    clearOpts.forExport = true;
+    const AudioFilterResult clearExport = buildVoiceFilterChain(clearOpts);
+    QVERIFY(clearExport.filterExpression.endsWith(QStringLiteral(",loudnorm=I=-16:TP=-1.5:LRA=11")));
+
+    // Studio with missing model -> automatic afftdn fallback, highpass=100 before, lowpass=10000 after
+    AudioFilterOptions studioMissing;
+    studioMissing.mode = VoiceEnhanceMode::Studio;
+    studioMissing.rnnModelPath = QStringLiteral("/nonexistent/bd.rnnn");
+    const AudioFilterResult fb1 = buildVoiceFilterChain(studioMissing);
+    QCOMPARE(fb1.activeBackend, StudioBackend::SpectralAfftdn);
+    QVERIFY(fb1.filterExpression.startsWith(QStringLiteral("highpass=f=100,afftdn=nr=12:nf=-35:tn=1,lowpass=f=10000,")));
+    QVERIFY(!fb1.filterExpression.contains(QStringLiteral("lowpass=f=7500")));
+
+    // Studio with real extracted bd.rnnn -> no lowpass=7500 before arnndn; gentle lowpass=10000 after arnndn
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString extracted = ensureBundledRnnoiseModel(tmpDir.path());
+    QVERIFY(isValidRnnoiseModelFile(extracted));
+
+    AudioFilterOptions studioOk;
+    studioOk.mode = VoiceEnhanceMode::Studio;
+    studioOk.rnnModelPath = extracted;
+    const AudioFilterResult stOk = buildVoiceFilterChain(studioOk);
+    QCOMPARE(stOk.activeBackend, StudioBackend::NeuralArnndn);
+    QVERIFY(stOk.filterExpression.startsWith(QStringLiteral("highpass=f=100,aresample=48000,arnndn=m=")));
+    QVERIFY(stOk.filterExpression.contains(QStringLiteral(":mix=0.82,lowpass=f=10000,")));
+    QVERIFY(!stOk.filterExpression.contains(QStringLiteral("lowpass=f=7500")));
+
+    // allowArnndn=false forces fallback to afftdn
+    studioOk.allowArnndn = false;
+    QCOMPARE(buildVoiceFilterChain(studioOk).activeBackend, StudioBackend::SpectralAfftdn);
+
+    // Linux LADSPA path forces mono (aresample=48000,aformat=channel_layouts=mono) before ladspa
+    const QString fakeSo = tmpDir.filePath(QStringLiteral("libdeep_filter_ladspa.so"));
+    QFile soFile(fakeSo);
+    QVERIFY(soFile.open(QIODevice::WriteOnly));
+    soFile.write("ELF");
+    soFile.close();
+
+    AudioFilterOptions ladspaOpts;
+    ladspaOpts.mode = VoiceEnhanceMode::Studio;
+    ladspaOpts.rnnModelPath = extracted;
+    ladspaOpts.deepFilterLadspaPath = fakeSo;
+    ladspaOpts.allowLadspa = true;
+    const AudioFilterResult ladRes = buildVoiceFilterChain(ladspaOpts);
+    QCOMPARE(ladRes.activeBackend, StudioBackend::DeepFilterLadspa);
+    QVERIFY(ladRes.filterExpression.startsWith(
+        QStringLiteral("highpass=f=100,aresample=48000,aformat=channel_layouts=mono,ladspa=f=")));
+    QVERIFY(ladRes.filterExpression.contains(QStringLiteral(":p=deep_filter_mono:c=c0=85,lowpass=f=10000,")));
+}
+
+void LiveTests::testBundledModelExtraction()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QString modelPath = LibreConnect::ensureBundledRnnoiseModel(tmpDir.path());
+    QVERIFY(!modelPath.isEmpty());
+    QVERIFY(LibreConnect::isValidRnnoiseModelFile(modelPath));
+
+    // Corrupt model on disk -> ensureBundledRnnoiseModel must re-extract clean copy automatically
+    {
+        QFile f(modelPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("corrupted");
+    }
+    QVERIFY(!LibreConnect::isValidRnnoiseModelFile(modelPath));
+
+    const QString repairedPath = LibreConnect::ensureBundledRnnoiseModel(tmpDir.path());
+    QCOMPARE(repairedPath, modelPath);
+    QVERIFY(LibreConnect::isValidRnnoiseModelFile(repairedPath));
 }
 
 QTEST_MAIN(LiveTests)

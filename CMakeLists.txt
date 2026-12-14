@@ -206,6 +206,20 @@ qt_add_resources(libreconnect "app_icons"
 
 
 
+qt_add_resources(libreconnect "audio_models"
+
+    PREFIX "/models"
+
+    BASE "resources/models"
+
+    FILES
+
+        resources/models/bd.rnnn
+
+)
+
+
+
 qt_add_qml_module(libreconnect
 
     URI LibreConnect
@@ -219,6 +233,10 @@ qt_add_qml_module(libreconnect
         src/core/AppSettings.h
 
         src/core/AppSettings.cpp
+
+        src/core/AudioFilterChain.h
+
+        src/core/AudioFilterChain.cpp
 
         src/core/FormatUtils.h
 
@@ -468,6 +486,8 @@ if(Qt6Test_FOUND)
 
         tests/LiveTests.cpp
 
+        src/core/AudioFilterChain.cpp
+
         src/core/DeepLinkParser.cpp
 
         src/core/FormatUtils.cpp
@@ -529,6 +549,18 @@ if(Qt6Test_FOUND)
         target_compile_definitions(libreconnect_live_tests PRIVATE LIBRECONNECT_HAS_WEBSOCKETS=1)
 
     endif()
+
+    qt_add_resources(libreconnect_live_tests "test_audio_models"
+
+        PREFIX "/models"
+
+        BASE "resources/models"
+
+        FILES
+
+            resources/models/bd.rnnn
+
+    )
 
     add_test(NAME LiveTests COMMAND libreconnect_live_tests)
 
