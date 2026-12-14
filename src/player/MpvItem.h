@@ -36,6 +36,8 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(bool voiceBoost READ voiceBoost WRITE setVoiceBoost NOTIFY voiceBoostChanged)
     Q_PROPERTY(int voiceEnhanceMode READ voiceEnhanceMode WRITE setVoiceEnhanceMode NOTIFY voiceEnhanceModeChanged)
     Q_PROPERTY(int effectiveEnhanceBackend READ effectiveEnhanceBackend NOTIFY effectiveEnhanceBackendChanged)
+    Q_PROPERTY(QString deepFilterLadspaPath READ deepFilterLadspaPath WRITE setDeepFilterLadspaPathProp NOTIFY deepFilterChanged)
+    Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterChanged)
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
     Q_PROPERTY(bool liveMode READ liveMode WRITE setLiveMode NOTIFY liveModeChanged)
 
@@ -65,6 +67,8 @@ public:
     bool voiceBoost() const { return m_voiceEnhanceMode > 0; }
     int voiceEnhanceMode() const { return m_voiceEnhanceMode; }
     int effectiveEnhanceBackend() const { return m_effectiveEnhanceBackend; }
+    QString deepFilterLadspaPath() const { return m_deepFilterLadspaPath; }
+    bool deepFilterEnabled() const { return m_deepFilterLadspaEnabled; }
     QString activeTracksText() const { return m_activeTracksText; }
     bool liveMode() const { return m_liveMode; }
     void setLiveMode(bool live);
@@ -86,6 +90,8 @@ public:
     Q_INVOKABLE void toggleVoiceBoost();
     Q_INVOKABLE void setVoiceEnhanceMode(int mode);
     Q_INVOKABLE void cycleVoiceEnhanceMode();
+    Q_INVOKABLE void setDeepFilterLadspaPathProp(const QString &path);
+    Q_INVOKABLE void setDeepFilterEnabled(bool enabled);
     Q_INVOKABLE void setDeepFilterLadspaPath(const QString &path, bool enabled);
     Q_INVOKABLE void stop();
 
@@ -102,6 +108,7 @@ signals:
     void voiceBoostChanged();
     void voiceEnhanceModeChanged();
     void effectiveEnhanceBackendChanged();
+    void deepFilterChanged();
     void activeTracksTextChanged();
     void liveModeChanged();
 

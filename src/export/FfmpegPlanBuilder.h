@@ -66,5 +66,6 @@ QString buildAudioFilterGraph(int firstAudioInputIdx,
                               bool skipDenoiserStage = false);
 
 FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input);
+QStringList buildDeepFilterCliArgs(const QString &inputWavPath, const QString &outputDir);
 
 } // namespace LibreConnect

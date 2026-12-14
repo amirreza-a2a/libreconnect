@@ -10,6 +10,7 @@ Rectangle {
     required property VideoExporter exporter
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
+    property var deepFilterManager: null
     required property WebSessionManager webSession
 
     signal closed()
@@ -432,7 +433,9 @@ Rectangle {
                                         Label {
                                             Layout.fillWidth: true
                                             text: root.optVoiceEnhanceMode === 2
-                                                  ? qsTr("حذف نویز عصبی + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)")
+                                                  ? ((root.deepFilterManager && root.deepFilterManager.installed && root.appSettings.deepFilterEnabled)
+                                                     ? qsTr("حذف نویز استودیویی DeepFilterNet3 + اکولایزر + تراز پخش (-16 LUFS)")
+                                                     : qsTr("حذف نویز عصبی + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)"))
                                                   : (root.optVoiceEnhanceMode === 1
                                                      ? qsTr("حذف همهمهٔ بم + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)")
                                                      : qsTr("خروج صدای خام کلاس بدون فیلتر یا تغییر تراز صدا"))

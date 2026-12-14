@@ -7,6 +7,8 @@ Rectangle {
     id: root
 
     required property WebSessionManager webSession
+    property var appSettings: null
+    property var deepFilterManager: null
     property string currentRoomUrl: ""
 
     signal switchToWebModeRequested()
@@ -264,7 +266,14 @@ Rectangle {
                                 anchors.fill: parent
                                 liveMode: true
                                 visible: liveClient.liveVideoUrl !== ""
+                                deepFilterLadspaPath: root.deepFilterManager ? root.deepFilterManager.ladspaPluginPath : ""
+                                deepFilterEnabled: root.appSettings
+                                                   && root.appSettings.deepFilterEnabled
+                                                   && (root.deepFilterManager ? root.deepFilterManager.ladspaInstalled : false)
                                 Component.onCompleted: {
+                                    if (root.appSettings) {
+                                        liveMpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
+                                    }
                                     if (liveClient.liveVideoUrl !== "") {
                                         liveMpv.loadLiveVideo(liveClient.liveVideoUrl)
                                     }

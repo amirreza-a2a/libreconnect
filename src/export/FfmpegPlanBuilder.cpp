@@ -268,4 +268,16 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
     return plan;
 }
 
+QStringList buildDeepFilterCliArgs(const QString &inputWavPath, const QString &outputDir)
+{
+    return {
+        QStringLiteral("--compensate-delay"),
+        QStringLiteral("--atten-lim-db"),
+        QStringLiteral("85"),
+        QStringLiteral("-o"),
+        outputDir,
+        inputWavPath
+    };
+}
+
 } // namespace LibreConnect

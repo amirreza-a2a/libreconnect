@@ -8,6 +8,7 @@ Rectangle {
     id: root
 
     required property AppSettings appSettings
+    property var deepFilterManager: null
     required property WebSessionManager webSession
 
     signal closed()
@@ -382,6 +383,131 @@ Rectangle {
                             subtitle: qsTr("رنگ خطوط وایت‌برد به‌طور خودکار برای پس‌زمینهٔ تیره تنظیم می‌شود")
                             checked: root.appSettings.defaultDarkBoard
                             onToggled: (v) => root.appSettings.defaultDarkBoard = v
+                        }
+                    }
+
+                    // 2. Optional Studio Neural Engine (DeepFilterNet3)
+                    SectionCard {
+                        visible: root.deepFilterManager !== null
+                        heading: qsTr("موتور استودیویی پیشرفته (DeepFilterNet3)")
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: root.deepFilterManager && !root.deepFilterManager.supported
+                            text: qsTr("نسخهٔ آمادهٔ DeepFilterNet3 در حال حاضر فقط برای لینوکس و ویندوز x86_64 پشتیبانی می‌شود. حالت «استودیو» همچنان با مدل عصبی داخلی کار می‌کند.")
+                            color: "#94a3b8"
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: root.deepFilterManager && root.deepFilterManager.supported
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.deepFilterManager && root.deepFilterManager.installed
+                                              ? qsTr("وضعیت: نصب‌شده و آماده (حجم: %1)").arg(root.deepFilterManager.installedSizeText)
+                                              : qsTr("وضعیت: نصب‌نشده (مدل عصبی داخلی ~300 KB هم‌اکنون فعال است)")
+                                        color: root.deepFilterManager && root.deepFilterManager.installed ? "#86efac" : "#f1f5f9"
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.deepFilterManager && root.deepFilterManager.ladspaPlaybackSupported
+                                              ? qsTr("در لینوکس، DeepFilterNet3 هم در پخش زنده (LADSPA) و هم در خروجی ویدیو/صدا به کار می‌رود (دانلود ~۸۹ مگابایت با تأیید SHA-256).")
+                                              : qsTr("در ویندوز، DeepFilterNet3 برای پاک‌سازی استودیویی خروجی MP4/M4A به کار می‌رود و پخش زنده از مدل عصبی داخلی استفاده می‌کند (~۲۷ مگابایت با تأیید SHA-256).")
+                                        color: "#94a3b8"
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    primary: !(root.deepFilterManager && root.deepFilterManager.installed)
+                                    visible: !(root.deepFilterManager && root.deepFilterManager.downloading)
+                                             && !(root.deepFilterManager && root.deepFilterManager.installed)
+                                    text: qsTr("دانلود و نصب")
+                                    onClicked: root.deepFilterManager.install()
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    visible: !(root.deepFilterManager && root.deepFilterManager.downloading)
+                                             && (root.deepFilterManager && root.deepFilterManager.installed)
+                                    text: qsTr("حذف موتور")
+                                    onClicked: {
+                                        root.deepFilterManager.uninstall()
+                                        root.showFeedback(qsTr("موتور DeepFilterNet3 حذف شد."), false)
+                                    }
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    visible: root.deepFilterManager && root.deepFilterManager.downloading
+                                    text: qsTr("لغو")
+                                    onClicked: root.deepFilterManager.cancelInstall()
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.deepFilterManager && root.deepFilterManager.downloading
+                                spacing: 4
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: root.deepFilterManager ? root.deepFilterManager.statusText : ""
+                                    color: "#93c5fd"
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 6
+                                    radius: 3
+                                    color: "#1e293b"
+                                    LayoutMirroring.enabled: false
+                                    LayoutMirroring.childrenInherit: false
+
+                                    Rectangle {
+                                        width: parent.width * Math.max(0.02, Math.min(1.0, root.deepFilterManager ? root.deepFilterManager.progress : 0.0))
+                                        height: parent.height
+                                        radius: 3
+                                        color: "#3b82f6"
+                                    }
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                visible: root.deepFilterManager && root.deepFilterManager.errorMessage !== ""
+                                text: root.deepFilterManager ? root.deepFilterManager.errorMessage : ""
+                                color: "#fca5a5"
+                                font.pixelSize: 11
+                                wrapMode: Text.Wrap
+                            }
+
+                            ToggleRow {
+                                visible: root.deepFilterManager && root.deepFilterManager.installed
+                                title: qsTr("استفاده از DeepFilterNet3 در حالت «استودیو»")
+                                subtitle: qsTr("در صورت غیرفعال بودن، حالت «استودیو» از مدل عصبی سبک داخلی استفاده می‌کند")
+                                checked: root.appSettings.deepFilterEnabled
+                                onToggled: (v) => root.appSettings.deepFilterEnabled = v
+                            }
                         }
                     }
 

@@ -9,6 +9,8 @@ Item {
 
     required property WebSessionManager webSession
     required property WebEngineProfile webProfile
+    property var appSettings: null
+    property var deepFilterManager: null
     property bool tabActive: false
     property string initialExternalUrl: ""
 
@@ -964,6 +966,8 @@ Item {
                 anchors.fill: parent
                 visible: root.nativeLiveMode
                 webSession: root.webSession
+                appSettings: root.appSettings
+                deepFilterManager: root.deepFilterManager
                 currentRoomUrl: root.savedRoomUrl !== ""
                                 ? root.savedRoomUrl
                                 : root.computeActiveRoomUrl()

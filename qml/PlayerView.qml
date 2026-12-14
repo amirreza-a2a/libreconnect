@@ -9,6 +9,7 @@ Item {
 
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
+    property var deepFilterManager: null
     required property LibraryModel libraryModel
     property bool fullscreenMode: false
 
@@ -283,6 +284,9 @@ Item {
                 id: mpv
                 anchors.fill: parent
                 visible: root.timelineEngine.loaded && mpv.videoActive
+                deepFilterLadspaPath: root.deepFilterManager ? root.deepFilterManager.ladspaPluginPath : ""
+                deepFilterEnabled: root.appSettings.deepFilterEnabled
+                                   && (root.deepFilterManager ? root.deepFilterManager.ladspaInstalled : false)
 
                 onPositionChanged: {
                     root.timelineEngine.chatModel.updatePlaybackRecordingTime(position)

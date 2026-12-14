@@ -69,6 +69,7 @@ private slots:
     void testMpvFilterRuntimeErrorDetection();
     void testFfmpegPlanBuilderVoiceModes();
     void testDeepFilterManagerDownloadVerifyUninstall();
+    void testDeepFilterExportPrepassPlan();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1344,6 +1345,39 @@ void LiveTests::testDeepFilterManagerDownloadVerifyUninstall()
     QVERIFY(!okMgr.installed());
     QVERIFY(okMgr.cliExecutablePath().isEmpty());
     QVERIFY(!QFileInfo::exists(installedCli));
+}
+
+void LiveTests::testDeepFilterExportPrepassPlan()
+{
+    using namespace LibreConnect;
+
+    MediaSegment s0;
+    s0.filePath = QStringLiteral("/tmp/df_in_0.wav");
+    s0.recordingOffsetSec = 0.0;
+    s0.durationSec = 30.0;
+
+    // When skipDenoiserStage=true (audio already denoised by deep-filter CLI),
+    // Studio export still applies highpass=100, lowpass=10000, clarity EQ, compressor, dynaudnorm, alimiter, and loudnorm,
+    // without duplicating arnndn or afftdn.
+    const QString predenoisedGraph = buildAudioFilterGraph(
+        0, {s0}, VoiceEnhanceMode::Studio, QString(), true, /*skipDenoiserStage=*/true);
+    QVERIFY(!predenoisedGraph.contains(QStringLiteral("arnndn")));
+    QVERIFY(!predenoisedGraph.contains(QStringLiteral("afftdn")));
+    QVERIFY(!predenoisedGraph.contains(QStringLiteral("ladspa")));
+    QVERIFY(predenoisedGraph.contains(QStringLiteral("[amixed]highpass=f=100,lowpass=f=10000,equalizer=f=300:t=q:w=1.2:g=-3")));
+    QVERIFY(predenoisedGraph.endsWith(QStringLiteral(",loudnorm=I=-16:TP=-1.5:LRA=11[aout]")));
+
+    const QStringList dfArgs = buildDeepFilterCliArgs(
+        QStringLiteral("/tmp/in_0.wav"), QStringLiteral("/tmp/df_out"));
+    QCOMPARE(dfArgs,
+             (QStringList{
+                 QStringLiteral("--compensate-delay"),
+                 QStringLiteral("--atten-lim-db"),
+                 QStringLiteral("85"),
+                 QStringLiteral("-o"),
+                 QStringLiteral("/tmp/df_out"),
+                 QStringLiteral("/tmp/in_0.wav")
+             }));
 }
 
 QTEST_MAIN(LiveTests)

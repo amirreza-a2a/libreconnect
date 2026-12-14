@@ -45,6 +45,8 @@ struct ExportJob {
     QString archiveName;
     LibreConnect::ExportPreset preset = LibreConnect::ExportPreset::Telegram;
     int voiceEnhanceMode = 0;
+    QString deepFilterCliPath;
+    bool deepFilterEnabled = false;
     bool includeChatSubtitles = false;
     bool darkBoard = false;
     bool followPdfZoom = true;
@@ -157,6 +159,90 @@ void paintAudioOnlyTitleCard(QImage &img, const QString &archiveName, double tot
     p.drawText(cardRect.adjusted(36, cardRect.height() - 88, -36, -24),
                Qt::AlignCenter,
                QStringLiteral("LibreConnect  •  %1").arg(durStr));
+}
+
+template <typename ProgressFn, typename CancelFn>
+bool runDeepFilterPrepass(const QString &ffmpegExe,
+                          const QString &deepFilterCliPath,
+                          const QString &workTempRoot,
+                          QVector<LibreConnect::MediaSegment> &segmentsInOut,
+                          const ProgressFn &postProgress,
+                          const CancelFn &isCancelled,
+                          bool &cancelledOut)
+{
+    const QFileInfo cliFi(deepFilterCliPath);
+    if (!cliFi.exists() || !cliFi.isFile() || segmentsInOut.isEmpty()) {
+        return false;
+    }
+
+    const QString dfInDir = QDir(workTempRoot).filePath(QStringLiteral("df_in"));
+    const QString dfOutDir = QDir(workTempRoot).filePath(QStringLiteral("df_out"));
+    QDir().mkpath(dfInDir);
+    QDir().mkpath(dfOutDir);
+
+    auto runStepProcess = [&](const QString &exe, const QStringList &stepArgs) -> bool {
+        ScopedFfmpegProcess scoped;
+        QProcess &p = scoped.process();
+        p.start(exe, stepArgs);
+        if (!p.waitForStarted(8000)) {
+            return false;
+        }
+        while (p.state() != QProcess::NotRunning) {
+            if (isCancelled()) {
+                cancelledOut = true;
+                scoped.terminateNow();
+                return false;
+            }
+            p.waitForFinished(120);
+        }
+        return !cancelledOut && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    };
+
+    QVector<LibreConnect::MediaSegment> processed = segmentsInOut;
+    const int segCount = static_cast<int>(processed.size());
+    for (int i = 0; i < segCount; ++i) {
+        if (isCancelled()) {
+            cancelledOut = true;
+            return false;
+        }
+        postProgress(0.01 + 0.08 * (static_cast<double>(i) / std::max(1, segCount)),
+                     VideoExporter::tr("حذف نویز استودیویی DeepFilterNet3 (بخش %1 از %2)...")
+                         .arg(i + 1)
+                         .arg(segCount),
+                     QString(),
+                     QString());
+
+        const QString wavName = QStringLiteral("df_seg_%1.wav").arg(i);
+        const QString wavInPath = QDir(dfInDir).filePath(wavName);
+        const QString wavOutPath = QDir(dfOutDir).filePath(wavName);
+
+        const QStringList toWavArgs = {
+            QStringLiteral("-y"),
+            QStringLiteral("-hide_banner"),
+            QStringLiteral("-loglevel"), QStringLiteral("error"),
+            QStringLiteral("-i"), processed.at(i).filePath,
+            QStringLiteral("-vn"),
+            QStringLiteral("-ar"), QStringLiteral("48000"),
+            QStringLiteral("-ac"), QStringLiteral("1"),
+            QStringLiteral("-c:a"), QStringLiteral("pcm_s16le"),
+            wavInPath
+        };
+        if (!runStepProcess(ffmpegExe, toWavArgs)) {
+            return false;
+        }
+        if (!runStepProcess(deepFilterCliPath, LibreConnect::buildDeepFilterCliArgs(wavInPath, dfOutDir))) {
+            return false;
+        }
+        const QFileInfo outFi(wavOutPath);
+        if (!outFi.exists() || outFi.size() <= 44) {
+            return false;
+        }
+        processed[i].filePath = wavOutPath;
+        QFile::remove(wavInPath);
+    }
+
+    segmentsInOut = std::move(processed);
+    return true;
 }
 
 } // namespace
@@ -321,6 +407,25 @@ void VideoExporter::openOutputFile() const
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_outputFilePath));
 }
 
+void VideoExporter::setDeepFilterCliPath(const QString &path)
+{
+    const QString clean = path.trimmed();
+    if (m_deepFilterCliPath == clean) {
+        return;
+    }
+    m_deepFilterCliPath = clean;
+    emit deepFilterChanged();
+}
+
+void VideoExporter::setDeepFilterEnabled(bool enabled)
+{
+    if (m_deepFilterEnabled == enabled) {
+        return;
+    }
+    m_deepFilterEnabled = enabled;
+    emit deepFilterChanged();
+}
+
 void VideoExporter::startExport(TimelineEngine *engine,
                                 const QString &outputPathOrUrl,
                                 const QString &presetId,
@@ -385,6 +490,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
     job->archiveName = engine->archiveName();
     job->preset = preset;
     job->voiceEnhanceMode = static_cast<int>(LibreConnect::clampVoiceEnhanceMode(voiceEnhanceMode));
+    job->deepFilterCliPath = m_deepFilterCliPath;
+    job->deepFilterEnabled = m_deepFilterEnabled;
     job->includeChatSubtitles = includeChatSubtitles && (preset != LibreConnect::ExportPreset::Audio);
     job->darkBoard = darkBoard;
     job->followPdfZoom = followPdfZoom;
@@ -462,10 +569,33 @@ void VideoExporter::startExport(TimelineEngine *engine,
         QFile::remove(stagedPath);
 
         const LibreConnect::VoiceEnhanceMode enhanceMode = LibreConnect::clampVoiceEnhanceMode(job->voiceEnhanceMode);
-        const QString rnnModelPath = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio)
+        QVector<LibreConnect::MediaSegment> effectiveAudioSegments = job->audioSegments;
+        bool skipDenoiserStage = false;
+
+        if (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio
+            && job->deepFilterEnabled
+            && !job->deepFilterCliPath.isEmpty()
+            && !effectiveAudioSegments.isEmpty()
+            && workTemp.isValid()) {
+            skipDenoiserStage = runDeepFilterPrepass(
+                job->ffmpegExe,
+                job->deepFilterCliPath,
+                workTemp.path(),
+                effectiveAudioSegments,
+                postProgress,
+                isCancelled,
+                cancelled);
+            if (!cancelled && !skipDenoiserStage) {
+                qWarning() << "[VideoExporter] DeepFilterNet3 CLI pre-pass failed; falling back to Layer 1 denoiser";
+                effectiveAudioSegments = job->audioSegments;
+            }
+        }
+
+        if (!cancelled) {
+        const QString rnnModelPath = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio && !skipDenoiserStage)
                                          ? LibreConnect::ensureBundledRnnoiseModel()
                                          : QString();
-        bool allowArnndn = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio)
+        bool allowArnndn = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio && !skipDenoiserStage)
                            && !rnnModelPath.isEmpty()
                            && LibreConnect::probeFfmpegFilter(job->ffmpegExe, QStringLiteral("arnndn"));
 
@@ -475,8 +605,9 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.voiceEnhanceMode = enhanceMode;
         planInput.rnnModelPath = rnnModelPath;
         planInput.allowArnndn = allowArnndn;
+        planInput.skipDenoiserStage = skipDenoiserStage;
         planInput.totalDuration = job->totalDuration;
-        planInput.audioSegments = job->audioSegments;
+        planInput.audioSegments = effectiveAudioSegments;
         planInput.videoSegments = job->videoSegments;
         planInput.srtPath = srtPath;
         planInput.outputPath = stagedPath;
@@ -712,6 +843,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                     }
                 }
             }
+        }
         }
 
         if (ok) {

@@ -206,6 +206,10 @@ ApplicationWindow {
         id: settingsStore
     }
 
+    DeepFilterManager {
+        id: deepFilterManager
+    }
+
     TimelineEngine {
         id: engine
         onTimelineReady: {
@@ -239,6 +243,8 @@ ApplicationWindow {
 
     VideoExporter {
         id: videoExporter
+        deepFilterCliPath: deepFilterManager.cliExecutablePath
+        deepFilterEnabled: settingsStore.deepFilterEnabled && deepFilterManager.installed
     }
 
     LibraryModel {
@@ -374,6 +380,7 @@ ApplicationWindow {
                     SplitView.minimumWidth: 320
                     timelineEngine: engine
                     appSettings: settingsStore
+                    deepFilterManager: deepFilterManager
                     libraryModel: libraryStore
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
@@ -414,6 +421,8 @@ ApplicationWindow {
                     LiveClassView {
                         webSession: sessionManager
                         webProfile: webProfileHost.profile
+                        appSettings: settingsStore
+                        deepFilterManager: deepFilterManager
                         tabActive: root.currentTab === 1
                         initialExternalUrl: root.pendingLiveUrl
                         onExternalUrlConsumed: root.pendingLiveUrl = ""
@@ -546,6 +555,7 @@ ApplicationWindow {
                     exporter: videoExporter
                     timelineEngine: engine
                     appSettings: settingsStore
+                    deepFilterManager: deepFilterManager
                     webSession: sessionManager
                     onClosed: root.showExportDialog = false
                 }
@@ -561,6 +571,7 @@ ApplicationWindow {
             sourceComponent: Component {
                 SettingsDialog {
                     appSettings: settingsStore
+                    deepFilterManager: deepFilterManager
                     webSession: sessionManager
                     onClosed: root.showSettings = false
                 }

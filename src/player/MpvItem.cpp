@@ -649,6 +649,16 @@ void MpvItem::cycleVoiceEnhanceMode()
     setVoiceEnhanceMode((m_voiceEnhanceMode + 1) % 3);
 }
 
+void MpvItem::setDeepFilterLadspaPathProp(const QString &path)
+{
+    setDeepFilterLadspaPath(path, m_deepFilterLadspaEnabled);
+}
+
+void MpvItem::setDeepFilterEnabled(bool enabled)
+{
+    setDeepFilterLadspaPath(m_deepFilterLadspaPath, enabled);
+}
+
 void MpvItem::setDeepFilterLadspaPath(const QString &path, bool enabled)
 {
     const QString clean = path.trimmed();
@@ -660,6 +670,7 @@ void MpvItem::setDeepFilterLadspaPath(const QString &path, bool enabled)
     }
     m_deepFilterLadspaPath = clean;
     m_deepFilterLadspaEnabled = enabled;
+    emit deepFilterChanged();
     if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
         applyEnhanceModeToAllAudioTracks(false);
     }

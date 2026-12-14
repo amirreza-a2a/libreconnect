@@ -25,6 +25,8 @@ class VideoExporter : public QObject
     Q_PROPERTY(QString outputFilePath READ outputFilePath NOTIFY stateChanged)
     Q_PROPERTY(QString outputSizeText READ outputSizeText NOTIFY stateChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString deepFilterCliPath READ deepFilterCliPath WRITE setDeepFilterCliPath NOTIFY deepFilterChanged)
+    Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterChanged)
 
 public:
     explicit VideoExporter(QObject *parent = nullptr);
@@ -40,6 +42,10 @@ public:
     QString outputFilePath() const { return m_outputFilePath; }
     QString outputSizeText() const { return m_outputSizeText; }
     QString errorMessage() const { return m_errorMessage; }
+    QString deepFilterCliPath() const { return m_deepFilterCliPath; }
+    void setDeepFilterCliPath(const QString &path);
+    bool deepFilterEnabled() const { return m_deepFilterEnabled; }
+    void setDeepFilterEnabled(bool enabled);
 
     Q_INVOKABLE QString suggestOutputPath(TimelineEngine *engine,
                                           const QString &defaultDir,
@@ -62,6 +68,7 @@ signals:
     void progressChanged();
     void exportCompleted(const QString &filePath);
     void exportFailed(const QString &error);
+    void deepFilterChanged();
 
 private:
     static QString findFfmpegExecutable();
@@ -85,4 +92,6 @@ private:
     QString m_outputFilePath;
     QString m_outputSizeText;
     QString m_errorMessage;
+    QString m_deepFilterCliPath;
+    bool m_deepFilterEnabled = false;
 };
