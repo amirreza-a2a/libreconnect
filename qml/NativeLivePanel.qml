@@ -368,9 +368,13 @@ Rectangle {
 
                                 AppButton {
                                     compact: true
-                                    primary: liveMpv.voiceBoost
-                                    text: qsTr("تقویت صدا")
-                                    onClicked: liveMpv.toggleVoiceBoost()
+                                    primary: liveMpv.voiceEnhanceMode > 0
+                                    text: liveMpv.voiceEnhanceMode === 0
+                                          ? qsTr("🎙 تقویت صدا")
+                                          : (liveMpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو"))
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("چرخهٔ بهبود صدای زنده: خاموش ← شفاف ← استودیو")
+                                    onClicked: liveMpv.cycleVoiceEnhanceMode()
                                 }
 
                                 Item { Layout.fillWidth: true }

@@ -15,7 +15,7 @@ Rectangle {
     signal closed()
 
     property string selectedPreset: "telegram" // "telegram" | "hd" | "audio"
-    property bool optVoiceBoost: appSettings.defaultVoiceBoost
+    property int optVoiceEnhanceMode: appSettings.defaultVoiceEnhanceMode
     property bool optIncludeChat: timelineEngine.chatModel.totalCount > 0
     property bool optDarkBoard: appSettings.defaultDarkBoard
     property bool optFollowPdfZoom: appSettings.defaultFollowPdfZoom
@@ -409,12 +409,60 @@ Rectangle {
                             anchors.margins: 12
                             spacing: 10
 
-                            OptionToggle {
-                                title: qsTr("اعمال تقویت صدای استاد (Voice Boost)")
-                                subtitle: qsTr("حذف نویز بم و یکنواخت‌سازی بلندی صدا در فایل خروجی")
-                                checked: root.optVoiceBoost
-                                controlEnabled: !root.exporter.exporting
-                                onToggled: (v) => root.optVoiceBoost = v
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("پردازش و تقویت صدای استاد در خروجی")
+                                            color: "#f1f5f9"
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: root.optVoiceEnhanceMode === 2
+                                                  ? qsTr("حذف نویز عصبی + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)")
+                                                  : (root.optVoiceEnhanceMode === 1
+                                                     ? qsTr("حذف همهمهٔ بم + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)")
+                                                     : qsTr("خروج صدای خام کلاس بدون فیلتر یا تغییر تراز صدا"))
+                                            color: "#94a3b8"
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        spacing: 4
+                                        enabled: !root.exporter.exporting
+
+                                        Repeater {
+                                            model: [
+                                                { mode: 0, label: qsTr("خاموش") },
+                                                { mode: 1, label: qsTr("شفاف") },
+                                                { mode: 2, label: qsTr("استودیو") }
+                                            ]
+
+                                            AppButton {
+                                                required property var modelData
+                                                compact: true
+                                                active: root.optVoiceEnhanceMode === modelData.mode
+                                                text: modelData.label
+                                                onClicked: root.optVoiceEnhanceMode = modelData.mode
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             OptionToggle {
@@ -662,7 +710,7 @@ Rectangle {
                                 root.timelineEngine,
                                 root.effectiveOutputPath,
                                 root.selectedPreset,
-                                root.optVoiceBoost,
+                                root.optVoiceEnhanceMode,
                                 root.optIncludeChat,
                                 root.optDarkBoard,
                                 root.optFollowPdfZoom

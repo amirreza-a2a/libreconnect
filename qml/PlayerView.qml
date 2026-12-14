@@ -65,7 +65,7 @@ Item {
     function loadTimeline() {
         mpv.loadFromTimeline(root.timelineEngine)
         mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
-        mpv.voiceBoost = root.appSettings.defaultVoiceBoost
+        mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
         root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
         root.darkBoard = root.appSettings.defaultDarkBoard
         root.timelineEngine.whiteboardEngine.updatePosition(0.0)
@@ -132,8 +132,14 @@ Item {
     }
 
     function toggleVoiceBoost() {
-        mpv.toggleVoiceBoost()
-        root.showOsd("🎙", mpv.voiceBoost ? qsTr("تقویت صدای استاد: روشن") : qsTr("تقویت صدای استاد: خاموش"))
+        mpv.cycleVoiceEnhanceMode()
+        if (mpv.voiceEnhanceMode === 1) {
+            root.showOsd("🎙", qsTr("بهبود صدا: شفاف (حذف بم و وضوح گفتار)"))
+        } else if (mpv.voiceEnhanceMode === 2) {
+            root.showOsd("🎙✨", qsTr("بهبود صدا: استودیو (حذف نویز عصبی)"))
+        } else {
+            root.showOsd("🎙", qsTr("بهبود صدای استاد: خاموش"))
+        }
         root.wakeHud()
     }
 
@@ -256,8 +262,8 @@ Item {
         function onDefaultDarkBoardChanged() {
             root.darkBoard = root.appSettings.defaultDarkBoard
         }
-        function onDefaultVoiceBoostChanged() {
-            mpv.voiceBoost = root.appSettings.defaultVoiceBoost
+        function onDefaultVoiceEnhanceModeChanged() {
+            mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
         }
     }
 
@@ -867,7 +873,7 @@ Item {
                                     if (mpv.muted && delta > 0) {
                                         mpv.muted = false
                                     }
-                                    mpv.volume = Math.max(0, Math.min(150, mpv.volume + delta))
+                                    mpv.volume = Math.max(0, Math.min(200, mpv.volume + delta))
                                     root.showOsd(mpv.volume <= 0 ? "🔇" : "🔊",
                                                  qsTr("صدا: %1%").arg(Math.round(mpv.volume)))
                                     event.accepted = true
@@ -905,13 +911,18 @@ Item {
                         }
                     }
 
-                    // Voice Boost Toggle
+                    // Voice Enhance 3-Mode Toggle (Off -> Clear -> Studio)
                     AppButton {
                         compact: true
-                        active: mpv.voiceBoost
-                        text: root.compactControls ? "🎙" : qsTr("🎙 تقویت صدا")
+                        active: mpv.voiceEnhanceMode > 0
+                        text: root.compactControls
+                              ? (mpv.voiceEnhanceMode === 2 ? "🎙✨" : "🎙")
+                              : (mpv.voiceEnhanceMode === 0
+                                 ? qsTr("🎙 تقویت صدا")
+                                 : (mpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو")))
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("حذف نویز بم و متعادل‌سازی صدای استاد (V)")
+                        ToolTip.text: qsTr("چرخهٔ بهبود صدای استاد (V): خاموش ← شفاف ← استودیو — فعلی: %1")
+                                          .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         onClicked: root.toggleVoiceBoost()
                     }
 

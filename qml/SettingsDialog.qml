@@ -325,11 +325,49 @@ Rectangle {
                             onToggled: (v) => root.appSettings.chatPanelVisible = v
                         }
 
-                        ToggleRow {
-                            title: qsTr("تقویت پیش‌فرض صدای استاد (Voice Boost)")
-                            subtitle: qsTr("حذف نویز بم و متعادل‌سازی خودکار صدای ضبط‌شده در شروع هر جلسه (میانبر V)")
-                            checked: root.appSettings.defaultVoiceBoost
-                            onToggled: (v) => root.appSettings.defaultVoiceBoost = v
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("تقویت پیش‌فرض صدای استاد")
+                                    color: "#f1f5f9"
+                                    font.pixelSize: 13
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("میانبر V در پخش‌کننده: خاموش ← شفاف (حذف بم/سوت و وضوح) ← استودیو (حذف نویز عصبی)")
+                                    color: "#94a3b8"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+
+                            Repeater {
+                                model: [
+                                    { mode: 0, label: qsTr("خاموش") },
+                                    { mode: 1, label: qsTr("شفاف") },
+                                    { mode: 2, label: qsTr("استودیو") }
+                                ]
+
+                                AppButton {
+                                    required property var modelData
+                                    compact: true
+                                    active: root.appSettings.defaultVoiceEnhanceMode === modelData.mode
+                                    text: modelData.label
+                                    onClicked: {
+                                        root.appSettings.defaultVoiceEnhanceMode = modelData.mode
+                                        root.showFeedback(qsTr("حالت پیش‌فرض صدای استاد روی «%1» تنظیم شد.").arg(modelData.label), false)
+                                    }
+                                }
+                            }
                         }
 
                         ToggleRow {

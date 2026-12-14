@@ -8,7 +8,7 @@ Slider {
 
     implicitHeight: 24
     from: 0
-    to: 150
+    to: 200
     stepSize: 5
 
     background: Rectangle {
@@ -24,6 +24,16 @@ Slider {
             height: parent.height
             radius: 2
             color: control.boosted ? "#f59e0b" : "#3b82f6"
+        }
+
+        // 100% unity gain tick divider
+        Rectangle {
+            x: parent.width * 0.5 - 1
+            y: -2
+            width: 2
+            height: parent.height + 4
+            radius: 1
+            color: "#64748b"
         }
     }
 
