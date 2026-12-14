@@ -10,6 +10,8 @@
 #include <QJsonObject>
 #include <QNetworkCookie>
 #include <QNetworkRequest>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -17,6 +19,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
@@ -60,6 +63,7 @@ private slots:
     void testPdfDownloadFormInterstitial();
     void testAudioFilterChainAndEscaping();
     void testBundledModelExtraction();
+    void testAppSettingsVoiceEnhanceMigration();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1135,6 +1139,49 @@ void LiveTests::testBundledModelExtraction()
     const QString repairedPath = LibreConnect::ensureBundledRnnoiseModel(tmpDir.path());
     QCOMPARE(repairedPath, modelPath);
     QVERIFY(LibreConnect::isValidRnnoiseModelFile(repairedPath));
+}
+
+void LiveTests::testAppSettingsVoiceEnhanceMigration()
+{
+    QTemporaryDir cfgDir;
+    QVERIFY(cfgDir.isValid());
+    const QString prevOrg = QCoreApplication::organizationName();
+    const QString prevApp = QCoreApplication::applicationName();
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfgDir.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfgDir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("SettingsMigrationTest"));
+    auto restore = qScopeGuard([&]() {
+        QCoreApplication::setOrganizationName(prevOrg);
+        QCoreApplication::setApplicationName(prevApp);
+    });
+
+    {
+        QSettings seed;
+        seed.clear();
+        seed.setValue(QStringLiteral("player/defaultVoiceBoost"), true);
+        seed.sync();
+    }
+
+    // Legacy boolean defaultVoiceBoost=true must migrate cleanly to VoiceClear (1)
+    AppSettings migrated;
+    QCOMPARE(migrated.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceClear));
+    QCOMPARE(migrated.deepFilterEnabled(), false);
+
+    // Clamping & persistence check
+    migrated.setDefaultVoiceEnhanceMode(99);
+    QCOMPARE(migrated.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceStudio));
+    migrated.setDeepFilterEnabled(true);
+    QCOMPARE(migrated.deepFilterEnabled(), true);
+
+    AppSettings reloaded;
+    QCOMPARE(reloaded.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceStudio));
+    QCOMPARE(reloaded.deepFilterEnabled(), true);
+
+    // resetToDefaults resets both
+    reloaded.resetToDefaults();
+    QCOMPARE(reloaded.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceOff));
+    QCOMPARE(reloaded.deepFilterEnabled(), false);
 }
 
 QTEST_MAIN(LiveTests)

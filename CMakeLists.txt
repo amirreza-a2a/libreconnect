@@ -486,6 +486,10 @@ if(Qt6Test_FOUND)
 
         tests/LiveTests.cpp
 
+        src/core/AppSettings.h
+
+        src/core/AppSettings.cpp
+
         src/core/AudioFilterChain.cpp
 
         src/core/DeepLinkParser.cpp

@@ -17,10 +17,19 @@ class AppSettings : public QObject
     Q_PROPERTY(bool defaultFollowPdfZoom READ defaultFollowPdfZoom WRITE setDefaultFollowPdfZoom NOTIFY defaultFollowPdfZoomChanged)
     Q_PROPERTY(bool defaultDarkBoard READ defaultDarkBoard WRITE setDefaultDarkBoard NOTIFY defaultDarkBoardChanged)
     Q_PROPERTY(bool defaultVoiceBoost READ defaultVoiceBoost WRITE setDefaultVoiceBoost NOTIFY defaultVoiceBoostChanged)
+    Q_PROPERTY(int defaultVoiceEnhanceMode READ defaultVoiceEnhanceMode WRITE setDefaultVoiceEnhanceMode NOTIFY defaultVoiceEnhanceModeChanged)
+    Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterEnabledChanged)
     Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
     Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
 
 public:
+    enum VoiceEnhanceMode {
+        VoiceOff = 0,
+        VoiceClear = 1,
+        VoiceStudio = 2
+    };
+    Q_ENUM(VoiceEnhanceMode)
+
     explicit AppSettings(QObject *parent = nullptr);
 
     bool chatPanelVisible() const { return m_chatPanelVisible; }
@@ -41,8 +50,16 @@ public:
     bool defaultDarkBoard() const { return m_defaultDarkBoard; }
     void setDefaultDarkBoard(bool dark);
 
-    bool defaultVoiceBoost() const { return m_defaultVoiceBoost; }
+    bool defaultVoiceBoost() const { return m_defaultVoiceEnhanceMode > VoiceOff; }
     void setDefaultVoiceBoost(bool boost);
+
+    int defaultVoiceEnhanceMode() const { return m_defaultVoiceEnhanceMode; }
+    void setDefaultVoiceEnhanceMode(int mode);
+
+    bool deepFilterEnabled() const { return m_deepFilterEnabled; }
+    void setDeepFilterEnabled(bool enabled);
+
+    Q_INVOKABLE QString voiceEnhanceModeLabel(int mode) const;
 
     bool promptMissingPdf() const { return m_promptMissingPdf; }
     void setPromptMissingPdf(bool prompt);
@@ -69,6 +86,8 @@ signals:
     void defaultFollowPdfZoomChanged();
     void defaultDarkBoardChanged();
     void defaultVoiceBoostChanged();
+    void defaultVoiceEnhanceModeChanged();
+    void deepFilterEnabledChanged();
     void promptMissingPdfChanged();
     void rememberedPdfCountChanged();
     void resumePositionsChanged();
@@ -82,7 +101,8 @@ private:
     int m_seekStepSeconds = 10;
     bool m_defaultFollowPdfZoom = true;
     bool m_defaultDarkBoard = false;
-    bool m_defaultVoiceBoost = false;
+    int m_defaultVoiceEnhanceMode = VoiceOff;
+    bool m_deepFilterEnabled = false;
     bool m_promptMissingPdf = true;
     int m_rememberedPdfCount = 0;
 };

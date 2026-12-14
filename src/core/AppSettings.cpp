@@ -20,7 +20,16 @@ AppSettings::AppSettings(QObject *parent)
     m_seekStepSeconds = std::clamp(s.value(QStringLiteral("player/seekStepSeconds"), 10).toInt(), 1, 120);
     m_defaultFollowPdfZoom = s.value(QStringLiteral("player/defaultFollowPdfZoom"), true).toBool();
     m_defaultDarkBoard = s.value(QStringLiteral("player/defaultDarkBoard"), false).toBool();
-    m_defaultVoiceBoost = s.value(QStringLiteral("player/defaultVoiceBoost"), false).toBool();
+    if (s.contains(QStringLiteral("player/defaultVoiceEnhanceMode"))) {
+        m_defaultVoiceEnhanceMode = std::clamp(
+            s.value(QStringLiteral("player/defaultVoiceEnhanceMode"), static_cast<int>(VoiceOff)).toInt(),
+            static_cast<int>(VoiceOff),
+            static_cast<int>(VoiceStudio));
+    } else if (s.value(QStringLiteral("player/defaultVoiceBoost"), false).toBool()) {
+        m_defaultVoiceEnhanceMode = static_cast<int>(VoiceClear);
+        s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), m_defaultVoiceEnhanceMode);
+    }
+    m_deepFilterEnabled = s.value(QStringLiteral("audio/deepFilterEnabled"), false).toBool();
     m_promptMissingPdf = s.value(QStringLiteral("privacy/promptMissingPdf"), true).toBool();
     refreshRememberedPdfCount();
 }
@@ -119,14 +128,51 @@ void AppSettings::setDefaultDarkBoard(bool dark)
 
 void AppSettings::setDefaultVoiceBoost(bool boost)
 {
-    if (m_defaultVoiceBoost == boost) {
+    setDefaultVoiceEnhanceMode(boost ? static_cast<int>(VoiceClear) : static_cast<int>(VoiceOff));
+}
+
+void AppSettings::setDefaultVoiceEnhanceMode(int mode)
+{
+    const int clamped = std::clamp(mode, static_cast<int>(VoiceOff), static_cast<int>(VoiceStudio));
+    if (m_defaultVoiceEnhanceMode == clamped) {
         return;
     }
-    m_defaultVoiceBoost = boost;
+    const bool wasBoost = (m_defaultVoiceEnhanceMode > VoiceOff);
+    m_defaultVoiceEnhanceMode = clamped;
+    const bool isBoost = (m_defaultVoiceEnhanceMode > VoiceOff);
     QSettings s;
-    s.setValue(QStringLiteral("player/defaultVoiceBoost"), m_defaultVoiceBoost);
+    s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), m_defaultVoiceEnhanceMode);
+    s.setValue(QStringLiteral("player/defaultVoiceBoost"), isBoost);
     s.sync();
-    emit defaultVoiceBoostChanged();
+    emit defaultVoiceEnhanceModeChanged();
+    if (wasBoost != isBoost) {
+        emit defaultVoiceBoostChanged();
+    }
+}
+
+void AppSettings::setDeepFilterEnabled(bool enabled)
+{
+    if (m_deepFilterEnabled == enabled) {
+        return;
+    }
+    m_deepFilterEnabled = enabled;
+    QSettings s;
+    s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
+    s.sync();
+    emit deepFilterEnabledChanged();
+}
+
+QString AppSettings::voiceEnhanceModeLabel(int mode) const
+{
+    switch (std::clamp(mode, static_cast<int>(VoiceOff), static_cast<int>(VoiceStudio))) {
+    case VoiceClear:
+        return tr("شفاف");
+    case VoiceStudio:
+        return tr("استودیو");
+    case VoiceOff:
+    default:
+        return tr("خاموش");
+    }
 }
 
 void AppSettings::setPromptMissingPdf(bool prompt)
@@ -169,7 +215,9 @@ void AppSettings::resetToDefaults()
     const bool seekChanged = (m_seekStepSeconds != 10);
     const bool zoomChanged = (m_defaultFollowPdfZoom != true);
     const bool darkChanged = (m_defaultDarkBoard != false);
-    const bool voiceChanged = (m_defaultVoiceBoost != false);
+    const bool voiceChanged = (m_defaultVoiceEnhanceMode != static_cast<int>(VoiceOff));
+    const bool boostBoolChanged = (m_defaultVoiceEnhanceMode > VoiceOff);
+    const bool deepFilterChanged = (m_deepFilterEnabled != false);
     const bool promptChanged = (m_promptMissingPdf != true);
 
     m_chatPanelVisible = true;
@@ -178,7 +226,8 @@ void AppSettings::resetToDefaults()
     m_seekStepSeconds = 10;
     m_defaultFollowPdfZoom = true;
     m_defaultDarkBoard = false;
-    m_defaultVoiceBoost = false;
+    m_defaultVoiceEnhanceMode = static_cast<int>(VoiceOff);
+    m_deepFilterEnabled = false;
     m_promptMissingPdf = true;
 
     QSettings s;
@@ -188,7 +237,9 @@ void AppSettings::resetToDefaults()
     s.setValue(QStringLiteral("player/seekStepSeconds"), m_seekStepSeconds);
     s.setValue(QStringLiteral("player/defaultFollowPdfZoom"), m_defaultFollowPdfZoom);
     s.setValue(QStringLiteral("player/defaultDarkBoard"), m_defaultDarkBoard);
-    s.setValue(QStringLiteral("player/defaultVoiceBoost"), m_defaultVoiceBoost);
+    s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), m_defaultVoiceEnhanceMode);
+    s.setValue(QStringLiteral("player/defaultVoiceBoost"), false);
+    s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
     s.setValue(QStringLiteral("privacy/promptMissingPdf"), m_promptMissingPdf);
     s.sync();
 
@@ -211,7 +262,13 @@ void AppSettings::resetToDefaults()
         emit defaultDarkBoardChanged();
     }
     if (voiceChanged) {
+        emit defaultVoiceEnhanceModeChanged();
+    }
+    if (boostBoolChanged) {
         emit defaultVoiceBoostChanged();
+    }
+    if (deepFilterChanged) {
+        emit deepFilterEnabledChanged();
     }
     if (promptChanged) {
         emit promptMissingPdfChanged();
