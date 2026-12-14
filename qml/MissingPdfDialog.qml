@@ -13,6 +13,14 @@ Rectangle {
     signal openLiveLoginRequested()
     signal closed()
 
+    function preferredHttpsServerUrl(rawUrl) {
+        const s = String(rawUrl || "").trim()
+        if (s === "") {
+            return ""
+        }
+        return s.replace(/^http:\/\/(?!(?:localhost|127\.0\.0\.1)(?:[:\/]|$))/i, "https://")
+    }
+
     color: "#cc05080f"
 
     // Absorb clicks behind the modal card
@@ -98,7 +106,7 @@ Rectangle {
                         font.family: "monospace"
                         font.pixelSize: 12
                         clip: true
-                        text: root.webSession.serverBaseUrl
+                        text: root.preferredHttpsServerUrl(root.webSession.serverBaseUrl)
                     }
                 }
             }

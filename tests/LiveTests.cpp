@@ -4,10 +4,16 @@
 #include <QByteArray>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkCookie>
+#include <QNetworkRequest>
+#include <QSignalSpy>
+#include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -15,6 +21,7 @@
 #include "LiveFrameDemuxer.h"
 #include "LiveRoomBootstrap.h"
 #include "LiveRoomClient.h"
+#include "WebSessionManager.h"
 
 namespace {
 
@@ -47,6 +54,9 @@ private slots:
     void testBinaryChunkReassemblyAndF0V0VGuard();
     void testLiveFlvMuxerTagFramingAndLoopback();
     void testBootstrapCapturedAndFallbackLogic();
+    void testPdfHttpsUpgradeAndSecureCookieDownload();
+    void testPdfZipExtractionAnd404Classification();
+    void testPdfDownloadFormInterstitial();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -605,6 +615,416 @@ void LiveTests::testBinaryChunkReassemblyAndF0V0VGuard()
     client.ingestBinaryMessageForTest(buildWsFrame(0x08, 250, "nsID_1", QByteArrayLiteral("\x62\x01\x02\x03\x04")));
     QCOMPARE(client.liveAudioUrls().size(), 1);
     QVERIFY(client.liveAudioUrls().at(0).startsWith(QStringLiteral("http://127.0.0.1:")));
+}
+
+void LiveTests::testPdfHttpsUpgradeAndSecureCookieDownload()
+{
+    // 1) http:// server URL & http:// downloadUrl must upgrade to https:// for non-loopback hosts
+    QString err;
+    const QUrl u1 = WebSessionManager::resolvePdfDownloadUrl(
+        QStringLiteral("http://vc2.shirazu.ac.ir/"),
+        QStringLiteral("/_a7/p123/source/slides.pdf"),
+        &err);
+    QVERIFY2(u1.isValid(), qPrintable(err));
+    QCOMPARE(u1.toString(), QStringLiteral("https://vc2.shirazu.ac.ir/_a7/p123/source/slides.pdf"));
+
+    const QUrl u2 = WebSessionManager::resolvePdfDownloadUrl(
+        QStringLiteral("https://vc2.shirazu.ac.ir"),
+        QStringLiteral("http://vc2.shirazu.ac.ir/_a7/p123/source/slides.pdf"),
+        &err);
+    QVERIFY2(u2.isValid(), qPrintable(err));
+    QCOMPARE(u2.toString(), QStringLiteral("https://vc2.shirazu.ac.ir/_a7/p123/source/slides.pdf"));
+
+    // Cross-host SSRF rejection
+    const QUrl blocked = WebSessionManager::resolvePdfDownloadUrl(
+        QStringLiteral("https://vc2.shirazu.ac.ir"),
+        QStringLiteral("https://evil.example/slides.pdf"),
+        &err);
+    QVERIFY(!blocked.isValid());
+
+    // 2) Secure BREEZESESSION cookie stored on https://vc2.shirazu.ac.ir is attached to request
+    WebSessionManager session;
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    session.setDownloadsDir(tmpDir.path());
+
+    QNetworkCookie secCookie(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("breez_secure_abc"));
+    secCookie.setDomain(QStringLiteral("vc2.shirazu.ac.ir"));
+    secCookie.setPath(QStringLiteral("/"));
+    secCookie.setSecure(true);
+    secCookie.setHttpOnly(true);
+    session.injectCookieForTest(secCookie);
+
+    const QNetworkRequest req = session.buildPdfRequest(u1, QStringLiteral("vc2.shirazu.ac.ir"));
+    QVERIFY(req.rawHeader("Cookie").contains("BREEZESESSION=breez_secure_abc"));
+    QCOMPARE(req.rawHeader("Referer"), QByteArrayLiteral("https://vc2.shirazu.ac.ir/"));
+
+    // 3) Loopback end-to-end test: HTML login response on attempt 1 -> automatic ?session= retry -> %PDF- saved
+    QNetworkCookie localCookie(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("loopback_sess"));
+    localCookie.setDomain(QStringLiteral("127.0.0.1"));
+    localCookie.setPath(QStringLiteral("/"));
+    session.injectCookieForTest(localCookie);
+
+    QTcpServer srv;
+    QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+    QStringList seenRequests;
+    QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, &seenRequests]() {
+        while (srv.hasPendingConnections()) {
+            QTcpSocket *sock = srv.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &seenRequests]() {
+                const QByteArray raw = sock->readAll();
+                seenRequests.append(QString::fromUtf8(raw));
+                const qsizetype lineEnd = raw.indexOf("\r\n");
+                const QByteArray firstLine = lineEnd > 0 ? raw.left(lineEnd) : raw;
+                if (firstLine.contains("session=loopback_sess")) {
+                    const QByteArray pdf = QByteArrayLiteral("%PDF-1.4\n%LibreConnectTest\n");
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: "
+                        + QByteArray::number(pdf.size())
+                        + "\r\nConnection: close\r\n\r\n" + pdf;
+                    sock->write(resp);
+                } else {
+                    const QByteArray html = QByteArrayLiteral("<html><title>Adobe Connect Login</title></html>");
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: "
+                        + QByteArray::number(html.size())
+                        + "\r\nConnection: close\r\n\r\n" + html;
+                    sock->write(resp);
+                }
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy completedSpy(&session, &WebSessionManager::pdfDownloadCompleted);
+    const QString localServerUrl = QStringLiteral("http://127.0.0.1:%1").arg(srv.serverPort());
+    session.downloadPdfFromServer(localServerUrl, QStringLiteral("/_a7/p1/source/lec1.pdf"), QStringLiteral("lec1.pdf"), 42);
+
+    QVERIFY(completedSpy.wait(4000));
+    QCOMPARE(completedSpy.count(), 1);
+    QCOMPARE(seenRequests.size(), 2);
+    QVERIFY(seenRequests.at(0).contains(QStringLiteral("Cookie: BREEZESESSION=loopback_sess")));
+    QVERIFY(seenRequests.at(1).contains(QStringLiteral("session=loopback_sess")));
+
+    const QString savedPath = completedSpy.at(0).at(0).toString();
+    QCOMPARE(completedSpy.at(0).at(1).toInt(), 42);
+    QFile savedFile(savedPath);
+    QVERIFY(savedFile.open(QIODevice::ReadOnly));
+    QVERIFY(savedFile.readAll().startsWith("%PDF-1.4"));
+}
+
+namespace {
+
+quint32 crc32Ieee(const QByteArray &data)
+{
+    quint32 crc = 0xFFFFFFFFU;
+    for (unsigned char b : data) {
+        crc ^= b;
+        for (int k = 0; k < 8; ++k) {
+            crc = (crc & 1U) ? ((crc >> 1) ^ 0xEDB88320U) : (crc >> 1);
+        }
+    }
+    return crc ^ 0xFFFFFFFFU;
+}
+
+void appendLE16(QByteArray &out, quint16 v)
+{
+    out.append(static_cast<char>(v & 0xFF));
+    out.append(static_cast<char>((v >> 8) & 0xFF));
+}
+
+void appendLE32(QByteArray &out, quint32 v)
+{
+    out.append(static_cast<char>(v & 0xFF));
+    out.append(static_cast<char>((v >> 8) & 0xFF));
+    out.append(static_cast<char>((v >> 16) & 0xFF));
+    out.append(static_cast<char>((v >> 24) & 0xFF));
+}
+
+QByteArray makeSingleFileStoredZip(const QByteArray &fileName, const QByteArray &content)
+{
+    const quint32 crc = crc32Ieee(content);
+    const quint32 sz = static_cast<quint32>(content.size());
+    const quint16 nameLen = static_cast<quint16>(fileName.size());
+
+    QByteArray out;
+    // Local file header
+    appendLE32(out, 0x04034B50U);
+    appendLE16(out, 20);
+    appendLE16(out, 0);
+    appendLE16(out, 0); // stored
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE32(out, crc);
+    appendLE32(out, sz);
+    appendLE32(out, sz);
+    appendLE16(out, nameLen);
+    appendLE16(out, 0);
+    out.append(fileName);
+    out.append(content);
+
+    const quint32 cdOffset = static_cast<quint32>(out.size());
+    // Central directory header
+    appendLE32(out, 0x02014B50U);
+    appendLE16(out, 20);
+    appendLE16(out, 20);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE32(out, crc);
+    appendLE32(out, sz);
+    appendLE32(out, sz);
+    appendLE16(out, nameLen);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE32(out, 0);
+    appendLE32(out, 0);
+    out.append(fileName);
+
+    const quint32 cdSize = static_cast<quint32>(out.size()) - cdOffset;
+    // End of central directory
+    appendLE32(out, 0x06054B50U);
+    appendLE16(out, 0);
+    appendLE16(out, 0);
+    appendLE16(out, 1);
+    appendLE16(out, 1);
+    appendLE32(out, cdSize);
+    appendLE32(out, cdOffset);
+    appendLE16(out, 0);
+    return out;
+}
+
+} // namespace
+
+void LiveTests::testPdfZipExtractionAnd404Classification()
+{
+    // 1) Pure PK\x03\x04 ZIP-wrapped PDF extraction check
+    const QByteArray fakePdf = QByteArrayLiteral("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n");
+    const QByteArray zipBytes = makeSingleFileStoredZip(QByteArrayLiteral("Elec1.1.pdf"), fakePdf);
+    QByteArray extractedPdf;
+    QVERIFY(WebSessionManager::extractPdfFromZipBytes(zipBytes, extractedPdf));
+    QCOMPARE(extractedPdf, fakePdf);
+
+    // 2) Loopback server returning HTTP 404 -> error message must mention 404, NOT login page
+    WebSessionManager session;
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    session.setDownloadsDir(tmpDir.path());
+
+    QTcpServer srv404;
+    QVERIFY(srv404.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srv404, &QTcpServer::newConnection, &srv404, [&srv404]() {
+        while (srv404.hasPendingConnections()) {
+            QTcpSocket *sock = srv404.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                sock->readAll();
+                const QByteArray body = QByteArrayLiteral("<html><body>404 Not Found</body></html>");
+                const QByteArray resp =
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: "
+                    + QByteArray::number(body.size())
+                    + "\r\nConnection: close\r\n\r\n" + body;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy errSpy(&session, &WebSessionManager::lastErrorChanged);
+    const QString url404 = QStringLiteral("http://127.0.0.1:%1").arg(srv404.serverPort());
+    session.downloadPdfFromServer(url404, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 7);
+
+    QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+    QVERIFY(session.lastError().contains(QStringLiteral("۴۰۴")) || session.lastError().contains(QStringLiteral("404")));
+    QVERIFY(!session.lastError().contains(QStringLiteral("صفحهٔ ورود")));
+
+    // 3) Loopback server returning ZIP-wrapped PDF -> extracts and emits pdfDownloadCompleted
+    QTcpServer srvZip;
+    QVERIFY(srvZip.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srvZip, &QTcpServer::newConnection, &srvZip, [&srvZip, zipBytes]() {
+        while (srvZip.hasPendingConnections()) {
+            QTcpSocket *sock = srvZip.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, zipBytes]() {
+                sock->readAll();
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: "
+                    + QByteArray::number(zipBytes.size())
+                    + "\r\nConnection: close\r\n\r\n" + zipBytes;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy okSpy(&session, &WebSessionManager::pdfDownloadCompleted);
+    const QString urlZip = QStringLiteral("http://127.0.0.1:%1").arg(srvZip.serverPort());
+    session.downloadPdfFromServer(urlZip, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 8);
+    QVERIFY(okSpy.wait(4000));
+    QCOMPARE(okSpy.count(), 1);
+    QFile outPdf(okSpy.at(0).at(0).toString());
+    QVERIFY(outPdf.open(QIODevice::ReadOnly));
+    QCOMPARE(outPdf.readAll(), fakePdf);
+
+    // 4) Loopback server returning 32KB "<title>Adobe Connect Central Login</title>" -> classified as login page
+    QTcpServer srvLogin;
+    QVERIFY(srvLogin.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srvLogin, &QTcpServer::newConnection, &srvLogin, [&srvLogin]() {
+        while (srvLogin.hasPendingConnections()) {
+            QTcpSocket *sock = srvLogin.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock]() {
+                sock->readAll();
+                const QByteArray body = QByteArrayLiteral("<html><head><title>Adobe Connect Central Login</title></head><body>")
+                    + QByteArray(8192, ' ') + QByteArrayLiteral("</body></html>");
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: "
+                    + QByteArray::number(body.size())
+                    + "\r\nConnection: close\r\n\r\n" + body;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy loginSpy(&session, &WebSessionManager::pdfDownloadNeedsLogin);
+    const QString urlLogin = QStringLiteral("http://127.0.0.1:%1").arg(srvLogin.serverPort());
+    session.downloadPdfFromServer(urlLogin, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 9);
+    QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+    QCOMPARE(loginSpy.count(), 1);
+    QVERIFY(session.lastError().contains(QStringLiteral("صفحهٔ ورود")));
+
+    // 5) With WebEngine PDF bridge ready, auth-gated HTTP response delegates to webEnginePdfRequested
+    WebSessionManager bridgedSession;
+    bridgedSession.setDownloadsDir(tmpDir.path());
+    bridgedSession.setWebEnginePdfBridgeReady(true);
+    QSignalSpy bridgeSpy(&bridgedSession, &WebSessionManager::webEnginePdfRequested);
+    QSignalSpy bridgeLoginSpy(&bridgedSession, &WebSessionManager::pdfDownloadNeedsLogin);
+    bridgedSession.downloadPdfFromServer(urlLogin, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 10);
+    QVERIFY(bridgeSpy.wait(4000));
+    QCOMPARE(bridgeSpy.count(), 1);
+    const int reqSerial = bridgeSpy.at(0).at(1).toInt();
+    bridgedSession.notifyWebEnginePdfPageLoaded(
+        reqSerial,
+        QUrl(QStringLiteral("https://vc2.shirazu.ac.ir/system/login")),
+        QStringLiteral("Adobe Connect Central Login"),
+        QStringLiteral("Login form"));
+    QCOMPARE(bridgeLoginSpy.count(), 1);
+    QVERIFY(!bridgedSession.downloading());
+}
+
+void LiveTests::testPdfDownloadFormInterstitial()
+{
+    const QByteArray fakePdf = QByteArrayLiteral("%PDF-1.4\n%InterstitialFollow\n");
+    const QByteArray zipWrappedPdf = makeSingleFileStoredZip(QByteArrayLiteral("Elec1 s11.pdf"), fakePdf);
+
+    WebSessionManager session;
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    session.setDownloadsDir(tmpDir.path());
+
+    QNetworkCookie ck(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("sess_form_test"));
+    ck.setDomain(QStringLiteral("127.0.0.1"));
+    ck.setPath(QStringLiteral("/"));
+    session.injectCookieForTest(ck);
+
+    // 1) POST downloadForm with hidden input -> returns ZIP-wrapped PDF
+    QTcpServer srvPost;
+    QVERIFY(srvPost.listen(QHostAddress::LocalHost, 0));
+    QStringList postReqs;
+    QObject::connect(&srvPost, &QTcpServer::newConnection, &srvPost, [&srvPost, &postReqs, zipWrappedPdf]() {
+        while (srvPost.hasPendingConnections()) {
+            QTcpSocket *sock = srvPost.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &postReqs, zipWrappedPdf]() {
+                const QByteArray raw = sock->readAll();
+                postReqs.append(QString::fromUtf8(raw));
+                if (raw.startsWith("POST /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true")) {
+                    QVERIFY(raw.contains("token=xyz123"));
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: "
+                        + QByteArray::number(zipWrappedPdf.size())
+                        + "\r\nConnection: close\r\n\r\n" + zipWrappedPdf;
+                    sock->write(resp);
+                } else {
+                    const QByteArray html = QByteArrayLiteral(
+                        "<html><head><title>Adobe Connect File Share</title></head>"
+                        "<body onload=\"document.forms['downloadForm'].submit();\">"
+                        "<form name=\"downloadForm\" method=\"post\" action=\"/_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true\">"
+                        "<input type=\"hidden\" name=\"token\" value=\"xyz123\">"
+                        "</form></body></html>");
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: "
+                        + QByteArray::number(html.size())
+                        + "\r\nConnection: close\r\n\r\n" + html;
+                    sock->write(resp);
+                }
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy okSpy1(&session, &WebSessionManager::pdfDownloadCompleted);
+    const QString url1 = QStringLiteral("http://127.0.0.1:%1").arg(srvPost.serverPort());
+    session.downloadPdfFromServer(
+        url1,
+        QStringLiteral("/system/download?download-url=/_a7/pkd3fgpo4p79/source/&name=Elec1+s11.pdf"),
+        QStringLiteral("Elec1 s11.pdf"),
+        11);
+    QVERIFY(okSpy1.wait(4000));
+    QCOMPARE(okSpy1.count(), 1);
+    QCOMPARE(postReqs.size(), 2);
+    QFile f1(okSpy1.at(0).at(0).toString());
+    QVERIFY(f1.open(QIODevice::ReadOnly));
+    QCOMPARE(f1.readAll(), fakePdf);
+
+    // 2) downloadForm with empty action -> fallback constructs /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true
+    QTcpServer srvFallback;
+    QVERIFY(srvFallback.listen(QHostAddress::LocalHost, 0));
+    QStringList fbReqs;
+    QObject::connect(&srvFallback, &QTcpServer::newConnection, &srvFallback, [&srvFallback, &fbReqs, fakePdf]() {
+        while (srvFallback.hasPendingConnections()) {
+            QTcpSocket *sock = srvFallback.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &fbReqs, fakePdf]() {
+                const QByteArray raw = sock->readAll();
+                fbReqs.append(QString::fromUtf8(raw));
+                if (raw.startsWith("GET /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true")) {
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: "
+                        + QByteArray::number(fakePdf.size())
+                        + "\r\nConnection: close\r\n\r\n" + fakePdf;
+                    sock->write(resp);
+                } else {
+                    const QByteArray html = QByteArrayLiteral(
+                        "<html><head><title>Adobe Connect File Share</title></head>"
+                        "<body><form name=\"downloadForm\" action=\"\"></form></body></html>");
+                    const QByteArray resp =
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html;charset=UTF-8\r\nContent-Length: "
+                        + QByteArray::number(html.size())
+                        + "\r\nConnection: close\r\n\r\n" + html;
+                    sock->write(resp);
+                }
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QSignalSpy okSpy2(&session, &WebSessionManager::pdfDownloadCompleted);
+    const QString url2 = QStringLiteral("http://127.0.0.1:%1").arg(srvFallback.serverPort());
+    session.downloadPdfFromServer(
+        url2,
+        QStringLiteral("/system/download?download-url=/_a7/pkd3fgpo4p79/source/&name=Elec1+s11.pdf"),
+        QStringLiteral("Elec1 s11.pdf"),
+        12);
+    QVERIFY(okSpy2.wait(4000));
+    QCOMPARE(okSpy2.count(), 1);
+    QCOMPARE(fbReqs.size(), 2);
+    QVERIFY(fbReqs.at(1).startsWith(QStringLiteral("GET /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true")));
 }
 
 QTEST_MAIN(LiveTests)

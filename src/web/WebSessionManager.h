@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QString>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -75,14 +76,31 @@ public:
     Q_INVOKABLE QVariantMap resolveAndPrepareUrl(const QString &rawUrl);
     Q_INVOKABLE int cookieCountForHost(const QString &hostOrUrl) const;
     Q_INVOKABLE bool hasBreezeSessionForHost(const QString &hostOrUrl) const;
+    QString breezeSessionForHost(const QString &hostOrUrl) const;
     QList<QNetworkCookie> cookiesForHost(const QString &hostOrUrl) const;
     QByteArray cookieHeaderForHost(const QString &hostOrUrl) const;
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
+
+    static QUrl resolvePdfDownloadUrl(const QString &serverBaseUrl,
+                                      const QString &relativeOrAbsoluteUrl,
+                                      QString *errorOut = nullptr);
+    static bool extractPdfFromZipBytes(const QByteArray &zipBytes, QByteArray &pdfBytesOut);
+    QNetworkRequest buildPdfRequest(const QUrl &url, const QString &host) const;
+    void injectCookieForTest(const QNetworkCookie &cookie) { trackCookieAdded(cookie); }
 
     Q_INVOKABLE void attachProfile(QObject *profileObj);
     Q_INVOKABLE void refreshCookiesFromProfile();
     void syncCookiesForHost(const QString &hostOrUrl, QObject *receiver, const std::function<void()> &callback);
     Q_INVOKABLE QString liveObserverScriptSource() const;
+    Q_INVOKABLE void setWebEnginePdfBridgeReady(bool ready);
+    Q_INVOKABLE bool tryHandleWebDownload(QObject *downloadObj);
+    Q_INVOKABLE void notifyWebEnginePdfPageLoaded(int requestSerial,
+                                                  const QUrl &pageUrl,
+                                                  const QString &pageTitle,
+                                                  const QString &bodyText);
+    Q_INVOKABLE void notifyWebEnginePdfLoadFailed(int requestSerial,
+                                                  const QUrl &pageUrl,
+                                                  const QString &errorString);
     Q_INVOKABLE void handleWebDownload(QObject *downloadObj);
     Q_INVOKABLE void noteVisitedUrl(const QUrl &url);
     Q_INVOKABLE void downloadPdfFromServer(const QString &serverBaseUrl,
@@ -105,6 +123,8 @@ signals:
     void zipDownloadCompleted(const QString &filePath);
     void pdfDownloadCompleted(const QString &filePath, int targetCtId);
     void pdfDownloadNeedsLogin(const QString &message);
+    void webEnginePdfRequested(const QUrl &url, int requestSerial);
+    void webEnginePdfCancelRequested();
 
 private:
     static QString defaultDownloadsDir();
@@ -117,6 +137,26 @@ private:
     void recomputeCookieCount();
     void cancelDownloadInternal(bool emitSignals);
     void cleanupActiveZipFile(bool cancelSave);
+    void startPdfRequestAttempt(const QUrl &initialUrl,
+                                const QString &host,
+                                const QString &fileName,
+                                int targetCtId,
+                                int attemptStage,
+                                int formHopsRemaining = 2,
+                                const QByteArray &postBody = QByteArray(),
+                                bool isPost = false);
+    void startWebEnginePdfDownload(const QUrl &targetUrl,
+                                   const QString &host,
+                                   const QString &fileName,
+                                   int targetCtId);
+    static bool isLoginLikeHtml(int httpStatus, const QString &finalUrl, const QString &bodyLower);
+    void failPdfDownload(int httpStatus,
+                         QNetworkReply::NetworkError netErr,
+                         const QString &errStr,
+                         const QString &finalUrl,
+                         const QString &contentType,
+                         const QByteArray &rawData);
+    void saveVerifiedPdfBytes(const QByteArray &pdfData, const QString &fileName, int targetCtId);
 
     QNetworkAccessManager m_nam;
     QNetworkCookieJar *m_cookieJar = nullptr;
@@ -144,4 +184,13 @@ private:
     QString m_lastDownloadedZipName;
     QString m_lastError;
     int m_cookieCount = 0;
+    int m_pdfRequestSerial = 0;
+    bool m_webEnginePdfBridgeReady = false;
+    bool m_webEnginePdfTried = false;
+    bool m_webPdfPending = false;
+    bool m_webPdfDownloadAccepted = false;
+    int m_webPdfTargetCtId = -1;
+    QString m_webPdfHost;
+    QString m_webPdfFileName;
+    std::unique_ptr<QTemporaryDir> m_webPdfTempDir;
 };
