@@ -83,11 +83,19 @@ jobs:
       - name: Bundle Qt 6, QtWebEngine, PDFium & libmpv into AppDir
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-          QMAKE: '${{ env.Qt6_DIR }}/bin/qmake'
           QML_SOURCES_PATHS: '${{ github.workspace }}/qml'
           EXTRA_QT_PLUGINS: 'platforms;platforminputcontexts;wayland-shell-integration;wayland-decoration-client;xcbglintegrations;imageformats;iconengines;tls;networkinformation;multimedia'
           EXTRA_QT_MODULES: 'webenginecore;webenginequick;pdf;websockets;webchannel;positioning;svg'
         run: |
+          QMAKE_BIN="$(command -v qmake6 || command -v qmake || find "${Qt6_DIR:-${QT_ROOT_DIR:-$GITHUB_WORKSPACE/..}}" -name qmake -type f 2>/dev/null | head -n 1)"
+          if [ -z "$QMAKE_BIN" ] || [ ! -x "$QMAKE_BIN" ]; then
+            echo "ERROR: Could not locate qmake binary" >&2
+            exit 1
+          fi
+          QT_ROOT="$(dirname "$(dirname "$QMAKE_BIN")")"
+          export QMAKE="$QMAKE_BIN"
+          echo "Resolved QMAKE=$QMAKE, QT_ROOT=$QT_ROOT"
+
           ./tools/linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             --executable AppDir/usr/bin/libreconnect \
@@ -95,7 +103,6 @@ jobs:
             --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/libreconnect.png \
             --plugin qt
 
-          QT_ROOT="${Qt6_DIR}"
           mkdir -p AppDir/usr/libexec AppDir/usr/resources AppDir/usr/translations/qtwebengine_locales
           cp -a "$QT_ROOT/libexec/QtWebEngineProcess" AppDir/usr/libexec/
           cp -a "$QT_ROOT/resources/"* AppDir/usr/resources/
@@ -288,6 +295,8 @@ jobs:
           cp -a . /tmp/archbuild/src/libreconnect-${{ steps.meta.outputs.version }}/
           cp packaging/arch/PKGBUILD /tmp/archbuild/PKGBUILD
           sed -i "s/^pkgver=.*/pkgver=${{ steps.meta.outputs.version }}/" /tmp/archbuild/PKGBUILD
+          sed -i "s/^source=.*/source=()/" /tmp/archbuild/PKGBUILD
+          sed -i "s/^sha256sums=.*/sha256sums=()/" /tmp/archbuild/PKGBUILD
           chown -R builder:builder /tmp/archbuild
 
           su - builder -c "cd /tmp/archbuild && makepkg --noextract --noconfirm -f"
