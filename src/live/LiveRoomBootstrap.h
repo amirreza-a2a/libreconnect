@@ -3,6 +3,7 @@
 #include <QList>
 #include <QNetworkCookie>
 #include <QString>
+#include <QVariantMap>
 
 namespace LibreConnect {
 
@@ -18,6 +19,7 @@ struct LiveRoomBootstrapInfo
     QString roomName;
     QString accountId;
     QString roomScoId;
+    bool loginPageDetected = false;
     QString errorMessage;
 };
 
@@ -35,6 +37,9 @@ public:
                                                const QString &originUrl,
                                                const QString &host,
                                                const QString &roomName = QString());
+
+    // Resolves captured JS bootstrap map (window.__lcLiveBootstrap / swfParam / wsConnectionURI / appInstance)
+    static LiveRoomBootstrapInfo fromCapturedMap(const QVariantMap &bootstrapMap);
 
     static QString defaultChromeUserAgent();
     static QString observerScriptSource();

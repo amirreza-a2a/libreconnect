@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import LibreConnect
 
 ApplicationWindow {
@@ -347,9 +348,9 @@ ApplicationWindow {
 
                 handle: Rectangle {
                     implicitWidth: 4
-                    color: SplitHandle.pressed
+                    color: T.SplitHandle.pressed
                            ? "#3b82f6"
-                           : (SplitHandle.hovered ? "#334155" : "#1e2636")
+                           : (T.SplitHandle.hovered ? "#334155" : "#1e2636")
                 }
 
                 LibraryPanel {

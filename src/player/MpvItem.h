@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QQuickFramebufferObject>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVector>
@@ -34,6 +35,7 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(bool voiceBoost READ voiceBoost WRITE setVoiceBoost NOTIFY voiceBoostChanged)
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
+    Q_PROPERTY(bool liveMode READ liveMode WRITE setLiveMode NOTIFY liveModeChanged)
 
 public:
     struct MpvHandleDeleter {
@@ -60,8 +62,13 @@ public:
     bool muted() const { return m_muted; }
     bool voiceBoost() const { return m_voiceBoost; }
     QString activeTracksText() const { return m_activeTracksText; }
+    bool liveMode() const { return m_liveMode; }
+    void setLiveMode(bool live);
 
     Q_INVOKABLE void loadFromTimeline(TimelineEngine *engine);
+    Q_INVOKABLE void loadLiveVideo(const QString &url);
+    Q_INVOKABLE void syncLiveAudioUrls(const QStringList &urls);
+    Q_INVOKABLE void stopLive();
     Q_INVOKABLE void togglePlayPause();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -87,6 +94,7 @@ signals:
     void mutedChanged();
     void voiceBoostChanged();
     void activeTracksTextChanged();
+    void liveModeChanged();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -106,7 +114,8 @@ private:
 
     static void onMpvRenderUpdate(void *ctx);
     static void drainMpvEvents(mpv_handle *h);
-    UniqueMpvHandle createHeadlessAudioMpv() const;
+    static void applyLiveOptions(mpv_handle *h);
+    UniqueMpvHandle createHeadlessAudioMpv(bool live = false) const;
     void destroyAudioTracks();
     void syncAllTracks(bool forceSeek);
     void syncSingleHandle(mpv_handle *h,
@@ -146,6 +155,9 @@ private:
     double m_volume = 100.0;
     bool m_muted = false;
     bool m_voiceBoost = false;
+    bool m_liveMode = false;
+    bool m_liveVideoOptionsApplied = false;
+    QString m_liveVideoUrl;
     QString m_activeTracksText;
 
     friend class MpvRenderer;

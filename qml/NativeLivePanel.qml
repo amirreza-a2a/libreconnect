@@ -47,22 +47,29 @@ Rectangle {
     }
 
     function connectWithCapturedOrFallback(captured) {
-        if (captured && (captured.rawSwfParam || (captured.ticket && (captured.rtmpUrl || captured.wsUrl)))) {
-            liveClient.connectWithBootstrap(captured)
+        const url = String(root.currentRoomUrl || "").trim()
+        if (captured && liveClient.connectWithBootstrap(captured, url, root.webSession)) {
             return
         }
-        const url = String(root.currentRoomUrl || "").trim()
         if (url !== "") {
             liveClient.connectToRoom(url, root.webSession)
         }
     }
 
     function disconnectRoom() {
+        liveMpv.stopLive()
         liveClient.disconnectFromRoom()
     }
 
+    Component.onDestruction: root.disconnectRoom()
+
     LiveRoomClient {
         id: liveClient
+
+        onLiveMediaUrlsChanged: {
+            liveMpv.loadLiveVideo(liveClient.liveVideoUrl)
+            liveMpv.syncLiveAudioUrls(liveClient.liveAudioUrls)
+        }
     }
 
     ColumnLayout {
@@ -82,8 +89,8 @@ Rectangle {
                 spacing: 10
 
                 Rectangle {
-                    width: 10
-                    height: 10
+                    Layout.preferredWidth: 10
+                    Layout.preferredHeight: 10
                     radius: 5
                     color: liveClient.connected ? "#22c55e" : (liveClient.connecting ? "#f59e0b" : "#64748b")
                 }
@@ -119,7 +126,7 @@ Rectangle {
                           : qsTr("اتصال زنده به کلاس")
                     onClicked: {
                         if (liveClient.connected || liveClient.connecting) {
-                            liveClient.disconnectFromRoom()
+                            root.disconnectRoom()
                         } else {
                             root.connectCurrentRoom()
                         }
@@ -137,7 +144,10 @@ Rectangle {
                 AppButton {
                     compact: true
                     text: qsTr("بازگشت به نمای وب")
-                    onClicked: root.switchToWebModeRequested()
+                    onClicked: {
+                        root.disconnectRoom()
+                        root.switchToWebModeRequested()
+                    }
                 }
             }
 
@@ -178,12 +188,12 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 0
 
-            // Stage & Native Stream Telemetry
+            // Stage, Live Video (screenshare), Audio Controls & Stream Telemetry
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.margins: 16
-                spacing: 12
+                Layout.margins: 14
+                spacing: 10
 
                 // Telemetry summary row
                 RowLayout {
@@ -202,7 +212,7 @@ Rectangle {
                             id: statCard
                             required property var modelData
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 62
+                            Layout.preferredHeight: 54
                             radius: 10
                             color: "#111622"
                             border.width: 1
@@ -210,13 +220,13 @@ Rectangle {
 
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 10
+                                anchors.margins: 8
                                 spacing: 2
 
                                 Label {
                                     text: statCard.modelData.title
                                     color: "#94a3b8"
-                                    font.pixelSize: 11
+                                    font.pixelSize: 10
                                 }
                                 Label {
                                     text: statCard.modelData.value
@@ -231,30 +241,188 @@ Rectangle {
                     }
                 }
 
-                // Active binary streams list
+                // Live Video / Screenshare Stage + Audio Bar
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: 12
+                    color: "#05070b"
+                    border.width: 1
+                    border.color: "#1e2636"
+                    clip: true
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 0
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            MpvItem {
+                                id: liveMpv
+                                anchors.fill: parent
+                                liveMode: true
+                                visible: liveClient.liveVideoUrl !== ""
+                                Component.onCompleted: {
+                                    if (liveClient.liveVideoUrl !== "") {
+                                        liveMpv.loadLiveVideo(liveClient.liveVideoUrl)
+                                    }
+                                    if (liveClient.liveAudioUrls.length > 0) {
+                                        liveMpv.syncLiveAudioUrls(liveClient.liveAudioUrls)
+                                    }
+                                }
+                            }
+
+                            // Stage placeholder when no screenshare video is active
+                            ColumnLayout {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 48, 460)
+                                visible: liveClient.liveVideoUrl === ""
+                                spacing: 8
+
+                                Label {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: liveClient.liveAudioUrls.length > 0
+                                          ? "🔊"
+                                          : (liveClient.connected ? "🖥️" : "📡")
+                                    font.pixelSize: 32
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
+                                    color: "#e2e8f0"
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    text: liveClient.liveAudioUrls.length > 0
+                                          ? qsTr("صدای زندهٔ کلاس در حال پخش است (%1 جریان)").arg(liveClient.liveAudioUrls.length)
+                                          : (liveClient.connected
+                                             ? qsTr("اتصال زنده برقرار است — در انتظار اشتراک صفحه یا صدا")
+                                             : qsTr("آمادهٔ اتصال نیتیو به کلاس"))
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
+                                    color: liveClient.unsupportedVideoNotice !== "" ? "#fbbf24" : "#64748b"
+                                    font.pixelSize: 11
+                                    text: liveClient.unsupportedVideoNotice !== ""
+                                          ? liveClient.unsupportedVideoNotice
+                                          : (liveClient.connected
+                                             ? qsTr("به‌محض شروع اشتراک صفحه توسط استاد، تصویر به‌صورت خودکار با تأخیر کم در همین بخش پخش می‌شود.")
+                                             : qsTr("ابتدا در «نمای وب» وارد کلاس شوید و سپس روی «اتصال زنده به کلاس» کلیک کنید."))
+                                }
+                            }
+                        }
+
+                        // Live Audio Control Strip (Mute / Volume / Voice Boost)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 46
+                            color: "#111622"
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 1
+                                color: "#1e2636"
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                AppButton {
+                                    compact: true
+                                    text: liveMpv.muted ? "🔇" : "🔊"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: liveMpv.muted ? qsTr("وصل صدا") : qsTr("قطع صدا")
+                                    onClicked: liveMpv.toggleMute()
+                                }
+
+                                VolumeSlider {
+                                    id: liveVolSlider
+                                    Layout.preferredWidth: 110
+                                    value: liveMpv.volume
+                                    boosted: liveMpv.volume > 100
+                                    onMoved: {
+                                        if (liveMpv.muted && value > 0) {
+                                            liveMpv.muted = false
+                                        }
+                                        liveMpv.volume = value
+                                    }
+                                }
+
+                                Label {
+                                    text: liveMpv.muted ? qsTr("بی‌صدا") : (Math.round(liveMpv.volume) + "%")
+                                    color: liveMpv.volume > 100 ? "#f59e0b" : "#94a3b8"
+                                    font.pixelSize: 11
+                                    Layout.preferredWidth: 42
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    primary: liveMpv.voiceBoost
+                                    text: qsTr("تقویت صدا")
+                                    onClicked: liveMpv.toggleVoiceBoost()
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    radius: 6
+                                    color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#052e16" : "#1e293b"
+                                    border.width: 1
+                                    border.color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#15803d" : "#334155"
+                                    implicitWidth: mediaBadgeLbl.implicitWidth + 14
+                                    implicitHeight: 24
+
+                                    Label {
+                                        id: mediaBadgeLbl
+                                        anchors.centerIn: parent
+                                        text: qsTr("صدا: %1  •  ویدیو: %2")
+                                              .arg(liveClient.liveAudioUrls.length)
+                                              .arg(liveClient.liveVideoUrl !== "" ? 1 : 0)
+                                        color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#4ade80" : "#94a3b8"
+                                        font.pixelSize: 10
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compact active binary streams strip
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 96
+                    radius: 10
                     color: "#111622"
                     border.width: 1
                     border.color: "#1e2636"
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 14
-                        spacing: 10
+                        anchors.margins: 10
+                        spacing: 6
 
                         Label {
-                            text: qsTr("جریان‌های زندهٔ شناسایی‌شده (پروتکل مستقیم wss://:1443)")
-                            color: "#e2e8f0"
-                            font.pixelSize: 13
+                            text: qsTr("جریان‌های زندهٔ شناسایی‌شده (wss://:1443)")
+                            color: "#cbd5e1"
+                            font.pixelSize: 11
                             font.bold: true
                         }
 
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            orientation: ListView.Horizontal
                             clip: true
                             spacing: 8
                             model: liveClient.activeStreams
@@ -262,53 +430,51 @@ Rectangle {
                             delegate: Rectangle {
                                 id: streamDelegate
                                 required property var modelData
-                                width: ListView.view ? ListView.view.width : 300
-                                height: 58
+                                width: Math.max(220, streamRow.implicitWidth + 20)
+                                height: ListView.view ? ListView.view.height : 46
                                 radius: 8
                                 color: "#151c2c"
                                 border.width: 1
                                 border.color: "#243045"
 
                                 RowLayout {
+                                    id: streamRow
                                     anchors.fill: parent
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 12
-                                    spacing: 10
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
 
                                     Rectangle {
-                                        radius: 6
+                                        radius: 5
                                         color: streamDelegate.modelData.kind === "screenshare" ? "#1e3a8a" : "#064e3b"
-                                        implicitWidth: kindLbl.implicitWidth + 14
-                                        implicitHeight: 24
+                                        implicitWidth: kindLbl.implicitWidth + 10
+                                        implicitHeight: 22
 
                                         Label {
                                             id: kindLbl
                                             anchors.centerIn: parent
                                             text: root.streamKindLabel(streamDelegate.modelData.kind)
                                             color: "#f8fafc"
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                         }
                                     }
 
                                     ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
+                                        spacing: 1
 
                                         Label {
                                             text: streamDelegate.modelData.streamName
                                             color: "#f1f5f9"
                                             font.family: "monospace"
-                                            font.pixelSize: 12
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
+                                            font.pixelSize: 11
                                         }
                                         Label {
-                                            text: qsTr("شناسه: %1  •  %2 بسته  •  %3")
+                                            text: qsTr("%1  •  %2 بسته  •  %3")
                                                   .arg(streamDelegate.modelData.nsId)
                                                   .arg(streamDelegate.modelData.packets)
                                                   .arg(root.formatBytes(streamDelegate.modelData.bytes))
                                             color: "#94a3b8"
-                                            font.pixelSize: 11
+                                            font.pixelSize: 10
                                         }
                                     }
                                 }
@@ -317,46 +483,9 @@ Rectangle {
                             Label {
                                 anchors.centerIn: parent
                                 visible: liveClient.activeStreams.length === 0
-                                width: Math.min(parent.width - 32, 420)
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.WordWrap
                                 color: "#64748b"
-                                font.pixelSize: 12
-                                text: liveClient.connected
-                                      ? qsTr("اتصال نیتیو برقرار است و منتظر انتشار جریان صدا یا اشتراک صفحه از سوی استاد هستیم...")
-                                      : qsTr("ابتدا در «نمای وب» وارد پورتال دانشگاه شوید تا نشست شما ثبت شود، سپس آدرس کلاس را باز کرده و روی «اتصال زنده به کلاس» بزنید.")
-                            }
-                        }
-
-                        // Beta architecture note
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: betaNoteRow.implicitHeight + 16
-                            radius: 8
-                            color: "#0f172a"
-                            border.width: 1
-                            border.color: "#1e3a8a"
-
-                            RowLayout {
-                                id: betaNoteRow
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                spacing: 10
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    color: "#93c5fd"
-                                    font.pixelSize: 11
-                                    text: qsTr("نسخهٔ بتای کلاینت نیتیو: اتصال WebSocket، احراز هویت، لیست حاضران، چت زنده، بالابردن دست و دریافت بسته‌های باینری به‌صورت کامل در C++20 اجرا می‌شود. برای مشاهدهٔ تصویر و صدای زنده، هر زمان می‌توانید با یک کلیک به نمای وب بروید.")
-                                }
-
-                                AppButton {
-                                    compact: true
-                                    primary: true
-                                    text: qsTr("پخش تصویر و صدا (وب)")
-                                    onClicked: root.switchToWebModeRequested()
-                                }
+                                font.pixelSize: 11
+                                text: qsTr("هنوز جریان رسانه‌ای فعالی ثبت نشده است.")
                             }
                         }
                     }

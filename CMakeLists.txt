@@ -274,6 +274,10 @@ qt_add_qml_module(libreconnect
 
         src/web/WebSessionManager.cpp
 
+        src/live/LiveFlvMuxer.h
+
+        src/live/LiveFlvMuxer.cpp
+
         src/live/LiveFrameDemuxer.h
 
         src/live/LiveFrameDemuxer.cpp
@@ -447,6 +451,86 @@ if(WIN32)
         WIN32_EXECUTABLE TRUE
 
     )
+
+endif()
+
+
+
+# --- Unit Tests ---
+
+find_package(Qt6 6.4 QUIET COMPONENTS Test)
+
+if(Qt6Test_FOUND)
+
+    enable_testing()
+
+    qt_add_executable(libreconnect_live_tests
+
+        tests/LiveTests.cpp
+
+        src/core/DeepLinkParser.cpp
+
+        src/core/FormatUtils.cpp
+
+        src/web/RecordingQueueModel.cpp
+
+        src/web/WebSessionManager.cpp
+
+        src/live/LiveFlvMuxer.cpp
+
+        src/live/LiveFrameDemuxer.cpp
+
+        src/live/LiveRoomBootstrap.cpp
+
+        src/live/LiveRoomClient.cpp
+
+    )
+
+    target_include_directories(libreconnect_live_tests
+
+        PRIVATE
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/web
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/live
+
+    )
+
+    target_link_libraries(libreconnect_live_tests
+
+        PRIVATE
+
+            Qt6::Core
+
+            Qt6::Gui
+
+            Qt6::Network
+
+            Qt6::Qml
+
+            Qt6::WebEngineCore
+
+            Qt6::WebEngineQuick
+
+            Qt6::Test
+
+            libreconnect_warnings
+
+    )
+
+    if(Qt6WebSockets_FOUND)
+
+        target_link_libraries(libreconnect_live_tests PRIVATE Qt6::WebSockets)
+
+        target_compile_definitions(libreconnect_live_tests PRIVATE LIBRECONNECT_HAS_WEBSOCKETS=1)
+
+    endif()
+
+    add_test(NAME LiveTests COMMAND libreconnect_live_tests)
 
 endif()
 

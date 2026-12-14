@@ -21,6 +21,9 @@ Item {
     property string currentRecordingUrl: ""
     property bool nativeLiveMode: false
     property string lastAutoHtmlRetryUrl: ""
+    property string savedRoomUrl: ""
+    property string lastNonMeetingHtmlUrl: ""
+    property var pendingBootstrapPayload: null
 
     // Hidden Chromium downloader + SESS -> vc2 SSO bridge state
     // dlMode: "idle" | "download" | "sso"
@@ -324,54 +327,204 @@ Item {
         }
     }
 
+    function computeActiveRoomUrl() {
+        const currentWeb = webView.url.toString()
+        if (currentWeb !== "" && currentWeb !== "about:blank") {
+            if (currentWeb.indexOf("/common/meetinghtml/") === -1) {
+                return currentWeb
+            }
+            if (root.lastNonMeetingHtmlUrl !== ""
+                && root.extractHost(root.lastNonMeetingHtmlUrl) === root.extractHost(currentWeb)) {
+                return root.lastNonMeetingHtmlUrl
+            }
+            return currentWeb
+        }
+        if (root.lastNonMeetingHtmlUrl !== "") {
+            return root.lastNonMeetingHtmlUrl
+        }
+        return String(urlInput.text || "").trim()
+    }
+
     onTabActiveChanged: root.maybeNavigateInitial()
+    onNativeLiveModeChanged: {
+        if (root.nativeLiveMode) {
+            returnToWebTimer.stop()
+            const active = root.computeActiveRoomUrl()
+            if (active !== "") {
+                root.savedRoomUrl = active
+            }
+        } else {
+            nativeConnectGraceTimer.stop()
+            root.pendingBootstrapPayload = null
+            nativeLivePanel.disconnectRoom()
+            returnToWebTimer.restart()
+        }
+    }
+
+    Timer {
+        id: nativeConnectGraceTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (!root.nativeLiveMode) {
+                root.pendingBootstrapPayload = null
+                return
+            }
+            const payload = root.pendingBootstrapPayload
+            root.pendingBootstrapPayload = null
+            nativeLivePanel.connectWithCapturedOrFallback(payload)
+        }
+    }
+
+    Timer {
+        id: returnToWebTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (!root.nativeLiveMode && root.savedRoomUrl !== "") {
+                const cur = webView.url.toString()
+                if (cur === "" || cur === "about:blank") {
+                    const reloadUrl = root.savedRoomUrl
+                    root.savedRoomUrl = ""
+                    webView.url = reloadUrl
+                }
+            }
+        }
+    }
 
     function queryCapturedLiveBootstrapAndConnect() {
+        const active = root.computeActiveRoomUrl()
+        if (active !== "") {
+            root.savedRoomUrl = active
+        }
+        root.webSession.refreshCookiesFromProfile()
+
+        const pageUrl = webView.url.toString()
+        if (pageUrl === "" || pageUrl === "about:blank") {
+            nativeLivePanel.connectWithCapturedOrFallback(null)
+            return
+        }
         const js = `
             (function() {
-                var s = window.__lcLiveBootstrap || {};
+                function looksLikeSwf(val) {
+                    return typeof val === "string" && (val.indexOf("swfUrl=") !== -1
+                        || val.indexOf("shell.swf") !== -1
+                        || (val.indexOf("ticket=") !== -1 && (val.indexOf("appInstance=") !== -1 || val.indexOf("origins=") !== -1)));
+                }
+                function extractSwfFromHtml(html) {
+                    if (!html || typeof html !== "string") return "";
+                    var m = html.match(/swfParam\\s*=\\s*["']([^"']{20,8192})["']/i);
+                    if (m) return m[1];
+                    m = html.match(/["'](swfUrl=[^"']{20,8192})["']/i);
+                    if (m) return m[1];
+                    m = html.match(/(https?(?:\\:\\/\\/|%3A%2F%2F)[^"'\\s<>]*shell\\.swf(?:\\?|%3F)[^"'\\s<>]{10,8192})/i);
+                    return m ? m[1] : "";
+                }
+
+                var href = (window.location && window.location.href) ? window.location.href : "";
+                var rawStore = window.__lcLiveBootstrap || {};
+                var s = (!rawStore.__pageHref || rawStore.__pageHref === href) ? rawStore : {};
                 var rawSwf = s.rawSwfParam || "";
                 var roomName = s.roomName || "";
-                if (!rawSwf && typeof window.swfParam === "string" && window.swfParam.indexOf("swfUrl=") !== -1) {
+                var ticket = s.ticket || "";
+                var rtmpUrl = s.rtmpUrl || "";
+                var wsUrl = s.wsUrl || "";
+                var swfUrl = s.swfUrl || "";
+                var appInstance = s.appInstance || "";
+
+                if (!rawSwf && looksLikeSwf(window.swfParam)) {
                     rawSwf = window.swfParam;
                 }
-                if (!rawSwf && window.location && window.location.search && window.location.search.indexOf("swfUrl=") !== -1) {
+                if (!rawSwf && window.location && looksLikeSwf(window.location.search)) {
                     rawSwf = window.location.search.replace(/^\\?/, "");
+                }
+                if (!wsUrl && typeof window.wsConnectionURI === "string" && window.wsConnectionURI.indexOf("ws") === 0) {
+                    wsUrl = window.wsConnectionURI;
+                }
+                if (!ticket && typeof window.ticket === "string" && window.ticket.length >= 12) {
+                    ticket = window.ticket;
+                }
+                if (!appInstance && typeof window.appInstance === "string" && window.appInstance.indexOf("/") !== -1) {
+                    appInstance = window.appInstance;
                 }
                 if (!roomName && typeof window.roomNameForMobile === "string" && window.roomNameForMobile) {
                     roomName = window.roomNameForMobile;
                 }
+
                 try {
                     var frames = document.querySelectorAll("iframe");
                     for (var i = 0; i < frames.length; i++) {
                         var fr = frames[i];
-                        if (!rawSwf && fr.src && fr.src.indexOf("swfUrl=") !== -1) {
+                        if (!rawSwf && fr.src && looksLikeSwf(fr.src)) {
                             var q = fr.src.indexOf("?");
-                            if (q !== -1) rawSwf = fr.src.slice(q + 1);
+                            rawSwf = q !== -1 ? fr.src.slice(q + 1) : fr.src;
                         }
                         try {
                             var cw = fr.contentWindow;
                             if (cw) {
-                                if (!rawSwf && typeof cw.swfParam === "string" && cw.swfParam.indexOf("swfUrl=") !== -1) {
+                                if (!rawSwf && looksLikeSwf(cw.swfParam)) {
                                     rawSwf = cw.swfParam;
+                                }
+                                if (!wsUrl && typeof cw.wsConnectionURI === "string" && cw.wsConnectionURI.indexOf("ws") === 0) {
+                                    wsUrl = cw.wsConnectionURI;
+                                }
+                                if (!ticket && typeof cw.ticket === "string" && cw.ticket.length >= 12) {
+                                    ticket = cw.ticket;
+                                }
+                                if (!appInstance && typeof cw.appInstance === "string" && cw.appInstance.indexOf("/") !== -1) {
+                                    appInstance = cw.appInstance;
                                 }
                                 var fs = cw.__lcLiveBootstrap;
                                 if (fs) {
-                                    if (!s.ticket && fs.ticket) s.ticket = fs.ticket;
-                                    if (!s.rtmpUrl && fs.rtmpUrl) s.rtmpUrl = fs.rtmpUrl;
-                                    if (!s.wsUrl && fs.wsUrl) s.wsUrl = fs.wsUrl;
-                                    if (!s.swfUrl && fs.swfUrl) s.swfUrl = fs.swfUrl;
+                                    if (!ticket && fs.ticket) ticket = fs.ticket;
+                                    if (!rtmpUrl && fs.rtmpUrl) rtmpUrl = fs.rtmpUrl;
+                                    if (!wsUrl && fs.wsUrl) wsUrl = fs.wsUrl;
+                                    if (!swfUrl && fs.swfUrl) swfUrl = fs.swfUrl;
+                                    if (!appInstance && fs.appInstance) appInstance = fs.appInstance;
                                     if (!rawSwf && fs.rawSwfParam) rawSwf = fs.rawSwfParam;
                                 }
+                            }
+                            if (!rawSwf && fr.contentDocument && fr.contentDocument.documentElement) {
+                                rawSwf = extractSwfFromHtml(fr.contentDocument.documentElement.innerHTML);
                             }
                         } catch (e) {}
                     }
                 } catch (e) {}
+
+                if (!rawSwf && typeof performance !== "undefined" && performance.getEntriesByType) {
+                    try {
+                        var entries = performance.getEntriesByType("resource");
+                        for (var r = 0; r < entries.length; r++) {
+                            var nm = entries[r] && entries[r].name ? entries[r].name : "";
+                            if (looksLikeSwf(nm)) {
+                                rawSwf = nm;
+                                break;
+                            }
+                        }
+                    } catch (e) {}
+                }
+
+                if (!rawSwf && !ticket && document && document.documentElement) {
+                    rawSwf = extractSwfFromHtml(document.documentElement.innerHTML);
+                }
+
+                try {
+                    if (window.__lcLiveBootstrap) {
+                        window.__lcLiveBootstrap.ticket = "";
+                        delete window.__lcLiveBootstrap;
+                    }
+                    if (window.top && window.top !== window && window.top.__lcLiveBootstrap) {
+                        window.top.__lcLiveBootstrap.ticket = "";
+                        delete window.top.__lcLiveBootstrap;
+                    }
+                } catch (e) {}
+
                 return {
-                    wsUrl: s.wsUrl || "",
-                    rtmpUrl: s.rtmpUrl || "",
-                    ticket: s.ticket || "",
-                    swfUrl: s.swfUrl || "",
+                    wsUrl: wsUrl,
+                    rtmpUrl: rtmpUrl,
+                    ticket: ticket,
+                    appInstance: appInstance,
+                    swfUrl: swfUrl,
                     rawSwfParam: rawSwf,
                     originUrl: s.originUrl || (window.location.origin || ""),
                     host: s.host || (window.location.hostname || ""),
@@ -379,14 +532,16 @@ Item {
                 };
             })();
         `
-        const pageUrl = webView.url.toString()
-        const expectedHost = root.extractHost(pageUrl !== "" ? pageUrl : urlInput.text)
+        const expectedHost = root.extractHost(pageUrl !== "" && pageUrl !== "about:blank" ? pageUrl : urlInput.text)
         webView.runJavaScript(js, function(res) {
-            if (res && expectedHost !== "" && res.host && res.host.toLowerCase() !== expectedHost) {
-                nativeLivePanel.connectWithCapturedOrFallback(null)
-            } else {
-                nativeLivePanel.connectWithCapturedOrFallback(res)
-            }
+            const payload = (res && expectedHost !== "" && res.host && res.host.toLowerCase() !== expectedHost)
+                ? null
+                : res
+            // Unload background WebEngineView before opening the native socket so Adobe Connect only sees one active session
+            webView.stop()
+            webView.url = "about:blank"
+            root.pendingBootstrapPayload = payload
+            nativeConnectGraceTimer.restart()
         })
     }
 
@@ -745,6 +900,9 @@ Item {
 
                 onUrlChanged: {
                     const urlStr = url.toString()
+                    if (urlStr === "" || urlStr === "about:blank") {
+                        return
+                    }
                     const htmlRetry = root.extractHtmlViewRedirectUrl(urlStr)
                     if (htmlRetry !== "" && htmlRetry !== root.lastAutoHtmlRetryUrl) {
                         root.lastAutoHtmlRetryUrl = htmlRetry
@@ -752,7 +910,10 @@ Item {
                         Qt.callLater(() => { webView.url = htmlRetry })
                         return
                     }
-                    if (urlStr !== "" && !urlInput.activeFocus) {
+                    if (urlStr.indexOf("/common/meetinghtml/") === -1) {
+                        root.lastNonMeetingHtmlUrl = urlStr
+                    }
+                    if (!urlInput.activeFocus) {
                         urlInput.text = urlStr
                     }
                     root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(urlStr) ? urlStr : ""
@@ -803,7 +964,9 @@ Item {
                 anchors.fill: parent
                 visible: root.nativeLiveMode
                 webSession: root.webSession
-                currentRoomUrl: urlInput.text
+                currentRoomUrl: root.savedRoomUrl !== ""
+                                ? root.savedRoomUrl
+                                : root.computeActiveRoomUrl()
                 onSwitchToWebModeRequested: root.nativeLiveMode = false
                 onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
                 onToastRequested: (message, isError) => root.toastRequested(message, isError)

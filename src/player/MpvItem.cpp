@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QMetaObject>
 #include <QPointer>
 #include <QOpenGLContext>
@@ -17,6 +18,11 @@ namespace {
 
 constexpr qint64 kSeekCooldownMs = 650;
 constexpr const char *kVoiceBoostFilter = "lavfi=[highpass=f=80,dynaudnorm=f=150:g=15:p=0.9]";
+
+bool isMpvLiveDebugEnabled()
+{
+    return qEnvironmentVariableIntValue("LIBRECONNECT_LIVE_DEBUG") > 0;
+}
 
 struct RenderCallbackContext {
     QPointer<MpvItem> item;
@@ -73,6 +79,7 @@ public:
             if (mpv_render_context_create(&ctx, m_videoMpv.get(), params) >= 0) {
                 m_mpvGl = ctx;
                 mpv_render_context_set_update_callback(m_mpvGl, MpvItem::onMpvRenderUpdate, &m_cbCtx);
+                MpvItem::onMpvRenderUpdate(&m_cbCtx);
             }
         }
         return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
@@ -123,6 +130,9 @@ MpvItem::MpvItem(QQuickItem *parent)
         mpv_set_option_string(videoHandle.get(), "ytdl", "no");
 
         if (mpv_initialize(videoHandle.get()) >= 0) {
+            if (isMpvLiveDebugEnabled()) {
+                mpv_request_log_messages(videoHandle.get(), "warn");
+            }
             m_videoMpv = std::move(videoHandle);
         }
     }
@@ -162,11 +172,68 @@ void MpvItem::drainMpvEvents(mpv_handle *h)
     if (!h) {
         return;
     }
-    while (mpv_wait_event(h, 0)->event_id != MPV_EVENT_NONE) {
+    const bool debug = isMpvLiveDebugEnabled();
+    while (true) {
+        const mpv_event *ev = mpv_wait_event(h, 0);
+        if (!ev || ev->event_id == MPV_EVENT_NONE) {
+            break;
+        }
+        if (!debug) {
+            continue;
+        }
+        if (ev->event_id == MPV_EVENT_LOG_MESSAGE && ev->data) {
+            const auto *msg = static_cast<const mpv_event_log_message *>(ev->data);
+            const QString text = QString::fromUtf8(msg->text ? msg->text : "").trimmed();
+            if (!text.isEmpty()) {
+                qInfo().noquote() << QStringLiteral("[LiveDebug Mpv %1/%2] %3")
+                                         .arg(QString::fromUtf8(msg->prefix ? msg->prefix : "core"),
+                                              QString::fromUtf8(msg->level ? msg->level : "info"),
+                                              text);
+            }
+        } else if (ev->event_id == MPV_EVENT_FILE_LOADED) {
+            auto propStr = [h](const char *name) -> QString {
+                if (char *s = mpv_get_property_string(h, name)) {
+                    const QString out = QString::fromUtf8(s);
+                    mpv_free(s);
+                    return out;
+                }
+                return QStringLiteral("-");
+            };
+            qInfo().noquote() << QStringLiteral("[LiveDebug Mpv] FILE_LOADED tracks=%1 audioCodec=%2 videoCodec=%3")
+                                     .arg(propStr("track-list/count"),
+                                          propStr("audio-codec"),
+                                          propStr("video-codec"));
+        } else if (ev->event_id == MPV_EVENT_END_FILE && ev->data) {
+            const auto *endf = static_cast<const mpv_event_end_file *>(ev->data);
+            qInfo().noquote() << QStringLiteral("[LiveDebug Mpv] END_FILE reason=%1 error=%2")
+                                     .arg(static_cast<int>(endf->reason))
+                                     .arg(endf->error);
+        }
     }
 }
 
-MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv() const
+void MpvItem::applyLiveOptions(mpv_handle *h)
+{
+    if (!h) {
+        return;
+    }
+    mpv_set_property_string(h, "cache", "no");
+    mpv_set_property_string(h, "cache-pause", "no");
+    mpv_set_property_string(h, "untimed", "yes");
+    mpv_set_property_string(h, "demuxer-lavf-format", "flv");
+    mpv_set_property_string(h, "demuxer-lavf-analyzeduration", "0.2");
+    mpv_set_property_string(h, "demuxer-lavf-probesize", "32768");
+    mpv_set_property_string(h, "demuxer-lavf-o", "fflags=+nobuffer");
+    mpv_set_property_string(h, "vd-lavc-threads", "1");
+    mpv_set_property_string(h, "video-latency-hacks", "yes");
+    mpv_set_property_string(h, "interpolation", "no");
+    mpv_set_property_string(h, "keep-open", "no");
+    if (isMpvLiveDebugEnabled()) {
+        mpv_request_log_messages(h, "info");
+    }
+}
+
+MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv(bool live) const
 {
     UniqueMpvHandle h(mpv_create());
     if (!h) {
@@ -175,13 +242,28 @@ MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv() const
     mpv_set_option_string(h.get(), "terminal", "no");
     mpv_set_option_string(h.get(), "vid", "no");
     mpv_set_option_string(h.get(), "vo", "null");
-    mpv_set_option_string(h.get(), "keep-open", "yes");
     mpv_set_option_string(h.get(), "ytdl", "no");
     mpv_set_option_string(h.get(), "audio-pitch-correction", "yes");
     mpv_set_option_string(h.get(), "volume-max", "150");
+    if (live) {
+        mpv_set_option_string(h.get(), "cache", "no");
+        mpv_set_option_string(h.get(), "cache-pause", "no");
+        mpv_set_option_string(h.get(), "untimed", "yes");
+        mpv_set_option_string(h.get(), "audio-buffer", "0.15");
+        mpv_set_option_string(h.get(), "demuxer-lavf-format", "flv");
+        mpv_set_option_string(h.get(), "demuxer-lavf-analyzeduration", "0.2");
+        mpv_set_option_string(h.get(), "demuxer-lavf-probesize", "32768");
+        mpv_set_option_string(h.get(), "demuxer-lavf-o", "fflags=+nobuffer");
+        mpv_set_option_string(h.get(), "keep-open", "no");
+    } else {
+        mpv_set_option_string(h.get(), "keep-open", "yes");
+    }
 
     if (mpv_initialize(h.get()) < 0) {
         return nullptr;
+    }
+    if (live && isMpvLiveDebugEnabled()) {
+        mpv_request_log_messages(h.get(), "info");
     }
     return h;
 }
@@ -191,18 +273,192 @@ void MpvItem::destroyAudioTracks()
     m_audioTracks.clear();
 }
 
+void MpvItem::setLiveMode(bool live)
+{
+    if (m_liveMode == live) {
+        return;
+    }
+    m_liveMode = live;
+    emit liveModeChanged();
+}
+
+void MpvItem::loadLiveVideo(const QString &url)
+{
+    setLiveMode(true);
+    const QString cleanUrl = url.trimmed();
+    if (cleanUrl == m_liveVideoUrl) {
+        return;
+    }
+    m_liveVideoUrl = cleanUrl;
+
+    if (!m_videoMpv) {
+        return;
+    }
+
+    if (!m_liveVideoOptionsApplied) {
+        applyLiveOptions(m_videoMpv.get());
+        m_liveVideoOptionsApplied = true;
+    }
+
+    if (cleanUrl.isEmpty()) {
+        const char *stopCmd[] = {"stop", nullptr};
+        mpv_command(m_videoMpv.get(), stopCmd);
+        if (m_videoActive) {
+            m_videoActive = false;
+            emit videoActiveChanged();
+        }
+        if (m_audioTracks.empty()) {
+            m_tickTimer.stop();
+            if (m_playing) {
+                m_playing = false;
+                emit playingChanged();
+            }
+        }
+        return;
+    }
+
+    mpv_set_property_string(m_videoMpv.get(), "start", "");
+    int pauseFlag = 0;
+    mpv_set_property(m_videoMpv.get(), "pause", MPV_FORMAT_FLAG, &pauseFlag);
+
+    const QByteArray urlUtf8 = cleanUrl.toUtf8();
+    const char *cmd[] = {"loadfile", urlUtf8.constData(), "replace", nullptr};
+    mpv_command_async(m_videoMpv.get(), 0, cmd);
+    if (isMpvLiveDebugEnabled()) {
+        qInfo().noquote() << QStringLiteral("[LiveDebug Mpv] loadLiveVideo url=%1").arg(cleanUrl);
+    }
+
+    if (!m_videoActive) {
+        m_videoActive = true;
+        emit videoActiveChanged();
+    }
+    if (!m_playing) {
+        m_playing = true;
+        emit playingChanged();
+    }
+    if (!m_tickTimer.isActive()) {
+        m_tickTimer.start();
+    }
+}
+
+void MpvItem::syncLiveAudioUrls(const QStringList &urls)
+{
+    setLiveMode(true);
+
+    // Remove audio tracks no longer present
+    for (auto it = m_audioTracks.begin(); it != m_audioTracks.end(); ) {
+        if (!urls.contains(it->seg.filePath)) {
+            if (it->handle) {
+                const char *stopCmd[] = {"stop", nullptr};
+                mpv_command(it->handle.get(), stopCmd);
+            }
+            it = m_audioTracks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Add newly active live audio tracks
+    for (const QString &url : urls) {
+        const QString cleanUrl = url.trimmed();
+        if (cleanUrl.isEmpty()) {
+            continue;
+        }
+        const bool alreadyActive = std::any_of(
+            m_audioTracks.cbegin(),
+            m_audioTracks.cend(),
+            [&cleanUrl](const AudioTrack &t) { return t.seg.filePath == cleanUrl; });
+        if (alreadyActive) {
+            continue;
+        }
+
+        AudioTrack track;
+        track.seg.filePath = cleanUrl;
+        track.seg.fileName = cleanUrl;
+        track.handle = createHeadlessAudioMpv(true);
+        if (!track.handle) {
+            continue;
+        }
+        setHandleVolume(track.handle.get(), m_volume);
+        setHandleMute(track.handle.get(), m_muted);
+        setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
+
+        int pauseFlag = 0;
+        mpv_set_property(track.handle.get(), "pause", MPV_FORMAT_FLAG, &pauseFlag);
+        const QByteArray urlUtf8 = cleanUrl.toUtf8();
+        const char *cmd[] = {"loadfile", urlUtf8.constData(), "replace", nullptr};
+        mpv_command_async(track.handle.get(), 0, cmd);
+        if (isMpvLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Mpv] loadLiveAudio url=%1 vol=%2 muted=%3")
+                                     .arg(cleanUrl)
+                                     .arg(m_volume)
+                                     .arg(m_muted);
+        }
+
+        track.loaded = true;
+        track.paused = false;
+        m_audioTracks.push_back(std::move(track));
+    }
+
+    if (!m_audioTracks.empty() || m_videoActive) {
+        if (!m_playing) {
+            m_playing = true;
+            emit playingChanged();
+        }
+        if (!m_tickTimer.isActive()) {
+            m_tickTimer.start();
+        }
+    } else {
+        m_tickTimer.stop();
+        if (m_playing) {
+            m_playing = false;
+            emit playingChanged();
+        }
+    }
+}
+
+void MpvItem::stopLive()
+{
+    m_tickTimer.stop();
+    m_liveVideoUrl.clear();
+    destroyAudioTracks();
+
+    if (m_videoMpv) {
+        const char *stopCmd[] = {"stop", nullptr};
+        mpv_command(m_videoMpv.get(), stopCmd);
+    }
+    if (m_videoActive) {
+        m_videoActive = false;
+        emit videoActiveChanged();
+    }
+    if (m_playing) {
+        m_playing = false;
+        emit playingChanged();
+    }
+}
+
 void MpvItem::loadFromTimeline(TimelineEngine *engine)
 {
     if (!engine) {
         return;
     }
 
+    setLiveMode(false);
+    m_liveVideoUrl.clear();
     m_tickTimer.stop();
     destroyAudioTracks();
 
     if (m_videoMpv) {
         const char *stopCmd[] = {"stop", nullptr};
         mpv_command(m_videoMpv.get(), stopCmd);
+        if (m_liveVideoOptionsApplied) {
+            mpv_set_property_string(m_videoMpv.get(), "cache", "auto");
+            mpv_set_property_string(m_videoMpv.get(), "untimed", "no");
+            mpv_set_property_string(m_videoMpv.get(), "demuxer-lavf-format", "");
+            mpv_set_property_string(m_videoMpv.get(), "demuxer-lavf-o", "");
+            mpv_set_property_string(m_videoMpv.get(), "keep-open", "yes");
+            m_liveVideoOptionsApplied = false;
+        }
     }
     m_tempDir = engine->tempDirHandle();
     m_activeVideoIndex = -1;
@@ -373,6 +629,13 @@ void MpvItem::stop()
 
 void MpvItem::onMasterTick()
 {
+    if (m_liveMode) {
+        drainMpvEvents(m_videoMpv.get());
+        for (const auto &track : m_audioTracks) {
+            drainMpvEvents(track.handle.get());
+        }
+        return;
+    }
     if (!m_playing || m_duration <= 0.0) {
         return;
     }

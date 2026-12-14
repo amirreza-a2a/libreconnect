@@ -13,6 +13,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QtWebEngineCore/QWebEngineCookieStore>
 #include <QtWebEngineCore/QWebEngineDownloadRequest>
 #include <QtWebEngineQuick/QQuickWebEngineProfile>
@@ -33,8 +34,16 @@ int effectivePort(const QUrl &url)
 
 bool sameCookieIdentity(const QNetworkCookie &a, const QNetworkCookie &b)
 {
+    QString da = a.domain().trimmed().toLower();
+    QString db = b.domain().trimmed().toLower();
+    while (da.startsWith(QLatin1Char('.'))) {
+        da.remove(0, 1);
+    }
+    while (db.startsWith(QLatin1Char('.'))) {
+        db.remove(0, 1);
+    }
     return a.name() == b.name()
-        && a.domain().compare(b.domain(), Qt::CaseInsensitive) == 0
+        && da == db
         && a.path() == b.path();
 }
 
@@ -419,6 +428,18 @@ int WebSessionManager::cookieCountForHost(const QString &hostOrUrl) const
     return count;
 }
 
+bool WebSessionManager::hasBreezeSessionForHost(const QString &hostOrUrl) const
+{
+    const QList<QNetworkCookie> cookies = cookiesForHost(hostOrUrl);
+    for (const QNetworkCookie &c : cookies) {
+        if (c.name().compare(QByteArrayLiteral("BREEZESESSION"), Qt::CaseInsensitive) == 0
+            && !c.value().trimmed().isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QList<QNetworkCookie> WebSessionManager::cookiesForHost(const QString &hostOrUrl) const
 {
     QList<QNetworkCookie> out;
@@ -566,6 +587,67 @@ void WebSessionManager::refreshCookiesFromProfile()
             store->loadAllCookies();
         }
     }
+}
+
+void WebSessionManager::syncCookiesForHost(const QString &hostOrUrl,
+                                           QObject *receiver,
+                                           const std::function<void()> &callback)
+{
+    if (!callback) {
+        return;
+    }
+
+    QWebEngineCookieStore *store = m_profile ? m_profile->cookieStore() : nullptr;
+    if (!store) {
+        callback();
+        return;
+    }
+
+    const QString targetHost = normalizeHostKey(hostOrUrl);
+    const QPointer<QObject> guard(receiver);
+    auto done = std::make_shared<bool>(false);
+    auto conn = std::make_shared<QMetaObject::Connection>();
+
+    auto *settleTimer = new QTimer(this);
+    auto *maxTimer = new QTimer(this);
+    settleTimer->setSingleShot(true);
+    maxTimer->setSingleShot(true);
+
+    auto finish = [done, conn, settleTimer, maxTimer, guard, callback]() {
+        if (*done) {
+            return;
+        }
+        *done = true;
+        if (*conn) {
+            QObject::disconnect(*conn);
+        }
+        settleTimer->stop();
+        maxTimer->stop();
+        settleTimer->deleteLater();
+        maxTimer->deleteLater();
+        if (!guard) {
+            return;
+        }
+        callback();
+    };
+
+    connect(settleTimer, &QTimer::timeout, this, finish);
+    connect(maxTimer, &QTimer::timeout, this, finish);
+
+    *conn = connect(store, &QWebEngineCookieStore::cookieAdded, this,
+                    [targetHost, settleTimer, done](const QNetworkCookie &cookie) {
+                        if (*done) {
+                            return;
+                        }
+                        const QString ch = normalizeHostKey(cookie.domain());
+                        if (targetHost.isEmpty() || targetHost == ch || targetHost.endsWith(QLatin1Char('.') + ch)) {
+                            settleTimer->start(80);
+                        }
+                    });
+
+    store->loadAllCookies();
+    settleTimer->start(120);
+    maxTimer->start(320);
 }
 
 QString WebSessionManager::liveObserverScriptSource() const

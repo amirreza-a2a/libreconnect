@@ -18,6 +18,7 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include <functional>
 #include <memory>
 
 class QWebEngineDownloadRequest;
@@ -73,12 +74,14 @@ public:
     Q_INVOKABLE bool selectServerProfile(int index);
     Q_INVOKABLE QVariantMap resolveAndPrepareUrl(const QString &rawUrl);
     Q_INVOKABLE int cookieCountForHost(const QString &hostOrUrl) const;
+    Q_INVOKABLE bool hasBreezeSessionForHost(const QString &hostOrUrl) const;
     QList<QNetworkCookie> cookiesForHost(const QString &hostOrUrl) const;
     QByteArray cookieHeaderForHost(const QString &hostOrUrl) const;
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
 
     Q_INVOKABLE void attachProfile(QObject *profileObj);
     Q_INVOKABLE void refreshCookiesFromProfile();
+    void syncCookiesForHost(const QString &hostOrUrl, QObject *receiver, const std::function<void()> &callback);
     Q_INVOKABLE QString liveObserverScriptSource() const;
     Q_INVOKABLE void handleWebDownload(QObject *downloadObj);
     Q_INVOKABLE void noteVisitedUrl(const QUrl &url);
