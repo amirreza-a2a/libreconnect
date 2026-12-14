@@ -1,6 +1,7 @@
 #include "WhiteboardEngine.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -21,6 +22,10 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr int kMaxCachedPdfPages = 24;
+} // namespace
+
 WhiteboardEngine::WhiteboardEngine(QObject *parent)
     : QObject(parent)
 {
@@ -28,7 +33,17 @@ WhiteboardEngine::WhiteboardEngine(QObject *parent)
 
 WhiteboardEngine::~WhiteboardEngine()
 {
+    m_alive->store(false, std::memory_order_release);
     cancelAllPdfProcesses();
+}
+
+const LibreConnect::PdfDocSlot *WhiteboardEngine::findSlot(int ctId) const noexcept
+{
+    if (ctId <= 0) {
+        return nullptr;
+    }
+    const auto it = m_pdfSlots.constFind(ctId);
+    return (it != m_pdfSlots.cend()) ? &it.value() : nullptr;
 }
 
 void WhiteboardEngine::cancelPdfProcessFor(int ctId)
@@ -38,6 +53,10 @@ void WhiteboardEngine::cancelPdfProcessFor(int ctId)
         return;
     }
     ++it->jobGen;
+    if (it->cancelFlag) {
+        it->cancelFlag->store(true, std::memory_order_release);
+        it->cancelFlag.reset();
+    }
     if (it->process) {
         disconnect(it->process, nullptr, this, nullptr);
         if (it->process->state() != QProcess::NotRunning) {
@@ -103,14 +122,20 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
 
     const QStringList ftFiles = dir.entryList({QStringLiteral("ftcontent*.xml")}, QDir::Files, QDir::Size);
     if (!ftFiles.isEmpty()) {
-        parseFtContentXml(dir.filePath(ftFiles.first()), globalT0, out.events);
+        parseFtContentXml(dir.filePath(ftFiles.first()),
+                          globalT0,
+                          out.events,
+                          out.pdfEventCount,
+                          out.whiteboardEventCount);
     }
 
     int lastSectionCt = -999;
     for (const auto &ev : out.events) {
         if (ev.kind == LibreConnect::ContentEvent::Kind::SwitchContent && ev.ctId > 0) {
-            const auto info = out.catalog.value(ev.ctId);
-            if (info.type == QStringLiteral("pdf2swf") && !out.pdfCtIds.contains(ev.ctId)) {
+            const auto infoIt = out.catalog.constFind(ev.ctId);
+            const bool hasInfo = (infoIt != out.catalog.cend());
+            const bool isPdf = hasInfo && (infoIt->type == QStringLiteral("pdf2swf"));
+            if (isPdf && !out.pdfCtIds.contains(ev.ctId)) {
                 out.pdfCtIds.push_back(ev.ctId);
             }
             if (ev.ctId != lastSectionCt) {
@@ -118,11 +143,11 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
                 QVariantMap sec;
                 sec.insert(QStringLiteral("ctId"), ev.ctId);
                 sec.insert(QStringLiteral("timeSec"), ev.timeSec);
-                const QString label = info.name.isEmpty()
-                                          ? QObject::tr("محتوای #%1").arg(ev.ctId)
-                                          : info.name;
+                const QString label = (hasInfo && !infoIt->name.isEmpty())
+                                          ? infoIt->name
+                                          : QObject::tr("محتوای #%1").arg(ev.ctId);
                 sec.insert(QStringLiteral("label"), label);
-                sec.insert(QStringLiteral("isPdf"), info.type == QStringLiteral("pdf2swf"));
+                sec.insert(QStringLiteral("isPdf"), isPdf);
                 out.contentSections.push_back(sec);
             }
         }
@@ -144,9 +169,11 @@ void WhiteboardEngine::applyParsedData(LibreConnect::ParsedWhiteboardData &&data
     for (int ctId : m_pdfCtIds) {
         LibreConnect::PdfDocSlot slot;
         slot.ctId = ctId;
-        const auto info = m_catalog.value(ctId);
-        slot.expectedName = info.name;
-        slot.downloadUrl = info.downloadUrl;
+        const auto infoIt = m_catalog.constFind(ctId);
+        if (infoIt != m_catalog.cend()) {
+            slot.expectedName = infoIt->name;
+            slot.downloadUrl = infoIt->downloadUrl;
+        }
         m_pdfSlots.insert(ctId, std::move(slot));
     }
 
@@ -167,11 +194,11 @@ void WhiteboardEngine::loadRememberedPdfsOnly()
 {
     QSettings settings;
     for (int ctId : m_pdfCtIds) {
-        const QString expected = m_pdfSlots.value(ctId).expectedName;
-        if (expected.isEmpty()) {
+        const auto *slot = findSlot(ctId);
+        if (!slot || slot->expectedName.isEmpty()) {
             continue;
         }
-        const QString savedPath = settings.value(QStringLiteral("pdfMappings/%1").arg(expected)).toString();
+        const QString savedPath = settings.value(QStringLiteral("pdfMappings/%1").arg(slot->expectedName)).toString();
         if (!savedPath.isEmpty() && QFileInfo::exists(savedPath)) {
             loadLocalPdf(savedPath, ctId);
         }
@@ -181,13 +208,11 @@ void WhiteboardEngine::loadRememberedPdfsOnly()
 bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
 {
     const int ctId = resolveTargetPdfCtId(targetCtId);
-    if (ctId <= 0) {
+    const auto *slot = findSlot(ctId);
+    if (!slot || slot->expectedName.isEmpty()) {
         return false;
     }
-    const QString expected = m_pdfSlots.value(ctId).expectedName;
-    if (expected.isEmpty()) {
-        return false;
-    }
+    const QString expected = slot->expectedName;
 
     QStringList candidateDirs;
     if (!m_sourceZipDir.isEmpty()) {
@@ -240,8 +265,8 @@ bool WhiteboardEngine::hasMissingPdfs() const
 int WhiteboardEngine::firstMissingPdfCtId() const
 {
     for (int ctId : m_pdfCtIds) {
-        const auto &slot = m_pdfSlots.value(ctId);
-        if (slot.pageFiles.isEmpty() && !slot.loading) {
+        const auto *slot = findSlot(ctId);
+        if (slot && slot->pageFiles.isEmpty() && !slot->loading) {
             return ctId;
         }
     }
@@ -250,9 +275,8 @@ int WhiteboardEngine::firstMissingPdfCtId() const
 
 int WhiteboardEngine::promptTargetPdfCtId() const
 {
-    if (m_currentCtId > 0 && m_pdfSlots.contains(m_currentCtId)) {
-        const auto &slot = m_pdfSlots.value(m_currentCtId);
-        if (slot.pageFiles.isEmpty() && !slot.loading) {
+    if (const auto *slot = findSlot(m_currentCtId)) {
+        if (slot->pageFiles.isEmpty() && !slot->loading) {
             return m_currentCtId;
         }
     }
@@ -261,14 +285,14 @@ int WhiteboardEngine::promptTargetPdfCtId() const
 
 QString WhiteboardEngine::promptTargetPdfName() const
 {
-    const int ctId = promptTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).expectedName : QString();
+    const auto *slot = findSlot(promptTargetPdfCtId());
+    return slot ? slot->expectedName : QString();
 }
 
 QString WhiteboardEngine::promptTargetPdfDownloadUrl() const
 {
-    const int ctId = promptTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).downloadUrl : QString();
+    const auto *slot = findSlot(promptTargetPdfCtId());
+    return slot ? slot->downloadUrl : QString();
 }
 
 int WhiteboardEngine::resolveTargetPdfCtId(int requestedCtId) const
@@ -333,40 +357,56 @@ void WhiteboardEngine::parseContentCatalog(const QString &xmlPath, QHash<int, Li
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return;
     }
-    const QString text = QString::fromUtf8(file.readAll());
 
-    static const QRegularExpression objRe(
-        QStringLiteral(R"(<Object>(?:(?!<Object>).)*?<theName>.*?</Object>)"),
-        QRegularExpression::DotMatchesEverythingOption);
-
-    auto extractTag = [](const QString &block, const QString &tag) -> QString {
-        const QRegularExpression tagRe(
-            QStringLiteral(R"(<%1>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</%1>)").arg(tag),
-            QRegularExpression::DotMatchesEverythingOption);
-        const auto m = tagRe.match(block);
-        return m.hasMatch() ? m.captured(1).trimmed() : QString();
+    struct CatalogFrame {
+        QString ctIdStr;
+        QString name;
+        QString type;
+        QString downloadUrl;
     };
 
-    auto it = objRe.globalMatch(text);
-    while (it.hasNext()) {
-        const QString block = it.next().captured(0);
-        const QString ctStr = extractTag(block, QStringLiteral("ctID"));
-        bool ok = false;
-        const int ctId = ctStr.toInt(&ok);
-        if (!ok || ctId <= 0) {
-            continue;
+    QVector<CatalogFrame> stack;
+    QXmlStreamReader xml(&file);
+
+    while (!xml.atEnd()) {
+        const auto token = xml.readNext();
+        if (token == QXmlStreamReader::StartElement) {
+            const QStringView tag = xml.name();
+            if (tag == QLatin1String("Object")) {
+                stack.push_back(CatalogFrame{});
+            } else if (!stack.isEmpty()) {
+                if (tag == QLatin1String("ctID")) {
+                    stack.back().ctIdStr = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                } else if (tag == QLatin1String("theName")) {
+                    stack.back().name = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                } else if (tag == QLatin1String("theType")) {
+                    stack.back().type = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                } else if (tag == QLatin1String("downloadUrl")) {
+                    stack.back().downloadUrl = xml.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+                }
+            }
+        } else if (token == QXmlStreamReader::EndElement) {
+            if (xml.name() == QLatin1String("Object") && !stack.isEmpty()) {
+                const CatalogFrame frame = stack.takeLast();
+                bool ok = false;
+                const int ctId = frame.ctIdStr.toInt(&ok);
+                if (ok && ctId > 0 && !frame.name.isEmpty()) {
+                    LibreConnect::ContentInfo info;
+                    info.ctId = ctId;
+                    info.name = frame.name;
+                    info.type = frame.type;
+                    info.downloadUrl = frame.downloadUrl;
+                    if (info.type.isEmpty() && info.name.contains(QStringLiteral("Whiteboard"), Qt::CaseInsensitive)) {
+                        info.type = QStringLiteral("whiteboard");
+                    }
+                    catalogOut.insert(ctId, std::move(info));
+                }
+            }
         }
-        LibreConnect::ContentInfo info;
-        info.ctId = ctId;
-        info.name = extractTag(block, QStringLiteral("theName"));
-        info.type = extractTag(block, QStringLiteral("theType"));
-        info.downloadUrl = extractTag(block, QStringLiteral("downloadUrl"));
-        if (info.type.isEmpty() && info.name.contains(QStringLiteral("Whiteboard"), Qt::CaseInsensitive)) {
-            info.type = QStringLiteral("whiteboard");
-        }
-        if (!info.name.isEmpty()) {
-            catalogOut.insert(ctId, info);
-        }
+    }
+
+    if (xml.hasError()) {
+        qWarning() << "Content catalog XML parse error in" << xmlPath << ":" << xml.errorString();
     }
 }
 
@@ -379,7 +419,7 @@ LibreConnect::PdfViewState WhiteboardEngine::parseMemento(const QString &memento
     bool hasBottomPage = false;
     const QStringList parts = memento.split(QLatin1Char('|'), Qt::SkipEmptyParts);
     for (const QString &p : parts) {
-        const int dash = p.indexOf(QLatin1Char('-'));
+        const qsizetype dash = p.indexOf(QLatin1Char('-'));
         if (dash <= 0) {
             continue;
         }
@@ -428,7 +468,11 @@ QColor WhiteboardEngine::colorFromAdobeInt(const QString &str, bool *ok)
     return QColor((val >> 16) & 0xFF, (val >> 8) & 0xFF, val & 0xFF);
 }
 
-void WhiteboardEngine::parseFtContentXml(const QString &xmlPath, const QDateTime &globalT0, QVector<LibreConnect::ContentEvent> &eventsOut)
+void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
+                                         const QDateTime &globalT0,
+                                         QVector<LibreConnect::ContentEvent> &eventsOut,
+                                         int &pdfEventsOut,
+                                         int &wbEventsOut)
 {
     QFile file(xmlPath);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -473,6 +517,12 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath, const QDateTime
                 const bool isPointer = (eventName == QLatin1String("setPointerSo"));
                 const bool isWbMeta = (eventName == QLatin1String("setWBSo"));
                 const bool isWbPage = eventName.startsWith(QLatin1String("set_WB_So_"));
+
+                if (isPdf) {
+                    ++pdfEventsOut;
+                } else if (isWbMeta || isWbPage) {
+                    ++wbEventsOut;
+                }
 
                 if (!isContent && !isPdf && !isPointer && !isWbMeta && !isWbPage) {
                     xml.skipCurrentElement();
@@ -683,6 +733,10 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath, const QDateTime
         }
     }
 
+    if (xml.hasError()) {
+        qWarning() << "Content XML parse error in" << xmlPath << ":" << xml.errorString();
+    }
+
     std::stable_sort(eventsOut.begin(), eventsOut.end(), [](const auto &a, const auto &b) {
         return a.timeSec < b.timeSec;
     });
@@ -792,12 +846,16 @@ void WhiteboardEngine::refreshActiveShapesCache()
 QVector<LibreConnect::WbShape> WhiteboardEngine::shapesForPage(int ctId, int pageIdx) const
 {
     QVector<LibreConnect::WbShape> out;
-    const auto &pageMap = m_pages.value({ctId, pageIdx});
+    const auto pageIt = m_pages.constFind({ctId, pageIdx});
+    if (pageIt == m_pages.cend()) {
+        return out;
+    }
+    const auto &pageMap = pageIt.value();
     out.reserve(pageMap.size());
     for (auto it = pageMap.cbegin(); it != pageMap.cend(); ++it) {
         out.push_back(it.value());
     }
-    std::sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
+    std::stable_sort(out.begin(), out.end(), [](const auto &a, const auto &b) {
         return a.depth < b.depth;
     });
     return out;
@@ -808,9 +866,9 @@ QString WhiteboardEngine::currentContentName() const
     if (m_currentCtId <= 0) {
         return tr("وایت‌برد");
     }
-    const auto info = m_catalog.value(m_currentCtId);
-    if (!info.name.isEmpty()) {
-        return info.name;
+    const auto it = m_catalog.constFind(m_currentCtId);
+    if (it != m_catalog.cend() && !it->name.isEmpty()) {
+        return it->name;
     }
     return tr("وایت‌برد #%1").arg(m_currentCtId);
 }
@@ -820,50 +878,52 @@ bool WhiteboardEngine::currentContentIsPdf() const
     if (m_currentCtId <= 0) {
         return false;
     }
-    return m_catalog.value(m_currentCtId).type == QStringLiteral("pdf2swf");
+    const auto it = m_catalog.constFind(m_currentCtId);
+    return (it != m_catalog.cend()) && (it->type == QStringLiteral("pdf2swf"));
 }
 
 QString WhiteboardEngine::expectedPdfName() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).expectedName : QString();
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot ? slot->expectedName : QString();
 }
 
 QString WhiteboardEngine::expectedPdfDownloadUrl() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).downloadUrl : QString();
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot ? slot->downloadUrl : QString();
 }
 
 bool WhiteboardEngine::pdfLoading() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) && m_pdfSlots.value(ctId).loading;
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot && slot->loading;
 }
 
 bool WhiteboardEngine::pdfLoaded() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) && !m_pdfSlots.value(ctId).pageFiles.isEmpty();
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot && !slot->pageFiles.isEmpty();
 }
 
 int WhiteboardEngine::pdfPageCount() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).pageFiles.size() : 0;
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot ? static_cast<int>(slot->pageFiles.size()) : 0;
 }
 
 QString WhiteboardEngine::pdfStatusMessage() const
 {
-    const int ctId = resolveTargetPdfCtId();
-    return (ctId > 0) ? m_pdfSlots.value(ctId).statusMessage : QString();
+    const auto *slot = findSlot(resolveTargetPdfCtId());
+    return slot ? slot->statusMessage : QString();
 }
 
 int WhiteboardEngine::loadedPdfCount() const
 {
     int count = 0;
     for (int ctId : m_pdfCtIds) {
-        if (!m_pdfSlots.value(ctId).pageFiles.isEmpty()) {
+        const auto *slot = findSlot(ctId);
+        if (slot && !slot->pageFiles.isEmpty()) {
             ++count;
         }
     }
@@ -898,7 +958,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     auto &slot = m_pdfSlots[ctId];
     const quint64 gen = ++slot.jobGen;
     const QString fileName = info.fileName();
-    const QString outDirPath = m_extractedDir + QStringLiteral("/pdf_pages_ct%1").arg(ctId);
+    const QString outDirPath = m_extractedDir + QStringLiteral("/pdf_pages_ct%1_g%2").arg(ctId).arg(gen);
 
     // Remember user's chosen PDF path for this expected PDF filename
     if (!slot.expectedName.isEmpty()) {
@@ -908,9 +968,6 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     }
 
     QDir outDir(outDirPath);
-    if (outDir.exists()) {
-        outDir.removeRecursively();
-    }
     outDir.mkpath(QStringLiteral("."));
 
     slot.loading = true;
@@ -918,18 +975,27 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     emit pdfStateChanged();
 
 #ifdef LIBRECONNECT_HAS_QTPDF
+    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+    slot.cancelFlag = cancelFlag;
+
+    const QPointer<WhiteboardEngine> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
     // Native cross-platform PDFium renderer (works out-of-the-box on Windows & Linux without external binaries!)
-    QThread *worker = QThread::create([this, ctId, gen, localPath, outDirPath, fileName]() {
+    QThread *worker = QThread::create([self, alive, cancelFlag, ctId, gen, localPath, outDirPath, fileName]() {
         QStringList renderedFiles;
         QString errMsg;
 
         QPdfDocument doc;
         if (doc.load(localPath) != QPdfDocument::Error::None) {
-            errMsg = tr("باز کردن فایل PDF ناموفق بود.");
+            errMsg = WhiteboardEngine::tr("باز کردن فایل PDF ناموفق بود.");
         } else {
             const int count = doc.pageCount();
             QDir dir(outDirPath);
             for (int i = 0; i < count; ++i) {
+                if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+                    return;
+                }
                 const QSizeF ptSize = doc.pagePointSize(i);
                 const QSize pxSize(
                     std::max(1, static_cast<int>(std::lround(ptSize.width() * 150.0 / 72.0))),
@@ -944,28 +1010,38 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
             }
         }
 
-        QMetaObject::invokeMethod(
-            this,
-            [this, ctId, gen, renderedFiles, errMsg, fileName]() {
-                auto it = m_pdfSlots.find(ctId);
-                if (it == m_pdfSlots.end() || it->jobGen != gen) {
+        if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, cancelFlag, ctId, gen, renderedFiles, errMsg, fileName]() {
+                if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire) || !self) {
+                    return;
+                }
+                auto it = self->m_pdfSlots.find(ctId);
+                if (it == self->m_pdfSlots.end() || it->jobGen != gen) {
                     return;
                 }
                 it->loading = false;
+                it->cancelFlag.reset();
                 if (!errMsg.isEmpty()) {
                     it->statusMessage = errMsg;
                 } else if (renderedFiles.isEmpty()) {
-                    it->statusMessage = tr("هیچ صفحه‌ای از فایل PDF استخراج نشد.");
+                    it->statusMessage = WhiteboardEngine::tr("هیچ صفحه‌ای از فایل PDF استخراج نشد.");
                 } else {
                     it->pageFiles = renderedFiles;
                     it->imageCache.clear();
+                    it->imageCacheOrder.clear();
                     it->loadedFileName = fileName;
-                    it->statusMessage = tr("%1 (%2 صفحه بارگذاری شد)").arg(fileName).arg(renderedFiles.size());
+                    it->statusMessage = WhiteboardEngine::tr("%1 (%2 صفحه بارگذاری شد)").arg(fileName).arg(renderedFiles.size());
                 }
-                emit pdfStateChanged();
-                emit frameChanged();
-            },
-            Qt::QueuedConnection);
+                emit self->pdfStateChanged();
+                emit self->frameChanged();
+                },
+                Qt::QueuedConnection);
+        }
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
@@ -1008,6 +1084,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
         const QStringList pngs = dir.entryList({QStringLiteral("page-*.png")}, QDir::Files, QDir::Name);
         it->pageFiles.clear();
         it->imageCache.clear();
+        it->imageCacheOrder.clear();
         for (const QString &f : pngs) {
             it->pageFiles.push_back(dir.filePath(f));
         }
@@ -1046,12 +1123,18 @@ QImage WhiteboardEngine::pdfPageImage(int pageIdx) const
     if (it == m_pdfSlots.end() || it->pageFiles.isEmpty() || pageIdx < 0 || pageIdx >= it->pageFiles.size()) {
         return {};
     }
-    if (it->imageCache.contains(pageIdx)) {
-        return it->imageCache.value(pageIdx);
+    const auto cacheIt = it->imageCache.constFind(pageIdx);
+    if (cacheIt != it->imageCache.cend()) {
+        return cacheIt.value();
     }
     QImage img(it->pageFiles.at(pageIdx));
     if (!img.isNull()) {
         it->imageCache.insert(pageIdx, img);
+        it->imageCacheOrder.push_back(pageIdx);
+        while (it->imageCache.size() > kMaxCachedPdfPages && !it->imageCacheOrder.isEmpty()) {
+            const int oldest = it->imageCacheOrder.takeFirst();
+            it->imageCache.remove(oldest);
+        }
     }
     return img;
 }
@@ -1084,6 +1167,7 @@ void WhiteboardEngine::loadFromExportSnapshot(const LibreConnect::WhiteboardExpo
         slot.ctId = ctId;
         slot.pageFiles = snap.pdfPageFiles.value(ctId);
         slot.imageCache = snap.pdfCachedImages.value(ctId);
+        slot.imageCacheOrder = slot.imageCache.keys();
         m_pdfSlots.insert(ctId, std::move(slot));
     }
     if (!m_events.isEmpty()) {

@@ -6,6 +6,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <atomic>
+#include <memory>
 
 #include "TimelineEngine.h"
 
@@ -67,9 +68,12 @@ private:
     static QString formatBytes(qint64 bytes);
     static QString formatDurationCompact(double seconds);
 
+    void cancelExportInternal(bool emitSignals);
+
     QString m_ffmpegExecutable;
     QThread *m_worker = nullptr;
-    std::atomic<bool> m_cancelRequested{false};
+    std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> m_cancelToken;
     quint64 m_jobGeneration = 0;
 
     bool m_exporting = false;

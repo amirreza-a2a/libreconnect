@@ -17,11 +17,14 @@ Item {
     property bool hudHovered: false
     property bool hudVisible: true
     property bool showRemainingTime: false
+    property bool followPdfZoom: root.appSettings.defaultFollowPdfZoom
+    property bool darkBoard: root.appSettings.defaultDarkBoard
 
     readonly property bool mediaReady: root.timelineEngine.loaded && !root.timelineEngine.loading
     readonly property bool compactControls: root.width < 920
     readonly property bool ultraCompactControls: root.width < 640
     readonly property double effectiveDuration: Math.max(1.0, mpv.duration > 0 ? mpv.duration : root.timelineEngine.totalDuration)
+    readonly property int positionSec: Math.floor(mpv.position)
 
     signal openZipRequested()
     signal openPdfRequested()
@@ -63,8 +66,8 @@ Item {
         mpv.loadFromTimeline(root.timelineEngine)
         mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
         mpv.voiceBoost = root.appSettings.defaultVoiceBoost
-        wbCanvas.followPdfZoom = root.appSettings.defaultFollowPdfZoom
-        wbCanvas.darkBoard = root.appSettings.defaultDarkBoard
+        root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
+        root.darkBoard = root.appSettings.defaultDarkBoard
         root.timelineEngine.whiteboardEngine.updatePosition(0.0)
         root.reloadBookmarks()
 
@@ -248,52 +251,13 @@ Item {
             }
         }
         function onDefaultFollowPdfZoomChanged() {
-            wbCanvas.followPdfZoom = root.appSettings.defaultFollowPdfZoom
+            root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
         }
         function onDefaultDarkBoardChanged() {
-            wbCanvas.darkBoard = root.appSettings.defaultDarkBoard
+            root.darkBoard = root.appSettings.defaultDarkBoard
         }
         function onDefaultVoiceBoostChanged() {
             mpv.voiceBoost = root.appSettings.defaultVoiceBoost
-        }
-    }
-
-    // Reusable smooth render-thread spinner
-    component SpinnerRing: Item {
-        property color accentColor: "#3b82f6"
-        property int ringSize: 38
-        implicitWidth: ringSize
-        implicitHeight: ringSize
-
-        Canvas {
-            id: ringCanvas
-            anchors.fill: parent
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                const cx = width / 2
-                const cy = height / 2
-                const r = Math.min(width, height) / 2 - 3
-                ctx.lineWidth = 3.2
-                ctx.strokeStyle = "#1e293b"
-                ctx.beginPath()
-                ctx.arc(cx, cy, r, 0, Math.PI * 2)
-                ctx.stroke()
-
-                ctx.strokeStyle = parent.accentColor
-                ctx.lineCap = "round"
-                ctx.beginPath()
-                ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI * 0.45)
-                ctx.stroke()
-            }
-
-            RotationAnimator on rotation {
-                from: 0
-                to: 360
-                duration: 850
-                loops: Animation.Infinite
-                running: parent.visible
-            }
         }
     }
 
@@ -415,17 +379,17 @@ Item {
                         AppButton {
                             compact: true
                             visible: root.timelineEngine.whiteboardEngine.pdfLoaded && root.timelineEngine.whiteboardEngine.currentContentIsPdf
-                            active: wbCanvas.followPdfZoom
-                            text: wbCanvas.followPdfZoom ? qsTr("نمای کل صفحه") : qsTr("نمای زوم استاد")
-                            onClicked: wbCanvas.followPdfZoom = !wbCanvas.followPdfZoom
+                            active: root.followPdfZoom
+                            text: root.followPdfZoom ? qsTr("نمای کل صفحه") : qsTr("نمای زوم استاد")
+                            onClicked: root.followPdfZoom = !root.followPdfZoom
                         }
 
                         AppButton {
                             compact: true
                             visible: !root.timelineEngine.whiteboardEngine.pdfLoaded || !root.timelineEngine.whiteboardEngine.currentContentIsPdf
-                            active: wbCanvas.darkBoard
-                            text: wbCanvas.darkBoard ? qsTr("تخته سفید") : qsTr("تخته سیاه")
-                            onClicked: wbCanvas.darkBoard = !wbCanvas.darkBoard
+                            active: root.darkBoard
+                            text: root.darkBoard ? qsTr("تخته سفید") : qsTr("تخته سیاه")
+                            onClicked: root.darkBoard = !root.darkBoard
                         }
                     }
 
@@ -447,54 +411,58 @@ Item {
                         id: wbCanvas
                         anchors.fill: parent
                         engine: root.timelineEngine.whiteboardEngine
-                        followPdfZoom: root.appSettings.defaultFollowPdfZoom
-                        darkBoard: root.appSettings.defaultDarkBoard
+                        followPdfZoom: root.followPdfZoom
+                        darkBoard: root.darkBoard
                     }
 
-                    // Non-blocking PDF conversion loading overlay
-                    Rectangle {
+                    // Non-blocking PDF conversion loading overlay (Loader-gated so SpinnerRing Canvas only exists while loading)
+                    Loader {
                         anchors.fill: parent
-                        color: "#cc0b0e14"
-                        visible: root.timelineEngine.whiteboardEngine.pdfLoading
                         z: 10
+                        active: root.timelineEngine.whiteboardEngine.pdfLoading
+                        sourceComponent: Component {
+                            Rectangle {
+                                color: "#cc0b0e14"
 
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width - 48, 380)
-                            implicitHeight: pdfLoadCol.implicitHeight + 40
-                            radius: 14
-                            color: "#111622"
-                            border.width: 1
-                            border.color: "#2563eb"
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 48, 380)
+                                    implicitHeight: pdfLoadCol.implicitHeight + 40
+                                    radius: 14
+                                    color: "#111622"
+                                    border.width: 1
+                                    border.color: "#2563eb"
 
-                            ColumnLayout {
-                                id: pdfLoadCol
-                                anchors.centerIn: parent
-                                width: parent.width - 40
-                                spacing: 14
+                                    ColumnLayout {
+                                        id: pdfLoadCol
+                                        anchors.centerIn: parent
+                                        width: parent.width - 40
+                                        spacing: 14
 
-                                SpinnerRing {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    ringSize: 42
-                                    accentColor: "#3b82f6"
-                                }
+                                        SpinnerRing {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            ringSize: 42
+                                            accentColor: "#3b82f6"
+                                        }
 
-                                Label {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: qsTr("در حال آماده‌سازی صفحات PDF")
-                                    font.pixelSize: 15
-                                    font.bold: true
-                                    color: "#f8fafc"
-                                }
+                                        Label {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: qsTr("در حال آماده‌سازی صفحات PDF")
+                                            font.pixelSize: 15
+                                            font.bold: true
+                                            color: "#f8fafc"
+                                        }
 
-                                Label {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    wrapMode: Text.Wrap
-                                    text: root.timelineEngine.whiteboardEngine.pdfStatusMessage
-                                    font.pixelSize: 12
-                                    color: "#94a3b8"
+                                        Label {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.Wrap
+                                            text: root.timelineEngine.whiteboardEngine.pdfStatusMessage
+                                            font.pixelSize: 12
+                                            color: "#94a3b8"
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -654,143 +622,19 @@ Item {
                 y: root.fullscreenMode ? 24 : 58
             }
 
-            // Empty state card
-            Rectangle {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 48, 480)
-                implicitHeight: emptyCol.implicitHeight + 48
-                radius: 16
-                color: "#111622"
-                border.width: 1
-                border.color: "#1e2636"
-                visible: !root.timelineEngine.loaded && !root.timelineEngine.loading
-
-                ColumnLayout {
-                    id: emptyCol
-                    anchors.centerIn: parent
-                    width: parent.width - 48
-                    spacing: 14
-
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("فایل زیپ کلاس ضبط‌شده را باز کنید")
-                        font.pixelSize: 18
-                        font.bold: true
-                        color: "#f8fafc"
-                    }
-
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
-                        text: qsTr("پخش مستقیم و هم‌زمان صدا، وایت‌برد برداری، PDF استاد و چت کلاس بدون نیاز به رندر MP4")
-                        color: "#94a3b8"
-                        font.pixelSize: 13
-                    }
-
-                    AppButton {
-                        Layout.alignment: Qt.AlignHCenter
-                        primary: true
-                        text: qsTr("انتخاب فایل ZIP")
-                        onClicked: root.openZipRequested()
-                    }
-                }
-            }
-
-            // Fallback Audio-Only Studio Card
-            Rectangle {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 48, 520)
-                implicitHeight: fallbackCol.implicitHeight + 44
-                radius: 16
-                color: "#111622"
-                border.width: 1
-                border.color: "#1f293d"
-                visible: root.timelineEngine.loaded && !root.timelineEngine.loading && !mpv.videoActive && !root.timelineEngine.whiteboardEngine.hasContent
-
-                ColumnLayout {
-                    id: fallbackCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 22
-                    spacing: 14
-
-                    Label {
-                        text: root.timelineEngine.hasScreenshare
-                              ? qsTr("اسکرین‌شیر در این لحظه متوقف است")
-                              : qsTr("کلاس صوتی + چت هم‌زمان")
-                        font.pixelSize: 18
-                        font.bold: true
-                        color: "#f8fafc"
-                    }
-
-                    Label {
-                        text: qsTr("در حال پخش: %1").arg(mpv.activeTracksText)
-                        color: "#93c5fd"
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                    }
-                }
-            }
-
-            // Full-Stage Non-Blocking ZIP Loading Overlay (with live 4-stage progress)
-            Rectangle {
+            // Loader-gated Stage Overlays (Empty State, Audio-Only Fallback, ZIP Loading)
+            PlayerOverlays {
                 anchors.fill: parent
-                color: "#e60b0e14"
-                visible: root.timelineEngine.loading
-                z: 20
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 48, 440)
-                    implicitHeight: zipLoadCol.implicitHeight + 48
-                    radius: 16
-                    color: "#111622"
-                    border.width: 1
-                    border.color: "#2563eb"
-
-                    ColumnLayout {
-                        id: zipLoadCol
-                        anchors.centerIn: parent
-                        width: parent.width - 48
-                        spacing: 16
-
-                        SpinnerRing {
-                            Layout.alignment: Qt.AlignHCenter
-                            ringSize: 48
-                            accentColor: "#3b82f6"
-                        }
-
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("در حال بارگذاری کلاس ضبط‌شده")
-                            font.pixelSize: 17
-                            font.bold: true
-                            color: "#f8fafc"
-                        }
-
-                        Label {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                            text: root.timelineEngine.loadingStage !== ""
-                                  ? root.timelineEngine.loadingStage
-                                  : qsTr("در حال استخراج و آنالیز فایل زیپ...")
-                            font.pixelSize: 13
-                            color: "#93c5fd"
-                        }
-                    }
-                }
+                timelineEngine: root.timelineEngine
+                videoActive: mpv.videoActive
+                activeTracksText: mpv.activeTracksText
+                onOpenZipRequested: root.openZipRequested()
             }
         }
 
         // Bottom control bar (docked in windowed mode; floating auto-hide HUD in fullscreen mode)
         Rectangle {
             id: controlBar
-            clip: true
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -888,7 +732,7 @@ Item {
                     spacing: 12
 
                     Label {
-                        text: root.formatTime(mpv.position)
+                        text: root.formatTime(root.positionSec)
                         color: "#e2e8f0"
                         font.family: "monospace"
                         font.pixelSize: 12
@@ -933,7 +777,7 @@ Item {
                     // Clickable duration / remaining time label (inspired by KDE Haruna Footer.qml)
                     Label {
                         text: root.showRemainingTime
-                              ? ("-" + root.formatTime(Math.max(0, seekSlider.to - mpv.position)))
+                              ? ("-" + root.formatTime(Math.max(0, seekSlider.to - root.positionSec)))
                               : root.formatTime(seekSlider.to)
                         color: "#94a3b8"
                         font.family: "monospace"
@@ -1031,15 +875,11 @@ Item {
                             }
                         }
 
-                        Slider {
+                        VolumeSlider {
                             id: volSlider
                             visible: !root.ultraCompactControls
                             Layout.preferredWidth: 74
-                            implicitHeight: 24
-                            from: 0
-                            to: 150
-                            stepSize: 5
-                            value: mpv.muted ? 0 : mpv.volume
+                            boosted: mpv.volume > 100
                             onMoved: {
                                 if (mpv.muted && value > 0) {
                                     mpv.muted = false
@@ -1047,31 +887,11 @@ Item {
                                 mpv.volume = value
                             }
 
-                            background: Rectangle {
-                                x: volSlider.leftPadding
-                                y: volSlider.topPadding + volSlider.availableHeight / 2 - height / 2
-                                width: volSlider.availableWidth
-                                height: 4
-                                radius: 2
-                                color: "#222a38"
-
-                                Rectangle {
-                                    width: volSlider.visualPosition * parent.width
-                                    height: parent.height
-                                    radius: 2
-                                    color: mpv.volume > 100 ? "#f59e0b" : "#3b82f6"
-                                }
-                            }
-
-                            handle: Rectangle {
-                                x: volSlider.leftPadding + volSlider.visualPosition * (volSlider.availableWidth - width)
-                                y: volSlider.topPadding + volSlider.availableHeight / 2 - height / 2
-                                width: 12
-                                height: 12
-                                radius: 6
-                                color: "#f8fafc"
-                                border.width: 2
-                                border.color: mpv.volume > 100 ? "#f59e0b" : "#3b82f6"
+                            Binding {
+                                target: volSlider
+                                property: "value"
+                                value: mpv.muted ? 0 : mpv.volume
+                                when: !volSlider.pressed
                             }
                         }
 

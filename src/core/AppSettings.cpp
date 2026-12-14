@@ -1,7 +1,6 @@
 #include "AppSettings.h"
+#include "FormatUtils.h"
 
-#include <QCryptographicHash>
-#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -26,13 +25,22 @@ AppSettings::AppSettings(QObject *parent)
     refreshRememberedPdfCount();
 }
 
-QString AppSettings::fileKey(const QString &zipPath)
+void AppSettings::saveBookmarksList(const QString &key, const QVariantList &list)
 {
-    const QString clean = QDir::cleanPath(zipPath.trimmed());
-    if (clean.isEmpty()) {
-        return {};
+    QJsonArray arr;
+    for (const QVariant &v : list) {
+        const QVariantMap m = v.toMap();
+        QJsonObject obj;
+        obj.insert(QStringLiteral("timeSec"), m.value(QStringLiteral("timeSec")).toDouble());
+        obj.insert(QStringLiteral("label"), m.value(QStringLiteral("label")).toString());
+        arr.push_back(obj);
     }
-    return QString::fromLatin1(QCryptographicHash::hash(clean.toUtf8(), QCryptographicHash::Sha1).toHex());
+
+    QSettings s;
+    s.beginGroup(QStringLiteral("bookmarks"));
+    s.setValue(key, QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    s.endGroup();
+    s.sync();
 }
 
 void AppSettings::setChatPanelVisible(bool visible)
@@ -137,7 +145,7 @@ void AppSettings::refreshRememberedPdfCount()
 {
     QSettings s;
     s.beginGroup(QStringLiteral("pdfMappings"));
-    const int count = s.childKeys().size();
+    const int count = static_cast<int>(s.childKeys().size());
     s.endGroup();
     if (m_rememberedPdfCount != count) {
         m_rememberedPdfCount = count;
@@ -155,19 +163,64 @@ void AppSettings::clearRememberedPdfs()
 
 void AppSettings::resetToDefaults()
 {
-    setChatPanelVisible(true);
-    setLibraryPanelVisible(false);
-    setDefaultPlaybackSpeed(1.0);
-    setSeekStepSeconds(10);
-    setDefaultFollowPdfZoom(true);
-    setDefaultDarkBoard(false);
-    setDefaultVoiceBoost(false);
-    setPromptMissingPdf(true);
+    const bool chatChanged = (m_chatPanelVisible != true);
+    const bool libChanged = (m_libraryPanelVisible != false);
+    const bool speedChanged = (std::abs(m_defaultPlaybackSpeed - 1.0) >= 0.01);
+    const bool seekChanged = (m_seekStepSeconds != 10);
+    const bool zoomChanged = (m_defaultFollowPdfZoom != true);
+    const bool darkChanged = (m_defaultDarkBoard != false);
+    const bool voiceChanged = (m_defaultVoiceBoost != false);
+    const bool promptChanged = (m_promptMissingPdf != true);
+
+    m_chatPanelVisible = true;
+    m_libraryPanelVisible = false;
+    m_defaultPlaybackSpeed = 1.0;
+    m_seekStepSeconds = 10;
+    m_defaultFollowPdfZoom = true;
+    m_defaultDarkBoard = false;
+    m_defaultVoiceBoost = false;
+    m_promptMissingPdf = true;
+
+    QSettings s;
+    s.setValue(QStringLiteral("ui/chatPanelVisible"), m_chatPanelVisible);
+    s.setValue(QStringLiteral("ui/libraryPanelVisible"), m_libraryPanelVisible);
+    s.setValue(QStringLiteral("player/defaultSpeed"), m_defaultPlaybackSpeed);
+    s.setValue(QStringLiteral("player/seekStepSeconds"), m_seekStepSeconds);
+    s.setValue(QStringLiteral("player/defaultFollowPdfZoom"), m_defaultFollowPdfZoom);
+    s.setValue(QStringLiteral("player/defaultDarkBoard"), m_defaultDarkBoard);
+    s.setValue(QStringLiteral("player/defaultVoiceBoost"), m_defaultVoiceBoost);
+    s.setValue(QStringLiteral("privacy/promptMissingPdf"), m_promptMissingPdf);
+    s.sync();
+
+    if (chatChanged) {
+        emit chatPanelVisibleChanged();
+    }
+    if (libChanged) {
+        emit libraryPanelVisibleChanged();
+    }
+    if (speedChanged) {
+        emit defaultPlaybackSpeedChanged();
+    }
+    if (seekChanged) {
+        emit seekStepSecondsChanged();
+    }
+    if (zoomChanged) {
+        emit defaultFollowPdfZoomChanged();
+    }
+    if (darkChanged) {
+        emit defaultDarkBoardChanged();
+    }
+    if (voiceChanged) {
+        emit defaultVoiceBoostChanged();
+    }
+    if (promptChanged) {
+        emit promptMissingPdfChanged();
+    }
 }
 
 void AppSettings::saveResumePosition(const QString &zipPath, double positionSec, double durationSec)
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty() || durationSec <= 1.0) {
         return;
     }
@@ -185,7 +238,7 @@ void AppSettings::saveResumePosition(const QString &zipPath, double positionSec,
 
 double AppSettings::loadResumePosition(const QString &zipPath) const
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty()) {
         return 0.0;
     }
@@ -198,7 +251,7 @@ double AppSettings::loadResumePosition(const QString &zipPath) const
 
 double AppSettings::loadResumeProgress(const QString &zipPath) const
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty()) {
         return 0.0;
     }
@@ -211,7 +264,7 @@ double AppSettings::loadResumeProgress(const QString &zipPath) const
 
 QVariantList AppSettings::loadBookmarks(const QString &zipPath) const
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty()) {
         return {};
     }
@@ -240,10 +293,12 @@ QVariantList AppSettings::loadBookmarks(const QString &zipPath) const
 
 QVariantList AppSettings::addBookmark(const QString &zipPath, double timeSec, const QString &label)
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty()) {
         return {};
     }
+    timeSec = std::isfinite(timeSec) ? std::max(0.0, timeSec) : 0.0;
+
     QVariantList list = loadBookmarks(zipPath);
 
     // Avoid duplicate bookmark within 2 seconds
@@ -257,7 +312,7 @@ QVariantList AppSettings::addBookmark(const QString &zipPath, double timeSec, co
                                    ? tr("نشانک %1").arg(list.size() + 1)
                                    : label.trimmed().left(40);
     QVariantMap item;
-    item.insert(QStringLiteral("timeSec"), std::max(0.0, timeSec));
+    item.insert(QStringLiteral("timeSec"), timeSec);
     item.insert(QStringLiteral("label"), cleanLabel);
     list.push_back(item);
 
@@ -266,26 +321,13 @@ QVariantList AppSettings::addBookmark(const QString &zipPath, double timeSec, co
                < b.toMap().value(QStringLiteral("timeSec")).toDouble();
     });
 
-    QJsonArray arr;
-    for (const QVariant &v : list) {
-        const QVariantMap m = v.toMap();
-        QJsonObject obj;
-        obj.insert(QStringLiteral("timeSec"), m.value(QStringLiteral("timeSec")).toDouble());
-        obj.insert(QStringLiteral("label"), m.value(QStringLiteral("label")).toString());
-        arr.push_back(obj);
-    }
-
-    QSettings s;
-    s.beginGroup(QStringLiteral("bookmarks"));
-    s.setValue(key, QJsonDocument(arr).toJson(QJsonDocument::Compact));
-    s.endGroup();
-    s.sync();
+    saveBookmarksList(key, list);
     return list;
 }
 
 QVariantList AppSettings::removeBookmark(const QString &zipPath, int index)
 {
-    const QString key = fileKey(zipPath);
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(zipPath);
     if (key.isEmpty()) {
         return {};
     }
@@ -295,19 +337,6 @@ QVariantList AppSettings::removeBookmark(const QString &zipPath, int index)
     }
     list.removeAt(index);
 
-    QJsonArray arr;
-    for (const QVariant &v : list) {
-        const QVariantMap m = v.toMap();
-        QJsonObject obj;
-        obj.insert(QStringLiteral("timeSec"), m.value(QStringLiteral("timeSec")).toDouble());
-        obj.insert(QStringLiteral("label"), m.value(QStringLiteral("label")).toString());
-        arr.push_back(obj);
-    }
-
-    QSettings s;
-    s.beginGroup(QStringLiteral("bookmarks"));
-    s.setValue(key, QJsonDocument(arr).toJson(QJsonDocument::Compact));
-    s.endGroup();
-    s.sync();
+    saveBookmarksList(key, list);
     return list;
 }

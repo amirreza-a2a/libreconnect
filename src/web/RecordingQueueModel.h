@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QAbstractListModel>
-#include <QNetworkAccessManager>
 #include <QPointer>
 #include <QString>
 #include <QUrl>
@@ -68,7 +67,7 @@ public:
         StatusTextRole
     };
 
-    explicit RecordingQueueModel(QNetworkAccessManager *nam, QObject *parent = nullptr);
+    explicit RecordingQueueModel(QObject *parent = nullptr);
     ~RecordingQueueModel() override;
 
     void setBaseDownloadsDir(const QString &dir);
@@ -81,7 +80,7 @@ public:
     QString teacherName() const { return m_teacherName; }
     QString semester() const { return m_semester; }
     QString targetFolder() const { return m_targetFolder; }
-    int totalCount() const { return m_items.size(); }
+    int totalCount() const { return static_cast<int>(m_items.size()); }
     int selectedCount() const;
     int completedCount() const { return m_completedInBatch; }
     int failedCount() const;
@@ -118,13 +117,12 @@ signals:
     void browserTransferCancelled();
 
 private:
+    void cancelAllDownloadsInternal(bool emitSignals);
     void recomputePathsAndDiskStatus();
     void startNextInQueue();
     void beginItemDownload(int idx, bool runSsoFirst);
     void notifyRowChanged(int idx);
-    static QString formatBytes(qint64 bytes);
 
-    QNetworkAccessManager *m_nam = nullptr;
     QString m_baseDownloadsDir;
     QString m_courseName;
     QString m_teacherName;
@@ -140,6 +138,7 @@ private:
     int m_totalInBatch = 0;
     int m_completedInBatch = 0;
     QString m_summaryText;
+    QString m_activePartPath;
 
     QPointer<QWebEngineDownloadRequest> m_activeWebDownload;
 };

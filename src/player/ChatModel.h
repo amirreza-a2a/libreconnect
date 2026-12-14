@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QHash>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
@@ -10,6 +11,7 @@ class ChatModel : public QAbstractListModel
 {
     Q_OBJECT
     QML_ELEMENT
+    QML_UNCREATABLE("ChatModel is owned by TimelineEngine")
     Q_PROPERTY(int totalCount READ totalCount NOTIFY totalCountChanged)
     Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeIndexChanged)
 
@@ -46,6 +48,6 @@ private:
     static QString formatTimestamp(double seconds);
 
     QVector<LibreConnect::ChatEntry> m_messages;
-    double m_currentRecordingTimeSec = 0.0;
+    double m_currentRecordingTimeSec = -1.0;
     int m_activeIndex = -1;
 };

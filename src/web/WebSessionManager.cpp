@@ -1,9 +1,15 @@
 #include "WebSessionManager.h"
+#include "DeepLinkParser.h"
+#include "FormatUtils.h"
 
+#include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkRequest>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QtWebEngineCore/QWebEngineCookieStore>
@@ -11,6 +17,27 @@
 #include <QtWebEngineQuick/QQuickWebEngineProfile>
 
 #include <algorithm>
+
+namespace {
+
+constexpr int kNetworkTransferTimeoutMs = 30000;
+
+int effectivePort(const QUrl &url)
+{
+    if (url.port() > 0) {
+        return url.port();
+    }
+    return url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0 ? 443 : 80;
+}
+
+bool sameCookieIdentity(const QNetworkCookie &a, const QNetworkCookie &b)
+{
+    return a.name() == b.name()
+        && a.domain().compare(b.domain(), Qt::CaseInsensitive) == 0
+        && a.path() == b.path();
+}
+
+} // namespace
 
 QString WebSessionManager::defaultDownloadsDir()
 {
@@ -20,14 +47,22 @@ QString WebSessionManager::defaultDownloadsDir()
 
 WebSessionManager::WebSessionManager(QObject *parent)
     : QObject(parent)
-    , m_recordingQueue(&m_nam, this)
+    , m_recordingQueue(this)
 {
     m_cookieJar = new QNetworkCookieJar(&m_nam);
     m_nam.setCookieJar(m_cookieJar);
 
+    loadServerProfiles();
+
     QSettings settings;
-    m_serverBaseUrl = settings.value(QStringLiteral("web/serverBaseUrl"),
-                                     QStringLiteral("https://vc2.shirazu.ac.ir")).toString();
+    const QString fallbackUrl = !m_serverProfiles.isEmpty()
+        ? m_serverProfiles.constFirst().toMap().value(QStringLiteral("url")).toString()
+        : QStringLiteral("https://vc2.shirazu.ac.ir");
+    m_serverBaseUrl = normalizeServerBaseUrl(
+        settings.value(QStringLiteral("web/serverBaseUrl"), fallbackUrl).toString());
+    if (m_serverBaseUrl.isEmpty()) {
+        m_serverBaseUrl = fallbackUrl;
+    }
 
     const QString savedDlDir = settings.value(QStringLiteral("web/downloadsDir")).toString().trimmed();
     m_downloadsDir = savedDlDir.isEmpty() ? defaultDownloadsDir() : savedDlDir;
@@ -37,8 +72,7 @@ WebSessionManager::WebSessionManager(QObject *parent)
 
 WebSessionManager::~WebSessionManager()
 {
-    cancelDownload();
-    m_recordingQueue.cancelAllDownloads();
+    cancelDownloadInternal(false);
 }
 
 QString WebSessionManager::normalizeServerBaseUrl(const QString &raw)
@@ -55,11 +89,158 @@ QString WebSessionManager::normalizeServerBaseUrl(const QString &raw)
     if (!u.isValid() || u.host().isEmpty()) {
         return {};
     }
-    QString origin = u.scheme() + QStringLiteral("://") + u.host();
+    const QString scheme = u.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return {};
+    }
+    QString origin = scheme + QStringLiteral("://") + u.host().toLower();
     if (u.port() > 0) {
         origin += QStringLiteral(":%1").arg(u.port());
     }
     return origin;
+}
+
+QString WebSessionManager::normalizeHostKey(const QString &hostOrUrl)
+{
+    QString s = hostOrUrl.trimmed();
+    if (s.isEmpty()) {
+        return {};
+    }
+    if (s.contains(QLatin1String("://"))) {
+        const QUrl u(s);
+        s = u.host();
+    } else if (s.contains(QLatin1Char('/'))) {
+        const QUrl u(QStringLiteral("https://") + s);
+        s = u.host();
+    }
+    s = s.trimmed().toLower();
+    while (s.startsWith(QLatin1Char('.'))) {
+        s.remove(0, 1);
+    }
+    return s;
+}
+
+QString WebSessionManager::activeHost() const
+{
+    return normalizeHostKey(m_serverBaseUrl);
+}
+
+int WebSessionManager::activeHostCookieCount() const
+{
+    return cookieCountForHost(activeHost());
+}
+
+void WebSessionManager::loadServerProfiles()
+{
+    QSettings settings;
+    const QByteArray raw = settings.value(QStringLiteral("web/serverProfiles")).toByteArray();
+    QVariantList loaded;
+
+    if (!raw.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(raw);
+        if (doc.isArray()) {
+            const QJsonArray arr = doc.array();
+            for (const QJsonValue &val : arr) {
+                if (!val.isObject()) {
+                    continue;
+                }
+                const QJsonObject obj = val.toObject();
+                const QString name = obj.value(QStringLiteral("name")).toString().trimmed();
+                const QString normUrl = normalizeServerBaseUrl(obj.value(QStringLiteral("url")).toString());
+                if (!name.isEmpty() && !normUrl.isEmpty()) {
+                    QVariantMap item;
+                    item.insert(QStringLiteral("name"), name);
+                    item.insert(QStringLiteral("url"), normUrl);
+                    loaded.append(item);
+                }
+            }
+        }
+    }
+
+    if (loaded.isEmpty()) {
+        // Initial editable presets — user can add, switch, or delete any server
+        QVariantMap p1;
+        p1.insert(QStringLiteral("name"), tr("دانشگاه شیراز (vc2)"));
+        p1.insert(QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir"));
+        loaded.append(p1);
+
+        QVariantMap p2;
+        p2.insert(QStringLiteral("name"), tr("پورتال سس شیراز (SESS)"));
+        p2.insert(QStringLiteral("url"), QStringLiteral("https://sess.shirazu.ac.ir"));
+        loaded.append(p2);
+    }
+
+    m_serverProfiles = loaded;
+}
+
+void WebSessionManager::saveServerProfiles()
+{
+    QJsonArray arr;
+    for (const QVariant &v : std::as_const(m_serverProfiles)) {
+        const QVariantMap m = v.toMap();
+        QJsonObject obj;
+        obj.insert(QStringLiteral("name"), m.value(QStringLiteral("name")).toString());
+        obj.insert(QStringLiteral("url"), m.value(QStringLiteral("url")).toString());
+        arr.append(obj);
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("web/serverProfiles"),
+                      QJsonDocument(arr).toJson(QJsonDocument::Compact));
+    settings.sync();
+}
+
+bool WebSessionManager::addServerProfile(const QString &name, const QString &url)
+{
+    const QString normUrl = normalizeServerBaseUrl(url);
+    if (normUrl.isEmpty()) {
+        return false;
+    }
+    QString cleanName = name.trimmed();
+    if (cleanName.isEmpty()) {
+        cleanName = normalizeHostKey(normUrl);
+    }
+
+    for (int i = 0; i < static_cast<int>(m_serverProfiles.size()); ++i) {
+        const QVariantMap existing = m_serverProfiles.at(i).toMap();
+        if (existing.value(QStringLiteral("url")).toString().compare(normUrl, Qt::CaseInsensitive) == 0) {
+            QVariantMap updated = existing;
+            updated.insert(QStringLiteral("name"), cleanName);
+            m_serverProfiles[i] = updated;
+            saveServerProfiles();
+            emit serverProfilesChanged();
+            saveServerBaseUrl(normUrl);
+            return true;
+        }
+    }
+
+    QVariantMap item;
+    item.insert(QStringLiteral("name"), cleanName);
+    item.insert(QStringLiteral("url"), normUrl);
+    m_serverProfiles.append(item);
+    saveServerProfiles();
+    emit serverProfilesChanged();
+    saveServerBaseUrl(normUrl);
+    return true;
+}
+
+bool WebSessionManager::removeServerProfile(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_serverProfiles.size())) {
+        return false;
+    }
+    m_serverProfiles.removeAt(index);
+    saveServerProfiles();
+    emit serverProfilesChanged();
+    return true;
+}
+
+bool WebSessionManager::selectServerProfile(int index)
+{
+    if (index < 0 || index >= static_cast<int>(m_serverProfiles.size())) {
+        return false;
+    }
+    const QString url = m_serverProfiles.at(index).toMap().value(QStringLiteral("url")).toString();
+    return saveServerBaseUrl(url);
 }
 
 bool WebSessionManager::saveServerBaseUrl(const QString &url)
@@ -74,6 +255,7 @@ bool WebSessionManager::saveServerBaseUrl(const QString &url)
         settings.setValue(QStringLiteral("web/serverBaseUrl"), m_serverBaseUrl);
         settings.sync();
         emit serverBaseUrlChanged();
+        emit cookieCountChanged();
     }
     return true;
 }
@@ -81,6 +263,57 @@ bool WebSessionManager::saveServerBaseUrl(const QString &url)
 void WebSessionManager::setServerBaseUrl(const QString &url)
 {
     saveServerBaseUrl(url);
+}
+
+QVariantMap WebSessionManager::resolveAndPrepareUrl(const QString &rawUrl)
+{
+    QVariantMap out;
+    const ParsedDeepLink parsed = DeepLinkParser::parse(rawUrl);
+    if (!parsed.valid) {
+        out.insert(QStringLiteral("valid"), false);
+        out.insert(QStringLiteral("error"), parsed.errorMessage);
+        return out;
+    }
+
+    if (parsed.isDeepLinkScheme
+        || parsed.host.startsWith(QLatin1String("vc"))
+        || parsed.host.contains(QLatin1String("connect"))
+        || parsed.host.contains(QLatin1String("adobe"))) {
+        saveServerBaseUrl(parsed.originUrl);
+    }
+
+    bool injected = false;
+    if (!parsed.sessionToken.isEmpty()) {
+        QNetworkCookie cookie(QByteArrayLiteral("BREEZESESSION"), parsed.sessionToken.toUtf8());
+        cookie.setDomain(parsed.host);
+        cookie.setPath(QStringLiteral("/"));
+        cookie.setSecure(parsed.useHttps);
+        cookie.setHttpOnly(true);
+        cookie.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
+
+        const QUrl origin(parsed.originUrl);
+        if (m_profile) {
+            if (auto *store = m_profile->cookieStore()) {
+                store->setCookie(cookie, origin);
+            }
+        } else {
+            m_pendingInjectedCookies.append(qMakePair(cookie, origin));
+        }
+        if (m_cookieJar) {
+            m_cookieJar->insertCookie(cookie);
+        }
+        trackCookieAdded(cookie);
+        injected = true;
+    }
+
+    out.insert(QStringLiteral("valid"), true);
+    out.insert(QStringLiteral("roomUrl"), parsed.roomUrl);
+    out.insert(QStringLiteral("host"), parsed.host);
+    out.insert(QStringLiteral("originUrl"), parsed.originUrl);
+    out.insert(QStringLiteral("injectedSession"), injected);
+    out.insert(QStringLiteral("isDeepLink"), parsed.isDeepLinkScheme);
+    out.insert(QStringLiteral("error"), QString());
+    return out;
 }
 
 void WebSessionManager::setDownloadsDir(const QString &dirPathOrUrl)
@@ -121,6 +354,100 @@ void WebSessionManager::resetDownloadsDir()
     }
 }
 
+void WebSessionManager::trackCookieAdded(const QNetworkCookie &cookie)
+{
+    const QString hostKey = normalizeHostKey(cookie.domain());
+    if (hostKey.isEmpty()) {
+        return;
+    }
+    auto &list = m_cookiesByHost[hostKey];
+    for (int i = 0; i < static_cast<int>(list.size()); ++i) {
+        if (sameCookieIdentity(list.at(i), cookie)) {
+            list[i] = cookie;
+            recomputeCookieCount();
+            return;
+        }
+    }
+    list.append(cookie);
+    recomputeCookieCount();
+}
+
+void WebSessionManager::trackCookieRemoved(const QNetworkCookie &cookie)
+{
+    const QString hostKey = normalizeHostKey(cookie.domain());
+    auto it = m_cookiesByHost.find(hostKey);
+    if (it == m_cookiesByHost.end()) {
+        return;
+    }
+    auto &list = it.value();
+    for (int i = 0; i < static_cast<int>(list.size()); ++i) {
+        if (sameCookieIdentity(list.at(i), cookie)) {
+            list.removeAt(i);
+            break;
+        }
+    }
+    if (list.isEmpty()) {
+        m_cookiesByHost.erase(it);
+    }
+    recomputeCookieCount();
+}
+
+void WebSessionManager::recomputeCookieCount()
+{
+    int total = 0;
+    for (auto it = m_cookiesByHost.cbegin(); it != m_cookiesByHost.cend(); ++it) {
+        total += static_cast<int>(it.value().size());
+    }
+    m_cookieCount = total;
+    emit cookieCountChanged();
+}
+
+int WebSessionManager::cookieCountForHost(const QString &hostOrUrl) const
+{
+    const QString target = normalizeHostKey(hostOrUrl);
+    if (target.isEmpty()) {
+        return 0;
+    }
+    int count = 0;
+    for (auto it = m_cookiesByHost.cbegin(); it != m_cookiesByHost.cend(); ++it) {
+        const QString &cookieHost = it.key();
+        if (target == cookieHost || target.endsWith(QLatin1Char('.') + cookieHost)) {
+            count += static_cast<int>(it.value().size());
+        }
+    }
+    return count;
+}
+
+void WebSessionManager::clearCookiesForHost(const QString &hostOrUrl)
+{
+    const QString target = normalizeHostKey(hostOrUrl);
+    if (target.isEmpty()) {
+        return;
+    }
+
+    QList<QNetworkCookie> toRemove;
+    for (auto it = m_cookiesByHost.begin(); it != m_cookiesByHost.end(); ) {
+        const QString &cookieHost = it.key();
+        if (target == cookieHost || target.endsWith(QLatin1Char('.') + cookieHost)) {
+            toRemove.append(it.value());
+            it = m_cookiesByHost.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    QWebEngineCookieStore *store = m_profile ? m_profile->cookieStore() : nullptr;
+    for (const QNetworkCookie &cookie : std::as_const(toRemove)) {
+        if (store) {
+            store->deleteCookie(cookie);
+        }
+        if (m_cookieJar) {
+            m_cookieJar->deleteCookie(cookie);
+        }
+    }
+    recomputeCookieCount();
+}
+
 void WebSessionManager::clearSessionCookies()
 {
     if (m_profile) {
@@ -128,6 +455,8 @@ void WebSessionManager::clearSessionCookies()
             store->deleteAllCookies();
         }
     }
+    m_cookiesByHost.clear();
+    m_pendingInjectedCookies.clear();
     m_cookieJar = new QNetworkCookieJar(&m_nam);
     m_nam.setCookieJar(m_cookieJar);
     if (m_cookieCount != 0) {
@@ -142,6 +471,13 @@ void WebSessionManager::attachProfile(QObject *profileObj)
     if (!profile || m_profile == profile) {
         return;
     }
+
+    if (m_profile) {
+        if (auto *oldStore = m_profile->cookieStore()) {
+            disconnect(oldStore, nullptr, this, nullptr);
+        }
+    }
+
     m_profile = profile;
 
     if (auto *store = profile->cookieStore()) {
@@ -150,17 +486,21 @@ void WebSessionManager::attachProfile(QObject *profileObj)
             if (c.path().isEmpty()) {
                 c.setPath(QStringLiteral("/"));
             }
-            if (m_cookieJar && m_cookieJar->insertCookie(c)) {
-                ++m_cookieCount;
-                emit cookieCountChanged();
+            if (m_cookieJar) {
+                m_cookieJar->insertCookie(c);
             }
+            trackCookieAdded(c);
         });
         connect(store, &QWebEngineCookieStore::cookieRemoved, this, [this](const QNetworkCookie &cookie) {
-            if (m_cookieJar && m_cookieJar->deleteCookie(cookie)) {
-                m_cookieCount = std::max(0, m_cookieCount - 1);
-                emit cookieCountChanged();
+            if (m_cookieJar) {
+                m_cookieJar->deleteCookie(cookie);
             }
+            trackCookieRemoved(cookie);
         });
+        for (const auto &pending : std::as_const(m_pendingInjectedCookies)) {
+            store->setCookie(pending.first, pending.second);
+        }
+        m_pendingInjectedCookies.clear();
         store->loadAllCookies();
     }
 }
@@ -171,7 +511,7 @@ void WebSessionManager::noteVisitedUrl(const QUrl &url)
         return;
     }
     const QString host = url.host().toLower();
-    // Only auto-remember Adobe Connect hosts (not SESS portal) as the PDF/recording server base URL
+    // Auto-remember Adobe Connect hosts (not generic university portals) as the active server base URL
     if (host.startsWith(QStringLiteral("vc")) ||
         host.contains(QStringLiteral("connect")) ||
         host.contains(QStringLiteral("adobe"))) {
@@ -179,31 +519,17 @@ void WebSessionManager::noteVisitedUrl(const QUrl &url)
     }
 }
 
-QString WebSessionManager::formatBytes(qint64 bytes)
-{
-    if (bytes < 1024) {
-        return QStringLiteral("%1 B").arg(bytes);
-    }
-    if (bytes < 1024 * 1024) {
-        return QStringLiteral("%1 KB").arg(QString::number(static_cast<double>(bytes) / 1024.0, 'f', 1));
-    }
-    return QStringLiteral("%1 MB").arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 2));
-}
-
-void WebSessionManager::cleanupActiveZipFile(bool deletePartFile)
+void WebSessionManager::cleanupActiveZipFile(bool cancelSave)
 {
     if (m_activeZipFile) {
-        if (m_activeZipFile->isOpen()) {
-            m_activeZipFile->close();
+        if (cancelSave) {
+            m_activeZipFile->cancelWriting();
         }
         m_activeZipFile.reset();
     }
-    if (deletePartFile && !m_activeZipPartPath.isEmpty()) {
-        QFile::remove(m_activeZipPartPath);
-    }
-    m_activeZipPartPath.clear();
     m_zipMagicChecked = false;
     m_zipMagicValid = false;
+    m_zipWriteError = false;
     m_zipMagicBuf.clear();
 }
 
@@ -226,19 +552,24 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
     emit lastErrorChanged();
     emit downloadStateChanged();
 
-    auto updateProgress = [this, dl]() {
-        if (m_activeWebDownload != dl) {
+    const QPointer<QWebEngineDownloadRequest> dlPtr(dl);
+
+    auto updateProgress = [this, dlPtr]() {
+        if (!dlPtr || m_activeWebDownload != dlPtr) {
             return;
         }
-        const qint64 rec = dl->receivedBytes();
-        const qint64 tot = dl->totalBytes();
+        const qint64 rec = dlPtr->receivedBytes();
+        const qint64 tot = dlPtr->totalBytes();
         if (tot > 0) {
             m_downloadProgress = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
             m_downloadStatusText = tr("در حال دانلود %1 (%2 از %3)")
-                                       .arg(m_downloadFileName, formatBytes(rec), formatBytes(tot));
+                                       .arg(m_downloadFileName,
+                                            LibreConnect::FormatUtils::formatBytes(rec),
+                                            LibreConnect::FormatUtils::formatBytes(tot));
         } else {
             m_downloadProgress = -1.0;
-            m_downloadStatusText = tr("در حال دانلود %1 (%2)").arg(m_downloadFileName, formatBytes(rec));
+            m_downloadStatusText = tr("در حال دانلود %1 (%2)")
+                                       .arg(m_downloadFileName, LibreConnect::FormatUtils::formatBytes(rec));
         }
         emit downloadStateChanged();
     };
@@ -246,11 +577,14 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
     connect(dl, &QWebEngineDownloadRequest::receivedBytesChanged, this, updateProgress);
     connect(dl, &QWebEngineDownloadRequest::totalBytesChanged, this, updateProgress);
 
-    connect(dl, &QWebEngineDownloadRequest::stateChanged, this, [this, dl](QWebEngineDownloadRequest::DownloadState state) {
+    connect(dl, &QWebEngineDownloadRequest::stateChanged, this, [this, dlPtr](QWebEngineDownloadRequest::DownloadState state) {
+        if (!dlPtr) {
+            return;
+        }
         if (state == QWebEngineDownloadRequest::DownloadCompleted) {
-            const QString fileName = dl->downloadFileName();
-            const QString fullPath = QDir(dl->downloadDirectory()).filePath(fileName);
-            const bool isActive = (m_activeWebDownload == dl);
+            const QString fileName = dlPtr->downloadFileName();
+            const QString fullPath = QDir(dlPtr->downloadDirectory()).filePath(fileName);
+            const bool isActive = (m_activeWebDownload == dlPtr);
             if (isActive) {
                 m_downloading = false;
                 m_downloadProgress = 1.0;
@@ -267,14 +601,14 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
             }
         } else if (state == QWebEngineDownloadRequest::DownloadCancelled ||
                    state == QWebEngineDownloadRequest::DownloadInterrupted) {
-            if (m_activeWebDownload != dl) {
+            if (m_activeWebDownload != dlPtr) {
                 return;
             }
             m_downloading = false;
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             if (state == QWebEngineDownloadRequest::DownloadInterrupted) {
-                m_lastError = tr("دانلود %1 متوقف شد.").arg(dl->downloadFileName());
+                m_lastError = tr("دانلود %1 متوقف شد.").arg(dlPtr->downloadFileName());
                 emit lastErrorChanged();
             }
             m_activeWebDownload = nullptr;
@@ -287,15 +621,15 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
 
 void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const QString &titleHint)
 {
-    const QString slug = RecordingQueueModel::extractRecordingSlug(recordingUrl);
+    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
     if (slug.isEmpty()) {
         m_lastError = tr("آدرس فعلی یک کلاس ضبط‌شدهٔ معتبر ادوبی کانکت نیست.");
         emit lastErrorChanged();
         return;
     }
 
-    const QString cleanName = RecordingQueueModel::sanitizeFileComponent(titleHint, slug) + QStringLiteral(".zip");
-    const QUrl dlUrl = RecordingQueueModel::buildZipDownloadUrl(recordingUrl, cleanName);
+    const QString cleanName = LibreConnect::FormatUtils::sanitizeFileComponent(titleHint, slug) + QStringLiteral(".zip");
+    const QUrl dlUrl = LibreConnect::FormatUtils::buildZipDownloadUrl(recordingUrl, slug);
     if (!dlUrl.isValid()) {
         m_lastError = tr("ساخت لینک دانلود ZIP برای این جلسه ناموفق بود.");
         emit lastErrorChanged();
@@ -306,10 +640,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
     QDir().mkpath(m_downloadsDir);
 
     const QString finalPath = QDir(m_downloadsDir).filePath(cleanName);
-    m_activeZipPartPath = finalPath + QStringLiteral(".part");
-    QFile::remove(m_activeZipPartPath);
-
-    m_activeZipFile = std::make_unique<QFile>(m_activeZipPartPath);
+    m_activeZipFile = std::make_unique<QSaveFile>(finalPath);
     if (!m_activeZipFile->open(QIODevice::WriteOnly)) {
         m_activeZipFile.reset();
         m_lastError = tr("ساخت فایل در پوشهٔ %1 ناموفق بود.").arg(m_downloadsDir);
@@ -324,23 +655,26 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
     m_lastError.clear();
     m_zipMagicChecked = false;
     m_zipMagicValid = false;
+    m_zipWriteError = false;
     m_zipMagicBuf.clear();
     emit lastErrorChanged();
     emit downloadStateChanged();
 
     QNetworkRequest req(dlUrl);
+    req.setTransferTimeout(kNetworkTransferTimeoutMs);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setHeader(QNetworkRequest::UserAgentHeader,
                   QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
 
     QNetworkReply *reply = m_nam.get(req);
     m_activeReply = reply;
+    const QPointer<QNetworkReply> replyPtr(reply);
 
-    connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
-        if (m_activeReply != reply || !m_activeZipFile) {
+    connect(reply, &QNetworkReply::readyRead, this, [this, replyPtr]() {
+        if (!replyPtr || m_activeReply != replyPtr || !m_activeZipFile || m_zipWriteError) {
             return;
         }
-        const QByteArray chunk = reply->readAll();
+        const QByteArray chunk = replyPtr->readAll();
         if (chunk.isEmpty()) {
             return;
         }
@@ -352,59 +686,85 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             m_zipMagicChecked = true;
             m_zipMagicValid = m_zipMagicBuf.startsWith(QByteArray("\x50\x4B\x03\x04", 4));
             if (!m_zipMagicValid) {
-                reply->abort();
+                replyPtr->abort();
                 return;
             }
-            m_activeZipFile->write(m_zipMagicBuf);
+            if (m_activeZipFile->write(m_zipMagicBuf) != m_zipMagicBuf.size()) {
+                m_zipWriteError = true;
+                replyPtr->abort();
+                return;
+            }
             m_zipMagicBuf.clear();
         } else {
-            m_activeZipFile->write(chunk);
+            if (m_activeZipFile->write(chunk) != chunk.size()) {
+                m_zipWriteError = true;
+                replyPtr->abort();
+            }
         }
     });
 
-    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 rec, qint64 tot) {
-        if (m_activeReply != reply) {
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, replyPtr](qint64 rec, qint64 tot) {
+        if (!replyPtr || m_activeReply != replyPtr) {
             return;
         }
         if (tot > 0) {
             m_downloadProgress = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
             m_downloadStatusText = tr("در حال دانلود %1 (%2 از %3)")
-                                       .arg(m_downloadFileName, formatBytes(rec), formatBytes(tot));
+                                       .arg(m_downloadFileName,
+                                            LibreConnect::FormatUtils::formatBytes(rec),
+                                            LibreConnect::FormatUtils::formatBytes(tot));
         } else {
             m_downloadProgress = -1.0;
-            m_downloadStatusText = tr("در حال دانلود %1 (%2)").arg(m_downloadFileName, formatBytes(rec));
+            m_downloadStatusText = tr("در حال دانلود %1 (%2)")
+                                       .arg(m_downloadFileName, LibreConnect::FormatUtils::formatBytes(rec));
         }
         emit downloadStateChanged();
     });
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, finalPath, cleanName]() {
-        if (m_activeReply != reply) {
-            reply->deleteLater();
+    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, finalPath, cleanName]() {
+        if (!replyPtr) {
+            return;
+        }
+        if (m_activeReply != replyPtr) {
+            replyPtr->deleteLater();
             return;
         }
 
-        const auto netErr = reply->error();
-        const QString errStr = reply->errorString();
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto netErr = replyPtr->error();
+        const QString errStr = replyPtr->errorString();
+        const int httpStatus = replyPtr->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
-        if (m_activeZipFile && m_activeZipFile->isOpen() && m_zipMagicValid) {
-            const QByteArray tail = reply->readAll();
-            if (!tail.isEmpty()) {
-                m_activeZipFile->write(tail);
+        // Drain any remaining bytes even if magic bytes only arrived in finished()
+        const QByteArray tail = replyPtr->readAll();
+        if (!tail.isEmpty() && m_activeZipFile && m_activeZipFile->isOpen() && !m_zipWriteError) {
+            if (!m_zipMagicChecked) {
+                m_zipMagicBuf.append(tail);
+                if (m_zipMagicBuf.size() >= 4) {
+                    m_zipMagicChecked = true;
+                    m_zipMagicValid = m_zipMagicBuf.startsWith(QByteArray("\x50\x4B\x03\x04", 4));
+                    if (m_zipMagicValid) {
+                        if (m_activeZipFile->write(m_zipMagicBuf) != m_zipMagicBuf.size()) {
+                            m_zipWriteError = true;
+                        }
+                        m_zipMagicBuf.clear();
+                    }
+                }
+            } else if (m_zipMagicValid) {
+                if (m_activeZipFile->write(tail) != tail.size()) {
+                    m_zipWriteError = true;
+                }
             }
-            m_activeZipFile->flush();
         }
 
-        const bool invalidZip = (m_zipMagicChecked && !m_zipMagicValid) || (!m_zipMagicChecked && m_zipMagicBuf.size() < 4);
-        const QString partPath = m_activeZipPartPath;
+        const bool writeFailed = m_zipWriteError;
+        const bool invalidZip = !m_zipMagicChecked || !m_zipMagicValid;
 
         m_activeReply = nullptr;
         m_downloading = false;
-        reply->deleteLater();
-        cleanupActiveZipFile(false);
+        replyPtr->deleteLater();
 
-        if (netErr == QNetworkReply::OperationCanceledError && !invalidZip) {
-            QFile::remove(partPath);
+        if (netErr == QNetworkReply::OperationCanceledError && !invalidZip && !writeFailed) {
+            cleanupActiveZipFile(true);
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             emit downloadStateChanged();
@@ -412,7 +772,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         }
 
         if (invalidZip || httpStatus == 401 || httpStatus == 403) {
-            QFile::remove(partPath);
+            cleanupActiveZipFile(true);
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             m_lastError = tr("سرور فایل ZIP معتبری برنگرداند. مطمئن شوید نشست کلاس فعال است.");
@@ -422,7 +782,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         }
 
         if (netErr != QNetworkReply::NoError || (httpStatus >= 400 && httpStatus > 0)) {
-            QFile::remove(partPath);
+            cleanupActiveZipFile(true);
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             m_lastError = tr("خطا در دانلود جلسه (کد %1).").arg(httpStatus > 0 ? QString::number(httpStatus) : errStr);
@@ -431,9 +791,8 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             return;
         }
 
-        QFile::remove(finalPath);
-        if (!QFile::rename(partPath, finalPath)) {
-            QFile::remove(partPath);
+        if (writeFailed || !m_activeZipFile || !m_activeZipFile->commit()) {
+            cleanupActiveZipFile(true);
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             m_lastError = tr("ذخیرهٔ فایل ZIP در مسیر %1 ناموفق بود.").arg(finalPath);
@@ -442,6 +801,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             return;
         }
 
+        cleanupActiveZipFile(false);
         m_downloadProgress = 1.0;
         m_downloadStatusText = tr("دانلود %1 کامل شد").arg(cleanName);
         m_lastDownloadedZipPath = finalPath;
@@ -458,25 +818,39 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
 {
     const QString origin = normalizeServerBaseUrl(serverBaseUrl.isEmpty() ? m_serverBaseUrl : serverBaseUrl);
     if (origin.isEmpty()) {
-        m_lastError = tr("آدرس سرور دانشگاه معتبر نیست (مثلاً https://vc2.shirazu.ac.ir).");
+        m_lastError = tr("آدرس سرور Adobe Connect معتبر نیست (مثلاً https://connect.example.edu).");
         emit lastErrorChanged();
         return;
     }
     setServerBaseUrl(origin);
 
-    if (relativeDownloadUrl.trimmed().isEmpty()) {
+    const QString trimmedRel = relativeDownloadUrl.trimmed();
+    if (trimmedRel.isEmpty()) {
         m_lastError = tr("مسیر دانلود PDF در متادیتای این کلاس ثبت نشده است.");
+        emit lastErrorChanged();
+        return;
+    }
+
+    // Security (SSRF): resolve against origin and verify exact same scheme + host + port before sending cookies
+    const QUrl originUrl(origin);
+    const QUrl fullUrl = originUrl.resolved(QUrl(trimmedRel));
+    const QString resolvedScheme = fullUrl.scheme().toLower();
+    const bool sameOrigin =
+        fullUrl.isValid()
+        && (resolvedScheme == QLatin1String("http") || resolvedScheme == QLatin1String("https"))
+        && resolvedScheme == originUrl.scheme().toLower()
+        && fullUrl.host().compare(originUrl.host(), Qt::CaseInsensitive) == 0
+        && effectivePort(fullUrl) == effectivePort(originUrl);
+    if (!sameOrigin) {
+        m_lastError = tr("آدرس دانلود PDF با دامنهٔ سرور دانشگاه مطابقت ندارد و مسدود شد.");
         emit lastErrorChanged();
         return;
     }
 
     cancelDownload();
 
-    const QUrl fullUrl = relativeDownloadUrl.startsWith(QStringLiteral("http"), Qt::CaseInsensitive)
-                             ? QUrl(relativeDownloadUrl)
-                             : QUrl(origin + (relativeDownloadUrl.startsWith(QLatin1Char('/')) ? QString() : QStringLiteral("/")) + relativeDownloadUrl);
-
     QNetworkRequest req(fullUrl);
+    req.setTransferTimeout(kNetworkTransferTimeoutMs);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setHeader(QNetworkRequest::UserAgentHeader,
                   QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
@@ -491,35 +865,42 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
 
     QNetworkReply *reply = m_nam.get(req);
     m_activeReply = reply;
+    const QPointer<QNetworkReply> replyPtr(reply);
 
-    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 rec, qint64 tot) {
-        if (m_activeReply != reply) {
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, replyPtr](qint64 rec, qint64 tot) {
+        if (!replyPtr || m_activeReply != replyPtr) {
             return;
         }
         if (tot > 0) {
             m_downloadProgress = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
             m_downloadStatusText = tr("در حال دریافت %1 (%2 از %3)")
-                                       .arg(m_downloadFileName, formatBytes(rec), formatBytes(tot));
+                                       .arg(m_downloadFileName,
+                                            LibreConnect::FormatUtils::formatBytes(rec),
+                                            LibreConnect::FormatUtils::formatBytes(tot));
         } else {
             m_downloadProgress = -1.0;
-            m_downloadStatusText = tr("در حال دریافت %1 (%2)").arg(m_downloadFileName, formatBytes(rec));
+            m_downloadStatusText = tr("در حال دریافت %1 (%2)")
+                                       .arg(m_downloadFileName, LibreConnect::FormatUtils::formatBytes(rec));
         }
         emit downloadStateChanged();
     });
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, targetCtId]() {
-        if (m_activeReply != reply) {
-            reply->deleteLater();
+    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, targetCtId]() {
+        if (!replyPtr) {
+            return;
+        }
+        if (m_activeReply != replyPtr) {
+            replyPtr->deleteLater();
             return;
         }
         m_activeReply = nullptr;
         m_downloading = false;
 
-        const auto netErr = reply->error();
-        const QString errStr = reply->errorString();
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray data = reply->readAll();
-        reply->deleteLater();
+        const auto netErr = replyPtr->error();
+        const QString errStr = replyPtr->errorString();
+        const int httpStatus = replyPtr->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = replyPtr->readAll();
+        replyPtr->deleteLater();
 
         if (netErr == QNetworkReply::OperationCanceledError) {
             m_downloadProgress = 0.0;
@@ -550,14 +931,34 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
             return;
         }
 
-        QDir().mkpath(m_downloadsDir);
-        QString safeName = QFileInfo(m_downloadFileName).fileName();
-        if (!safeName.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) {
-            safeName += QStringLiteral(".pdf");
+        // Security (path traversal): sanitize filename and verify target stays inside m_downloadsDir
+        QDir dlDir(m_downloadsDir);
+        dlDir.mkpath(QStringLiteral("."));
+        QString rawStem = QFileInfo(m_downloadFileName).fileName();
+        if (rawStem.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) {
+            rawStem.chop(4);
         }
-        const QString outPath = QDir(m_downloadsDir).filePath(safeName);
-        QFile f(outPath);
-        if (!f.open(QIODevice::WriteOnly)) {
+        const QString safeName =
+            LibreConnect::FormatUtils::sanitizeFileComponent(rawStem, QStringLiteral("slides"))
+            + QStringLiteral(".pdf");
+
+        const QString baseClean = QDir::cleanPath(dlDir.absolutePath());
+        const QString outPath = QDir::cleanPath(dlDir.filePath(safeName));
+        const QString dirPrefix = baseClean.endsWith(QLatin1Char('/'))
+                                      ? baseClean
+                                      : (baseClean + QLatin1Char('/'));
+        if (!outPath.startsWith(dirPrefix)) {
+            m_downloadProgress = 0.0;
+            m_downloadStatusText.clear();
+            m_lastError = tr("مسیر ذخیرهٔ فایل PDF معتبر نیست.");
+            emit lastErrorChanged();
+            emit downloadStateChanged();
+            return;
+        }
+
+        QSaveFile f(outPath);
+        if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+            f.cancelWriting();
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             m_lastError = tr("ذخیرهٔ فایل PDF در مسیر %1 ناموفق بود.").arg(outPath);
@@ -565,8 +966,6 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
             emit downloadStateChanged();
             return;
         }
-        f.write(data);
-        f.close();
 
         m_downloadProgress = 1.0;
         m_downloadStatusText = tr("فایل %1 با موفقیت دریافت شد").arg(safeName);
@@ -575,15 +974,17 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
     });
 }
 
-void WebSessionManager::cancelDownload()
+void WebSessionManager::cancelDownloadInternal(bool emitSignals)
 {
     if (m_activeReply) {
+        disconnect(m_activeReply, nullptr, this, nullptr);
         m_activeReply->abort();
         m_activeReply->deleteLater();
         m_activeReply = nullptr;
     }
     cleanupActiveZipFile(true);
     if (m_activeWebDownload) {
+        disconnect(m_activeWebDownload, nullptr, this, nullptr);
         m_activeWebDownload->cancel();
         m_activeWebDownload = nullptr;
     }
@@ -591,8 +992,15 @@ void WebSessionManager::cancelDownload()
         m_downloading = false;
         m_downloadProgress = 0.0;
         m_downloadStatusText.clear();
-        emit downloadStateChanged();
+        if (emitSignals) {
+            emit downloadStateChanged();
+        }
     }
+}
+
+void WebSessionManager::cancelDownload()
+{
+    cancelDownloadInternal(true);
 }
 
 void WebSessionManager::clearLastError()

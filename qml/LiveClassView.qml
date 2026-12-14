@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtWebEngine
 import LibreConnect
@@ -8,10 +8,15 @@ Item {
     id: root
 
     required property WebSessionManager webSession
+    required property WebEngineProfile webProfile
     property bool tabActive: false
+    property string initialExternalUrl: ""
 
     signal openBatchDialogRequested()
+    signal externalUrlConsumed()
+    signal toastRequested(string message, bool isError)
 
+    property bool componentReady: false
     property bool initializedOnce: false
     property string currentRecordingUrl: ""
 
@@ -21,6 +26,35 @@ Item {
     property string pendingDownloadUrl: ""
     property string ssoPortalHost: ""
     property bool ssoReachedTargetHost: false
+
+    function openExternalRoomUrl(roomUrl) {
+        const clean = String(roomUrl || "").trim()
+        if (clean === "") {
+            return
+        }
+        root.initializedOnce = true
+        webView.url = clean
+    }
+
+    function maybeNavigateInitial() {
+        if (root.componentReady && root.tabActive && !root.initializedOnce) {
+            root.initializedOnce = true
+            if (root.initialExternalUrl !== "") {
+                const target = root.initialExternalUrl
+                root.externalUrlConsumed()
+                webView.url = target
+            } else {
+                root.navigateTo(root.webSession.serverBaseUrl)
+            }
+        }
+    }
+
+    function onQueueDownloadClaimed() {
+        root.dlMode = "idle"
+        ssoTimeoutTimer.stop()
+        ssoCookieFlushTimer.stop()
+        dlFailGraceTimer.stop()
+    }
 
     function isAdobeConnectRecordingUrl(rawUrl) {
         if (/\/output\/[^\/]+\.zip/i.test(rawUrl)) {
@@ -35,14 +69,19 @@ Item {
     }
 
     function navigateTo(rawUrl) {
-        let target = rawUrl.trim()
+        const target = String(rawUrl || "").trim()
         if (target === "") {
             return
         }
-        if (!target.startsWith("http://") && !target.startsWith("https://")) {
-            target = "https://" + target
+        const res = root.webSession.resolveAndPrepareUrl(target)
+        if (!res || !res.valid) {
+            root.toastRequested(res && res.error ? res.error : qsTr("آدرس واردشده معتبر نیست."), true)
+            return
         }
-        webView.url = target
+        if (res.injectedSession) {
+            root.toastRequested(qsTr("نشست %1 از لینک connectpro:// تزریق شد.").arg(res.host), false)
+        }
+        webView.url = res.roomUrl
     }
 
     function resetHiddenDownloader() {
@@ -258,44 +297,21 @@ Item {
         }
     }
 
-    onTabActiveChanged: {
-        if (tabActive && !initializedOnce) {
-            initializedOnce = true
-            navigateTo(webSession.serverBaseUrl)
-        }
+    onTabActiveChanged: root.maybeNavigateInitial()
+
+    Component.onCompleted: {
+        root.componentReady = true
+        root.maybeNavigateInitial()
     }
 
-    WebEngineProfile {
-        id: persistentProfile
-        storageName: "LibreConnectProfile"
-        offTheRecord: false
-        httpCacheType: WebEngineProfile.DiskHttpCache
-        persistentCookiesPolicy: WebEngineProfile.ForcePersistentCookies
-
-        onDownloadRequested: (download) => {
-            if (root.webSession.recordingQueue.tryHandleWebDownload(download)) {
-                root.dlMode = "idle"
-                ssoTimeoutTimer.stop()
-                ssoCookieFlushTimer.stop()
-                dlFailGraceTimer.stop()
-                return
-            }
-            root.webSession.handleWebDownload(download)
-        }
-
-        Component.onCompleted: {
-            root.webSession.attachProfile(persistentProfile)
-        }
-    }
-
-    // Hidden muted Chromium view sharing persistentProfile for native ZIP downloads & SESS SSO
+    // Hidden muted Chromium view sharing persistent webProfile for native ZIP downloads & SESS SSO
     WebEngineView {
         id: ssoWebView
         visible: false
         width: 1
         height: 1
         audioMuted: true
-        profile: persistentProfile
+        profile: root.webProfile
 
         onUrlChanged: {
             if (root.dlMode !== "sso") {
@@ -383,16 +399,95 @@ Item {
                     onClicked: webView.loading ? webView.stop() : webView.reload()
                 }
 
-                AppButton {
-                    compact: true
-                    text: qsTr("پورتال سس")
-                    onClicked: root.navigateTo("https://sess.shirazu.ac.ir/")
-                }
+                ComboBox {
+                    id: serverCombo
+                    Layout.preferredWidth: 165
+                    Layout.preferredHeight: 34
+                    visible: root.webSession.serverProfiles.length > 0
+                    model: root.webSession.serverProfiles
+                    textRole: "name"
+                    font.pixelSize: 12
+                    currentIndex: {
+                        const profiles = root.webSession.serverProfiles
+                        const cur = root.webSession.serverBaseUrl
+                        for (let i = 0; i < profiles.length; ++i) {
+                            if (profiles[i].url === cur) return i
+                        }
+                        return -1
+                    }
 
-                AppButton {
-                    compact: true
-                    text: qsTr("سرور کلاس")
-                    onClicked: root.navigateTo(root.webSession.serverBaseUrl)
+                    background: Rectangle {
+                        radius: 8
+                        color: serverCombo.hovered ? "#1e293b" : "#151c2c"
+                        border.width: 1
+                        border.color: serverCombo.activeFocus ? "#3b82f6" : "#243045"
+                    }
+
+                    contentItem: Label {
+                        leftPadding: 10
+                        rightPadding: 24
+                        verticalAlignment: Text.AlignVCenter
+                        text: serverCombo.currentIndex >= 0 && serverCombo.currentIndex < root.webSession.serverProfiles.length
+                              ? root.webSession.serverProfiles[serverCombo.currentIndex].name
+                              : qsTr("انتخاب سرور")
+                        color: "#e2e8f0"
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+
+                    popup: Popup {
+                        y: serverCombo.height + 4
+                        width: Math.max(serverCombo.width, 220)
+                        padding: 4
+                        background: Rectangle {
+                            radius: 8
+                            color: "#111622"
+                            border.width: 1
+                            border.color: "#2563eb"
+                        }
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: Math.min(contentHeight, 240)
+                            model: serverCombo.popup.visible ? serverCombo.delegateModel : null
+                        }
+                    }
+
+                    delegate: ItemDelegate {
+                        id: serverItemDelegate
+                        required property var modelData
+                        required property int index
+                        width: ListView.view ? ListView.view.width : 200
+                        highlighted: serverCombo.highlightedIndex === serverItemDelegate.index
+                        contentItem: ColumnLayout {
+                            spacing: 1
+                            Label {
+                                text: serverItemDelegate.modelData.name
+                                color: "#f1f5f9"
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                text: serverItemDelegate.modelData.url
+                                color: "#64748b"
+                                font.family: "monospace"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: serverItemDelegate.highlighted ? "#1e293b" : "transparent"
+                        }
+                    }
+
+                    onActivated: (idx) => {
+                        if (idx >= 0 && idx < root.webSession.serverProfiles.length) {
+                            root.webSession.selectServerProfile(idx)
+                            root.navigateTo(root.webSession.serverProfiles[idx].url)
+                        }
+                    }
                 }
 
                 // URL bar (strictly LTR)
@@ -423,6 +518,15 @@ Item {
                         onAccepted: {
                             root.navigateTo(text)
                             urlInput.focus = false
+                        }
+
+                        Text {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("آدرس کلاس، سرور یا لینک connectpro:// ...")
+                            color: "#64748b"
+                            font.pixelSize: 11
+                            visible: !urlInput.text && !urlInput.activeFocus
                         }
                     }
                 }
@@ -511,7 +615,7 @@ Item {
             id: webView
             Layout.fillWidth: true
             Layout.fillHeight: true
-            profile: persistentProfile
+            profile: root.webProfile
             backgroundColor: "#0b0e14"
 
             onUrlChanged: {
@@ -537,6 +641,15 @@ Item {
                     feature === WebEngineView.DesktopVideoCapture ||
                     feature === WebEngineView.DesktopAudioVideoCapture
                 webView.grantFeaturePermission(securityOrigin, feature, isClassroomMedia)
+            }
+
+            onNavigationRequested: (request) => {
+                const targetUrl = request.url.toString()
+                const lowerTarget = targetUrl.toLowerCase()
+                if (lowerTarget.startsWith("connectpro://") || lowerTarget.startsWith("adobeconnect://")) {
+                    request.reject()
+                    Qt.callLater(() => root.navigateTo(targetUrl))
+                }
             }
 
             onNewWindowRequested: (request) => {

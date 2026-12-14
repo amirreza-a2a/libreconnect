@@ -1,6 +1,6 @@
 #include "LibraryModel.h"
+#include "FormatUtils.h"
 
-#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
@@ -25,7 +25,7 @@ int LibraryModel::rowCount(const QModelIndex &parent) const
     if (parent.isValid()) {
         return 0;
     }
-    return m_filtered.size();
+    return static_cast<int>(m_filtered.size());
 }
 
 QVariant LibraryModel::data(const QModelIndex &index, int role) const
@@ -81,7 +81,7 @@ void LibraryModel::setCurrentFilePath(const QString &path)
     emit currentFilePathChanged();
     emit navigationChanged();
     if (!m_filtered.isEmpty()) {
-        emit dataChanged(index(0), index(m_filtered.size() - 1), {IsCurrentRole});
+        emit dataChanged(index(0), index(static_cast<int>(m_filtered.size()) - 1), {IsCurrentRole});
     }
 }
 
@@ -109,21 +109,15 @@ void LibraryModel::setSearchQuery(const QString &query)
 
 double LibraryModel::readResumeProgress(const QString &filePath)
 {
-    const QString clean = QDir::cleanPath(filePath);
-    const QString key = QString::fromLatin1(QCryptographicHash::hash(clean.toUtf8(), QCryptographicHash::Sha1).toHex());
+    const QString key = LibreConnect::FormatUtils::resumeKeyHash(filePath);
+    if (key.isEmpty()) {
+        return 0.0;
+    }
     QSettings s;
     s.beginGroup(QStringLiteral("resumePositions"));
     const double prog = s.value(key + QStringLiteral("_prog"), 0.0).toDouble();
     s.endGroup();
     return std::clamp(prog, 0.0, 1.0);
-}
-
-QString LibraryModel::formatBytes(qint64 bytes)
-{
-    if (bytes < 1024 * 1024) {
-        return QStringLiteral("\u2066%1 KB\u2069").arg(QString::number(static_cast<double>(bytes) / 1024.0, 'f', 0));
-    }
-    return QStringLiteral("\u2066%1 MB\u2069").arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 1));
 }
 
 void LibraryModel::openDownloadsFolder() const
@@ -154,7 +148,7 @@ void LibraryModel::refresh()
     }
 
     auto addZipFile = [this](const QString &course, const QFileInfo &fi) {
-        if (fi.size() <= 1024) {
+        if (fi.size() <= LibreConnect::FormatUtils::kMinValidZipBytes) {
             return;
         }
         LibreConnect::LibraryEntry e;
@@ -162,7 +156,7 @@ void LibraryModel::refresh()
         e.fileName = fi.fileName();
         e.title = fi.completeBaseName();
         e.filePath = QDir::cleanPath(fi.absoluteFilePath());
-        e.sizeText = formatBytes(fi.size());
+        e.sizeText = LibreConnect::FormatUtils::formatBytes(fi.size());
         e.resumeProgress = readResumeProgress(e.filePath);
         m_allEntries.push_back(std::move(e));
     };
@@ -219,7 +213,7 @@ void LibraryModel::refreshProgress()
         e.resumeProgress = readResumeProgress(e.filePath);
     }
     if (!m_filtered.isEmpty()) {
-        emit dataChanged(index(0), index(m_filtered.size() - 1), {ResumeProgressRole});
+        emit dataChanged(index(0), index(static_cast<int>(m_filtered.size()) - 1), {ResumeProgressRole});
     }
 }
 

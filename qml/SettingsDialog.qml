@@ -23,9 +23,9 @@ Rectangle {
     function commitServerUrl() {
         if (root.webSession.saveServerBaseUrl(serverUrlInput.text)) {
             serverUrlInput.text = root.webSession.serverBaseUrl
-            root.showFeedback(qsTr("آدرس سرور دانشگاه ذخیره شد: %1").arg(root.webSession.serverBaseUrl), false)
+            root.showFeedback(qsTr("آدرس سرور ذخیره شد: %1").arg(root.webSession.serverBaseUrl), false)
         } else {
-            root.showFeedback(qsTr("آدرس واردشده معتبر نیست (مثلاً https://vc2.shirazu.ac.ir)."), true)
+            root.showFeedback(qsTr("آدرس واردشده معتبر نیست (مثلاً https://connect.example.edu)."), true)
         }
         serverUrlInput.focus = false
     }
@@ -45,6 +45,10 @@ Rectangle {
             root.webSession.downloadsDir = selectedFolder
             root.showFeedback(qsTr("پوشهٔ دانلودها به‌روزرسانی شد."), false)
         }
+    }
+
+    ProtocolRegistrar {
+        id: protocolRegistrar
     }
 
     component ToggleRow: RowLayout {
@@ -395,6 +399,164 @@ Rectangle {
                                     onClicked: root.commitServerUrl()
                                 }
                             }
+
+                            Label {
+                                text: qsTr("سرورهای ذخیره‌شده (پشتیبانی از هر سرور Adobe Connect):")
+                                color: "#cbd5e1"
+                                font.pixelSize: 12
+                                Layout.topMargin: 6
+                            }
+
+                            Repeater {
+                                model: root.webSession.serverProfiles
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    implicitHeight: 38
+                                    radius: 8
+                                    color: modelData.url === root.webSession.serverBaseUrl ? "#16243d" : "#0b0e14"
+                                    border.width: 1
+                                    border.color: modelData.url === root.webSession.serverBaseUrl ? "#3b82f6" : "#1e293b"
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+
+                                        Label {
+                                            text: modelData.name
+                                            color: "#f1f5f9"
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                            Layout.preferredWidth: 150
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.url
+                                            color: "#94a3b8"
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            text: modelData.url === root.webSession.serverBaseUrl ? qsTr("فعال") : qsTr("انتخاب")
+                                            enabled: modelData.url !== root.webSession.serverBaseUrl
+                                            onClicked: {
+                                                if (root.webSession.selectServerProfile(index)) {
+                                                    serverUrlInput.text = root.webSession.serverBaseUrl
+                                                    root.showFeedback(qsTr("سرور فعال به %1 تغییر کرد.").arg(modelData.name), false)
+                                                }
+                                            }
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            text: qsTr("حذف")
+                                            onClicked: {
+                                                root.webSession.removeServerProfile(index)
+                                                root.showFeedback(qsTr("سرور از فهرست حذف شد."), false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Layout.topMargin: 4
+
+                                Rectangle {
+                                    Layout.preferredWidth: 150
+                                    Layout.preferredHeight: 34
+                                    radius: 8
+                                    color: "#0b0e14"
+                                    border.width: 1
+                                    border.color: newServerNameInput.activeFocus ? "#3b82f6" : "#243045"
+
+                                    TextInput {
+                                        id: newServerNameInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#e2e8f0"
+                                        font.pixelSize: 12
+                                        clip: true
+                                        Text {
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: qsTr("نام سرور (مثلاً شریف)")
+                                            color: "#64748b"
+                                            font.pixelSize: 11
+                                            visible: !newServerNameInput.text && !newServerNameInput.activeFocus
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    LayoutMirroring.enabled: false
+                                    LayoutMirroring.childrenInherit: false
+                                    radius: 8
+                                    color: "#0b0e14"
+                                    border.width: 1
+                                    border.color: newServerUrlInput.activeFocus ? "#3b82f6" : "#243045"
+
+                                    TextInput {
+                                        id: newServerUrlInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#e2e8f0"
+                                        font.family: "monospace"
+                                        font.pixelSize: 12
+                                        clip: true
+                                        onAccepted: {
+                                            if (root.webSession.addServerProfile(newServerNameInput.text, newServerUrlInput.text)) {
+                                                serverUrlInput.text = root.webSession.serverBaseUrl
+                                                newServerNameInput.text = ""
+                                                newServerUrlInput.text = ""
+                                                root.showFeedback(qsTr("سرور جدید به فهرست اضافه و فعال شد."), false)
+                                            } else {
+                                                root.showFeedback(qsTr("آدرس سرور جدید معتبر نیست."), true)
+                                            }
+                                        }
+                                        Text {
+                                            anchors.fill: parent
+                                            verticalAlignment: Text.AlignVCenter
+                                            text: "https://connect.example.edu"
+                                            color: "#64748b"
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            visible: !newServerUrlInput.text && !newServerUrlInput.activeFocus
+                                        }
+                                    }
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    primary: true
+                                    text: qsTr("افزودن")
+                                    onClicked: {
+                                        if (root.webSession.addServerProfile(newServerNameInput.text, newServerUrlInput.text)) {
+                                            serverUrlInput.text = root.webSession.serverBaseUrl
+                                            newServerNameInput.text = ""
+                                            newServerUrlInput.text = ""
+                                            root.showFeedback(qsTr("سرور جدید به فهرست اضافه و فعال شد."), false)
+                                        } else {
+                                            root.showFeedback(qsTr("آدرس سرور جدید معتبر نیست."), true)
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         ColumnLayout {
@@ -492,19 +654,80 @@ Rectangle {
                             Label {
                                 Layout.fillWidth: true
                                 text: root.webSession.cookieCount > 0
-                                      ? qsTr("نشست فعال کلاس آنلاین (%1 کوکی ذخیره شده)").arg(root.webSession.cookieCount)
+                                      ? qsTr("نشست‌های وب: %1 کوکی کل (%2 کوکی روی %3)")
+                                            .arg(root.webSession.cookieCount)
+                                            .arg(root.webSession.activeHostCookieCount)
+                                            .arg(root.webSession.activeHost)
                                       : qsTr("هیچ نشست فعالی در تب کلاس آنلاین ذخیره نشده است")
                                 color: "#cbd5e1"
                                 font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+
+                            AppButton {
+                                compact: true
+                                enabled: root.webSession.activeHostCookieCount > 0
+                                text: qsTr("پاک کردن همین سرور")
+                                onClicked: {
+                                    root.webSession.clearCookiesForHost(root.webSession.activeHost)
+                                    root.showFeedback(qsTr("کوکی‌های سرور %1 پاک شدند.").arg(root.webSession.activeHost), false)
+                                }
                             }
 
                             AppButton {
                                 compact: true
                                 enabled: root.webSession.cookieCount > 0
-                                text: qsTr("خروج و پاک کردن کوکی‌ها")
+                                text: qsTr("پاک کردن همه")
                                 onClicked: {
                                     root.webSession.clearSessionCookies()
-                                    root.showFeedback(qsTr("کوکی‌های نشست وب پاک شدند."), false)
+                                    root.showFeedback(qsTr("کوکی‌های تمام سرورها پاک شدند."), false)
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. OS Protocol Handler (connectpro:// & adobeconnect://)
+                    SectionCard {
+                        heading: qsTr("پروتکل لینک‌های کلاس (connectpro://)")
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: protocolRegistrar.statusText
+                            color: protocolRegistrar.registered ? "#86efac" : "#cbd5e1"
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            AppButton {
+                                compact: true
+                                primary: !protocolRegistrar.registered
+                                enabled: protocolRegistrar.supported
+                                text: protocolRegistrar.registered
+                                      ? qsTr("ثبت مجدد پروتکل")
+                                      : qsTr("ثبت به‌عنوان برنامهٔ پیش‌فرض connectpro://")
+                                onClicked: {
+                                    if (protocolRegistrar.registerHandler()) {
+                                        root.showFeedback(qsTr("پروتکل‌های connectpro:// و adobeconnect:// با موفقیت ثبت شدند."), false)
+                                    } else {
+                                        root.showFeedback(protocolRegistrar.lastError !== "" ? protocolRegistrar.lastError : qsTr("ثبت پروتکل ناموفق بود."), true)
+                                    }
+                                }
+                            }
+
+                            AppButton {
+                                compact: true
+                                enabled: protocolRegistrar.supported && protocolRegistrar.registered
+                                text: qsTr("لغو ثبت")
+                                onClicked: {
+                                    if (protocolRegistrar.unregisterHandler()) {
+                                        root.showFeedback(qsTr("ثبت پروتکل connectpro:// لغو شد."), false)
+                                    } else {
+                                        root.showFeedback(qsTr("لغو ثبت پروتکل کامل انجام نشد."), true)
+                                    }
                                 }
                             }
                         }
@@ -564,5 +787,6 @@ Rectangle {
 
     Component.onCompleted: {
         root.appSettings.refreshRememberedPdfCount()
+        protocolRegistrar.refreshStatus()
     }
 }

@@ -1,7 +1,9 @@
 #include "MpvItem.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QMetaObject>
+#include <QPointer>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QQuickWindow>
@@ -9,11 +11,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 
 constexpr qint64 kSeekCooldownMs = 650;
 constexpr const char *kVoiceBoostFilter = "lavfi=[highpass=f=80,dynaudnorm=f=150:g=15:p=0.9]";
+
+struct RenderCallbackContext {
+    QPointer<MpvItem> item;
+    std::shared_ptr<std::atomic<bool>> alive;
+};
 
 void *getProcAddressMpv(void *ctx, const char *name)
 {
@@ -29,17 +37,31 @@ void *getProcAddressMpv(void *ctx, const char *name)
 
 class MpvRenderer : public QQuickFramebufferObject::Renderer
 {
+    Q_DISABLE_COPY_MOVE(MpvRenderer)
+
 public:
-    explicit MpvRenderer(MpvItem *item)
-        : m_item(item)
+    MpvRenderer(MpvItem *item,
+                std::shared_ptr<std::atomic<bool>> alive,
+                std::shared_ptr<mpv_handle> videoMpv)
+        : m_cbCtx{item, std::move(alive)}
+        , m_videoMpv(std::move(videoMpv))
     {
     }
 
-    ~MpvRenderer() override = default;
+    ~MpvRenderer() override
+    {
+        if (m_mpvGl) {
+            mpv_render_context_set_update_callback(m_mpvGl, nullptr, nullptr);
+            mpv_render_context_free(m_mpvGl);
+            m_mpvGl = nullptr;
+        }
+        m_videoMpv.reset();
+    }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override
     {
-        if (!m_item->mpvRenderContext() && m_item->mpvHandle()) {
+        if (!m_mpvGl && m_videoMpv && m_cbCtx.alive
+            && m_cbCtx.alive->load(std::memory_order_acquire)) {
             mpv_opengl_init_params glInitParams{getProcAddressMpv, nullptr};
             mpv_render_param params[] = {
                 {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
@@ -48,9 +70,9 @@ public:
             };
 
             mpv_render_context *ctx = nullptr;
-            if (mpv_render_context_create(&ctx, m_item->mpvHandle(), params) >= 0) {
-                m_item->setMpvRenderContext(ctx);
-                mpv_render_context_set_update_callback(ctx, MpvItem::onMpvRenderUpdate, m_item);
+            if (mpv_render_context_create(&ctx, m_videoMpv.get(), params) >= 0) {
+                m_mpvGl = ctx;
+                mpv_render_context_set_update_callback(m_mpvGl, MpvItem::onMpvRenderUpdate, &m_cbCtx);
             }
         }
         return QQuickFramebufferObject::Renderer::createFramebufferObject(size);
@@ -58,8 +80,7 @@ public:
 
     void render() override
     {
-        mpv_render_context *ctx = m_item->mpvRenderContext();
-        if (!ctx) {
+        if (!m_mpvGl) {
             return;
         }
 
@@ -78,11 +99,13 @@ public:
             {MPV_RENDER_PARAM_INVALID, nullptr}
         };
 
-        mpv_render_context_render(ctx, params);
+        mpv_render_context_render(m_mpvGl, params);
     }
 
 private:
-    MpvItem *m_item = nullptr;
+    RenderCallbackContext m_cbCtx;
+    std::shared_ptr<mpv_handle> m_videoMpv;
+    mpv_render_context *m_mpvGl = nullptr;
 };
 
 MpvItem::MpvItem(QQuickItem *parent)
@@ -90,18 +113,17 @@ MpvItem::MpvItem(QQuickItem *parent)
 {
     m_monotonic.start();
 
-    m_mpv = mpv_create();
-    if (m_mpv) {
-        mpv_set_option_string(m_mpv, "terminal", "no");
-        mpv_set_option_string(m_mpv, "vo", "libmpv");
-        mpv_set_option_string(m_mpv, "aid", "no");
-        mpv_set_option_string(m_mpv, "hwdec", "auto-safe");
-        mpv_set_option_string(m_mpv, "keep-open", "yes");
-        mpv_set_option_string(m_mpv, "ytdl", "no");
+    if (mpv_handle *raw = mpv_create()) {
+        std::shared_ptr<mpv_handle> videoHandle(raw, MpvHandleDeleter{});
+        mpv_set_option_string(videoHandle.get(), "terminal", "no");
+        mpv_set_option_string(videoHandle.get(), "vo", "libmpv");
+        mpv_set_option_string(videoHandle.get(), "aid", "no");
+        mpv_set_option_string(videoHandle.get(), "hwdec", "auto-safe");
+        mpv_set_option_string(videoHandle.get(), "keep-open", "yes");
+        mpv_set_option_string(videoHandle.get(), "ytdl", "no");
 
-        if (mpv_initialize(m_mpv) < 0) {
-            mpv_terminate_destroy(m_mpv);
-            m_mpv = nullptr;
+        if (mpv_initialize(videoHandle.get()) >= 0) {
+            m_videoMpv = std::move(videoHandle);
         }
     }
 
@@ -111,25 +133,28 @@ MpvItem::MpvItem(QQuickItem *parent)
 
 MpvItem::~MpvItem()
 {
+    m_alive->store(false, std::memory_order_release);
     m_tickTimer.stop();
     destroyAudioTracks();
+    if (m_videoMpv) {
+        const char *stopCmd[] = {"stop", nullptr};
+        mpv_command(m_videoMpv.get(), stopCmd);
+        m_videoMpv.reset();
+    }
+    m_tempDir.reset();
+}
 
-    if (m_mpvGl) {
-        mpv_render_context_free(m_mpvGl);
-        m_mpvGl = nullptr;
+void MpvItem::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    if (change == ItemSceneChange && value.window) {
+        value.window->setPersistentSceneGraph(true);
     }
-    if (m_mpv) {
-        mpv_terminate_destroy(m_mpv);
-        m_mpv = nullptr;
-    }
+    QQuickFramebufferObject::itemChange(change, value);
 }
 
 QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const
 {
-    if (window()) {
-        window()->setPersistentSceneGraph(true);
-    }
-    return new MpvRenderer(const_cast<MpvItem *>(this));
+    return new MpvRenderer(const_cast<MpvItem *>(this), m_alive, m_videoMpv);
 }
 
 void MpvItem::drainMpvEvents(mpv_handle *h)
@@ -141,22 +166,21 @@ void MpvItem::drainMpvEvents(mpv_handle *h)
     }
 }
 
-mpv_handle *MpvItem::createHeadlessAudioMpv() const
+MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv() const
 {
-    mpv_handle *h = mpv_create();
+    UniqueMpvHandle h(mpv_create());
     if (!h) {
         return nullptr;
     }
-    mpv_set_option_string(h, "terminal", "no");
-    mpv_set_option_string(h, "vid", "no");
-    mpv_set_option_string(h, "vo", "null");
-    mpv_set_option_string(h, "keep-open", "yes");
-    mpv_set_option_string(h, "ytdl", "no");
-    mpv_set_option_string(h, "audio-pitch-correction", "yes");
-    mpv_set_option_string(h, "volume-max", "150");
+    mpv_set_option_string(h.get(), "terminal", "no");
+    mpv_set_option_string(h.get(), "vid", "no");
+    mpv_set_option_string(h.get(), "vo", "null");
+    mpv_set_option_string(h.get(), "keep-open", "yes");
+    mpv_set_option_string(h.get(), "ytdl", "no");
+    mpv_set_option_string(h.get(), "audio-pitch-correction", "yes");
+    mpv_set_option_string(h.get(), "volume-max", "150");
 
-    if (mpv_initialize(h) < 0) {
-        mpv_terminate_destroy(h);
+    if (mpv_initialize(h.get()) < 0) {
         return nullptr;
     }
     return h;
@@ -164,12 +188,6 @@ mpv_handle *MpvItem::createHeadlessAudioMpv() const
 
 void MpvItem::destroyAudioTracks()
 {
-    for (auto &track : m_audioTracks) {
-        if (track.handle) {
-            mpv_terminate_destroy(track.handle);
-            track.handle = nullptr;
-        }
-    }
     m_audioTracks.clear();
 }
 
@@ -182,21 +200,22 @@ void MpvItem::loadFromTimeline(TimelineEngine *engine)
     m_tickTimer.stop();
     destroyAudioTracks();
 
-    if (m_mpv) {
+    if (m_videoMpv) {
         const char *stopCmd[] = {"stop", nullptr};
-        mpv_command_async(m_mpv, 0, stopCmd);
+        mpv_command(m_videoMpv.get(), stopCmd);
     }
+    m_tempDir = engine->tempDirHandle();
     m_activeVideoIndex = -1;
     m_videoPaused = true;
     m_lastVideoSeekMs = 0;
 
     m_videoSegments = engine->videoSegments();
     const auto &audios = engine->audioSegments();
-    m_audioTracks.reserve(audios.size());
+    m_audioTracks.reserve(static_cast<size_t>(audios.size()));
     for (const auto &seg : audios) {
         AudioTrack t;
         t.seg = seg;
-        m_audioTracks.push_back(t);
+        m_audioTracks.push_back(std::move(t));
     }
 
     m_duration = engine->totalDuration();
@@ -266,12 +285,12 @@ void MpvItem::setSpeed(double rate)
         return;
     }
     m_speed = clamped;
-    if (m_mpv) {
-        setHandleSpeed(m_mpv, m_speed);
+    if (m_videoMpv) {
+        setHandleSpeed(m_videoMpv.get(), m_speed);
     }
     for (auto &track : m_audioTracks) {
         if (track.handle) {
-            setHandleSpeed(track.handle, m_speed);
+            setHandleSpeed(track.handle.get(), m_speed);
         }
     }
     emit speedChanged();
@@ -295,7 +314,7 @@ void MpvItem::setVolume(double percent)
     }
     for (auto &track : m_audioTracks) {
         if (track.handle) {
-            setHandleVolume(track.handle, m_volume);
+            setHandleVolume(track.handle.get(), m_volume);
         }
     }
     emit volumeChanged();
@@ -309,7 +328,7 @@ void MpvItem::setMuted(bool muted)
     m_muted = muted;
     for (auto &track : m_audioTracks) {
         if (track.handle) {
-            setHandleMute(track.handle, m_muted);
+            setHandleMute(track.handle.get(), m_muted);
         }
     }
     emit mutedChanged();
@@ -328,7 +347,7 @@ void MpvItem::setVoiceBoost(bool enabled)
     m_voiceBoost = enabled;
     for (auto &track : m_audioTracks) {
         if (track.handle) {
-            setHandleVoiceBoost(track.handle, m_voiceBoost);
+            setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
         }
     }
     emit voiceBoostChanged();
@@ -341,8 +360,13 @@ void MpvItem::toggleVoiceBoost()
 
 void MpvItem::stop()
 {
-    pause();
+    const bool wasPlaying = m_playing;
+    m_playing = false;
+    m_tickTimer.stop();
     m_position = 0.0;
+    if (wasPlaying) {
+        emit playingChanged();
+    }
     emit positionChanged();
     syncAllTracks(true);
 }
@@ -369,16 +393,42 @@ void MpvItem::onMasterTick()
     syncAllTracks(false);
 }
 
+void MpvItem::syncSingleHandle(mpv_handle *h,
+                               double targetLocal,
+                               bool forceSeek,
+                               qint64 nowMs,
+                               bool &pausedState,
+                               qint64 &lastSeekMs)
+{
+    const bool cooldownElapsed = (nowMs - lastSeekMs) >= kSeekCooldownMs;
+    if (forceSeek) {
+        seekHandle(h, targetLocal);
+        lastSeekMs = nowMs;
+    } else if (cooldownElapsed) {
+        double curPos = -1.0;
+        const bool hasPos = (mpv_get_property(h, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
+        if (hasPos && std::abs(curPos - targetLocal) > 0.5) {
+            seekHandle(h, targetLocal);
+            lastSeekMs = nowMs;
+        }
+    }
+    const bool wantPaused = !m_playing;
+    if (pausedState != wantPaused) {
+        setHandlePause(h, wantPaused);
+        pausedState = wantPaused;
+    }
+}
+
 void MpvItem::syncAllTracks(bool forceSeek)
 {
     const qint64 nowMs = m_monotonic.elapsed();
     QStringList activeNames;
 
-    drainMpvEvents(m_mpv);
+    drainMpvEvents(m_videoMpv.get());
 
     // 1. Parallel multi-track audio sync
     for (auto &track : m_audioTracks) {
-        drainMpvEvents(track.handle);
+        drainMpvEvents(track.handle.get());
 
         const bool inRange = (m_position >= track.seg.recordingOffsetSec)
                              && (m_position < track.seg.endSec());
@@ -391,38 +441,23 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 if (!track.handle) {
                     continue;
                 }
-                setHandleSpeed(track.handle, m_speed);
-                setHandleVolume(track.handle, m_volume);
-                setHandleMute(track.handle, m_muted);
-                setHandleVoiceBoost(track.handle, m_voiceBoost);
+                setHandleSpeed(track.handle.get(), m_speed);
+                setHandleVolume(track.handle.get(), m_volume);
+                setHandleMute(track.handle.get(), m_muted);
+                setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
             }
 
             if (!track.loaded) {
-                loadHandleAt(track.handle, track.seg.filePath, targetLocal, !m_playing);
+                loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
                 track.loaded = true;
                 track.paused = !m_playing;
                 track.lastSeekMs = nowMs;
             } else {
-                const bool cooldownElapsed = (nowMs - track.lastSeekMs) >= kSeekCooldownMs;
-                if (forceSeek) {
-                    seekHandle(track.handle, targetLocal);
-                    track.lastSeekMs = nowMs;
-                } else if (cooldownElapsed) {
-                    double curPos = -1.0;
-                    const bool hasPos = (mpv_get_property(track.handle, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
-                    if (hasPos && std::abs(curPos - targetLocal) > 0.5) {
-                        seekHandle(track.handle, targetLocal);
-                        track.lastSeekMs = nowMs;
-                    }
-                }
-                if (track.paused != !m_playing) {
-                    setHandlePause(track.handle, !m_playing);
-                    track.paused = !m_playing;
-                }
+                syncSingleHandle(track.handle.get(), targetLocal, forceSeek, nowMs, track.paused, track.lastSeekMs);
             }
         } else {
             if (track.handle && !track.paused) {
-                setHandlePause(track.handle, true);
+                setHandlePause(track.handle.get(), true);
                 track.paused = true;
             }
         }
@@ -430,42 +465,27 @@ void MpvItem::syncAllTracks(bool forceSeek)
 
     // 2. Video stage sync
     int targetVideoIdx = -1;
-    for (int i = 0; i < m_videoSegments.size(); ++i) {
+    for (qsizetype i = 0; i < m_videoSegments.size(); ++i) {
         const auto &v = m_videoSegments.at(i);
         if (m_position >= v.recordingOffsetSec && m_position < v.endSec()) {
-            targetVideoIdx = i;
+            targetVideoIdx = static_cast<int>(i);
             break;
         }
     }
 
-    if (targetVideoIdx >= 0 && m_mpv) {
+    if (targetVideoIdx >= 0 && m_videoMpv) {
         const auto &v = m_videoSegments.at(targetVideoIdx);
         activeNames.prepend(v.fileName);
         const double targetLocal = std::max(0.0, m_position - v.recordingOffsetSec);
 
         if (targetVideoIdx != m_activeVideoIndex) {
-            setHandleSpeed(m_mpv, m_speed);
-            loadHandleAt(m_mpv, v.filePath, targetLocal, !m_playing);
+            setHandleSpeed(m_videoMpv.get(), m_speed);
+            loadHandleAt(m_videoMpv.get(), v.filePath, targetLocal, !m_playing);
             m_activeVideoIndex = targetVideoIdx;
             m_videoPaused = !m_playing;
             m_lastVideoSeekMs = nowMs;
         } else {
-            const bool cooldownElapsed = (nowMs - m_lastVideoSeekMs) >= kSeekCooldownMs;
-            if (forceSeek) {
-                seekHandle(m_mpv, targetLocal);
-                m_lastVideoSeekMs = nowMs;
-            } else if (cooldownElapsed) {
-                double curPos = -1.0;
-                const bool hasPos = (mpv_get_property(m_mpv, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
-                if (hasPos && std::abs(curPos - targetLocal) > 0.5) {
-                    seekHandle(m_mpv, targetLocal);
-                    m_lastVideoSeekMs = nowMs;
-                }
-            }
-            if (m_videoPaused != !m_playing) {
-                setHandlePause(m_mpv, !m_playing);
-                m_videoPaused = !m_playing;
-            }
+            syncSingleHandle(m_videoMpv.get(), targetLocal, forceSeek, nowMs, m_videoPaused, m_lastVideoSeekMs);
         }
 
         if (!m_videoActive) {
@@ -473,8 +493,8 @@ void MpvItem::syncAllTracks(bool forceSeek)
             emit videoActiveChanged();
         }
     } else {
-        if (m_mpv && !m_videoPaused) {
-            setHandlePause(m_mpv, true);
+        if (m_videoMpv && !m_videoPaused) {
+            setHandlePause(m_videoMpv.get(), true);
             m_videoPaused = true;
         }
         if (m_videoActive) {
@@ -543,8 +563,20 @@ void MpvItem::seekHandle(mpv_handle *h, double sec)
 
 void MpvItem::onMpvRenderUpdate(void *ctx)
 {
-    auto *self = static_cast<MpvItem *>(ctx);
-    QMetaObject::invokeMethod(self, &MpvItem::doUpdate, Qt::QueuedConnection);
+    auto *cb = static_cast<RenderCallbackContext *>(ctx);
+    if (!cb || !cb->alive || !cb->alive->load(std::memory_order_acquire)) {
+        return;
+    }
+    if (QCoreApplication *app = QCoreApplication::instance()) {
+        QMetaObject::invokeMethod(
+            app,
+            [itemPtr = cb->item, alive = cb->alive]() {
+                if (alive->load(std::memory_order_acquire) && itemPtr) {
+                    itemPtr->doUpdate();
+                }
+            },
+            Qt::QueuedConnection);
+    }
 }
 
 void MpvItem::doUpdate()

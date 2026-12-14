@@ -7,6 +7,7 @@
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <memory>
 
 #include "ChatModel.h"
@@ -38,7 +39,7 @@ class TimelineEngine : public QObject
 
 public:
     explicit TimelineEngine(QObject *parent = nullptr);
-    ~TimelineEngine() override = default;
+    ~TimelineEngine() override;
 
     bool loading() const { return m_loading; }
     QString loadingStage() const { return m_loadingStage; }
@@ -76,9 +77,9 @@ private:
     static QDateTime parseStartTimeFromXml(const QString &xmlPath);
     static double probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
     static QVector<LibreConnect::ChatEntry> parseChatXml(const QString &xmlPath, const QDateTime &t0);
-    static void inspectContentXml(const QString &xmlPath, int &pdfEventsOut, int &wbEventsOut);
     static QVariantList buildMarkers(const QVector<LibreConnect::MediaSegment> &segments, double totalDuration);
 
+    std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
     std::shared_ptr<QTemporaryDir> m_tempDir;
     ChatModel m_chatModel;
     WhiteboardEngine m_whiteboardEngine;

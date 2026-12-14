@@ -74,7 +74,7 @@ signals:
     void resumePositionsChanged();
 
 private:
-    static QString fileKey(const QString &zipPath);
+    static void saveBookmarksList(const QString &key, const QVariantList &list);
 
     bool m_chatPanelVisible = true;
     bool m_libraryPanelVisible = false;

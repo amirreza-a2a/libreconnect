@@ -1,10 +1,10 @@
 #include <windows.h>
 
-IDI_ICON1 ICON "../../resources/icons/libreconnect.ico"
+IDI_ICON1 ICON "@LIBRECONNECT_ICO_PATH@"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,5,1,0
- PRODUCTVERSION 0,5,1,0
+ FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS 0x1L
@@ -21,12 +21,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LibreConnect"
             VALUE "FileDescription", "LibreConnect - Native Adobe Connect Client & Offline Player"
-            VALUE "FileVersion", "0.5.1.0"
+            VALUE "FileVersion", "@PROJECT_VERSION@.0"
             VALUE "InternalName", "libreconnect"
             VALUE "LegalCopyright", "Copyright (C) 2026 LibreConnect Contributors (GPL-3.0)"
             VALUE "OriginalFilename", "libreconnect.exe"
             VALUE "ProductName", "LibreConnect"
-            VALUE "ProductVersion", "0.5.1.0"
+            VALUE "ProductVersion", "@PROJECT_VERSION@.0"
         END
     END
     BLOCK "VarFileInfo"

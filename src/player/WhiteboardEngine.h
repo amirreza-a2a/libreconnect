@@ -13,6 +13,9 @@
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
+#include <memory>
+
 namespace LibreConnect {
 
 struct ContentInfo {
@@ -87,6 +90,8 @@ struct ParsedWhiteboardData {
     QVector<ContentEvent> events;
     QVariantList contentSections;
     QVector<int> pdfCtIds; // distinct ctIds of type pdf2swf used in this recording
+    int pdfEventCount = 0;
+    int whiteboardEventCount = 0;
 };
 
 struct WhiteboardExportSnapshot {
@@ -106,7 +111,9 @@ struct PdfDocSlot {
     QString statusMessage;
     QStringList pageFiles;
     QHash<int, QImage> imageCache;
+    QVector<int> imageCacheOrder;
     quint64 jobGen = 0;
+    std::shared_ptr<std::atomic<bool>> cancelFlag;
     QPointer<QProcess> process;
 };
 
@@ -164,7 +171,7 @@ public:
     bool currentContentIsPdf() const;
     int currentPdfPage() const { return m_currentPdfState.pageNum + 1; }
     int currentWbPage() const { return m_currentWbPage + 1; }
-    int activeShapeCount() const { return m_activeShapes.size(); }
+    int activeShapeCount() const { return static_cast<int>(m_activeShapes.size()); }
 
     QString expectedPdfName() const;
     QString expectedPdfDownloadUrl() const;
@@ -172,7 +179,7 @@ public:
     bool pdfLoaded() const;
     int pdfPageCount() const;
     QString pdfStatusMessage() const;
-    int totalPdfCount() const { return m_pdfCtIds.size(); }
+    int totalPdfCount() const { return static_cast<int>(m_pdfCtIds.size()); }
     int loadedPdfCount() const;
     bool hasMissingPdfs() const;
     int firstMissingPdfCtId() const;
@@ -201,7 +208,12 @@ signals:
 
 private:
     static void parseContentCatalog(const QString &xmlPath, QHash<int, LibreConnect::ContentInfo> &catalogOut);
-    static void parseFtContentXml(const QString &xmlPath, const QDateTime &globalT0, QVector<LibreConnect::ContentEvent> &eventsOut);
+    static void parseFtContentXml(const QString &xmlPath,
+                                  const QDateTime &globalT0,
+                                  QVector<LibreConnect::ContentEvent> &eventsOut,
+                                  int &pdfEventsOut,
+                                  int &wbEventsOut);
+    const LibreConnect::PdfDocSlot *findSlot(int ctId) const noexcept;
     void loadRememberedPdfsOnly();
     void cancelAllPdfProcesses();
     void cancelPdfProcessFor(int ctId);
@@ -216,6 +228,7 @@ private:
     void applyEvent(const LibreConnect::ContentEvent &ev);
     void refreshActiveShapesCache();
 
+    std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
     QString m_extractedDir;
     QString m_sourceZipDir;
     QString m_systemSearchMessage;

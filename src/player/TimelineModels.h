@@ -13,7 +13,7 @@ struct MediaSegment {
     double recordingOffsetSec = 0.0; // Exact wall-clock offset from global T0
     double durationSec = 0.0;
 
-    double endSec() const { return recordingOffsetSec + durationSec; }
+    double endSec() const noexcept { return recordingOffsetSec + durationSec; }
 };
 
 struct ChatEntry {

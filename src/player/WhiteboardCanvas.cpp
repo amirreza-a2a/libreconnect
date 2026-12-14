@@ -7,7 +7,7 @@ WhiteboardCanvas::WhiteboardCanvas(QQuickItem *parent)
     : QQuickPaintedItem(parent)
 {
     setAntialiasing(true);
-    setRenderTarget(QQuickPaintedItem::FramebufferObject);
+    setRenderTarget(QQuickPaintedItem::Image);
 }
 
 void WhiteboardCanvas::setEngine(WhiteboardEngine *eng)

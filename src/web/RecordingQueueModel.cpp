@@ -1,25 +1,42 @@
 #include "RecordingQueueModel.h"
+#include "FormatUtils.h"
 
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QRegularExpression>
+#include <QMetaObject>
 #include <QSet>
 #include <QUrl>
 #include <QtWebEngineCore/QWebEngineDownloadRequest>
 
 #include <algorithm>
 
-RecordingQueueModel::RecordingQueueModel(QNetworkAccessManager *nam, QObject *parent)
+namespace {
+
+bool isValidZipFile(const QString &filePath)
+{
+    const QFileInfo fi(filePath);
+    if (!fi.exists() || fi.size() <= LibreConnect::FormatUtils::kMinValidZipBytes) {
+        return false;
+    }
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    return f.read(4) == QByteArray("\x50\x4B\x03\x04", 4);
+}
+
+} // namespace
+
+RecordingQueueModel::RecordingQueueModel(QObject *parent)
     : QAbstractListModel(parent)
-    , m_nam(nam)
 {
 }
 
 RecordingQueueModel::~RecordingQueueModel()
 {
-    cancelAllDownloads();
+    cancelAllDownloadsInternal(false);
 }
 
 void RecordingQueueModel::setBaseDownloadsDir(const QString &dir)
@@ -30,7 +47,7 @@ void RecordingQueueModel::setBaseDownloadsDir(const QString &dir)
     m_baseDownloadsDir = dir;
     if (!m_items.isEmpty() && !m_running) {
         recomputePathsAndDiskStatus();
-        emit dataChanged(index(0), index(m_items.size() - 1));
+        emit dataChanged(index(0), index(static_cast<int>(m_items.size()) - 1));
         emit metadataChanged();
         emit summaryChanged();
     }
@@ -41,7 +58,7 @@ int RecordingQueueModel::rowCount(const QModelIndex &parent) const
     if (parent.isValid()) {
         return 0;
     }
-    return m_items.size();
+    return static_cast<int>(m_items.size());
 }
 
 QVariant RecordingQueueModel::data(const QModelIndex &index, int role) const
@@ -89,76 +106,25 @@ QHash<int, QByteArray> RecordingQueueModel::roleNames() const
 
 QString RecordingQueueModel::sanitizeFileComponent(const QString &raw, const QString &fallback)
 {
-    QString s = raw.trimmed();
-    s.replace(QChar(0x064A), QChar(0x06CC));
-    s.replace(QChar(0x0643), QChar(0x06A9));
-    static const QRegularExpression illegalRe(QStringLiteral(R"([\\/:*?"<>|\r\n\t]+)"));
-    s.replace(illegalRe, QStringLiteral("-"));
-    static const QRegularExpression multiSpaceRe(QStringLiteral(R"(\s+)"));
-    s.replace(multiSpaceRe, QStringLiteral(" "));
-    s = s.trimmed();
-    while (s.endsWith(QLatin1Char('.')) || s.endsWith(QLatin1Char('-'))) {
-        s.chop(1);
-        s = s.trimmed();
-    }
-    if (s.size() > 96) {
-        s = s.left(96).trimmed();
-    }
-    return s.isEmpty() ? fallback : s;
+    return LibreConnect::FormatUtils::sanitizeFileComponent(raw, fallback);
 }
 
 QString RecordingQueueModel::extractRecordingSlug(const QString &urlStr)
 {
-    const QUrl u(urlStr.trimmed());
-    if (!u.isValid()) {
-        return {};
-    }
-    const QStringList segs = u.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    if (segs.isEmpty()) {
-        return {};
-    }
-    static const QRegularExpression slugRe(QStringLiteral(R"(^p[a-z0-9]{6,20}$)"),
-                                           QRegularExpression::CaseInsensitiveOption);
-    if (slugRe.match(segs.constFirst()).hasMatch()) {
-        return segs.constFirst();
-    }
-    return {};
+    return LibreConnect::FormatUtils::extractRecordingSlug(urlStr);
 }
 
 QUrl RecordingQueueModel::buildZipDownloadUrl(const QString &recordingUrl, const QString &fileName)
 {
-    const QUrl base(recordingUrl.trimmed());
-    if (!base.isValid() || base.host().isEmpty()) {
-        return {};
-    }
-    const QString slug = extractRecordingSlug(recordingUrl);
-    if (slug.isEmpty()) {
-        return {};
-    }
-    const QString safeAscii = fileName.isEmpty() ? QStringLiteral("recording") : slug;
-    QString origin = base.scheme() + QStringLiteral("://") + base.host();
-    if (base.port() > 0) {
-        origin += QStringLiteral(":%1").arg(base.port());
-    }
-    return QUrl(QStringLiteral("%1/%2/output/%3.zip?download=zip").arg(origin, slug, safeAscii));
+    Q_UNUSED(fileName);
+    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
+    return LibreConnect::FormatUtils::buildZipDownloadUrl(recordingUrl, slug);
 }
 
 QString RecordingQueueModel::buildZipDownloadUrlString(const QString &recordingUrl) const
 {
-    return buildZipDownloadUrl(recordingUrl, QStringLiteral("recording")).toString();
-}
-
-QString RecordingQueueModel::formatBytes(qint64 bytes)
-{
-    QString raw;
-    if (bytes < 1024) {
-        raw = QStringLiteral("%1 B").arg(bytes);
-    } else if (bytes < 1024 * 1024) {
-        raw = QStringLiteral("%1 KB").arg(QString::number(static_cast<double>(bytes) / 1024.0, 'f', 1));
-    } else {
-        raw = QStringLiteral("%1 MB").arg(QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0), 'f', 2));
-    }
-    return QStringLiteral("\u2066%1\u2069").arg(raw);
+    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
+    return LibreConnect::FormatUtils::buildZipDownloadUrl(recordingUrl, slug).toString();
 }
 
 int RecordingQueueModel::selectedCount() const
@@ -228,7 +194,7 @@ void RecordingQueueModel::loadDetectedSessions(const QVariantMap &payload)
     for (const QVariant &v : rawSessions) {
         const QVariantMap map = v.toMap();
         const QString url = map.value(QStringLiteral("url")).toString().trimmed();
-        const QString slug = extractRecordingSlug(url);
+        const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(url);
         if (slug.isEmpty() || seenSlugs.contains(slug)) {
             continue;
         }
@@ -280,7 +246,7 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
 {
     const QString folderLeaf = m_courseName.isEmpty()
                                    ? QStringLiteral("Recordings")
-                                   : sanitizeFileComponent(m_courseName, QStringLiteral("Recordings"));
+                                   : LibreConnect::FormatUtils::sanitizeFileComponent(m_courseName, QStringLiteral("Recordings"));
     m_targetFolder = QDir(m_baseDownloadsDir).filePath(folderLeaf);
 
     const QDir dir(m_targetFolder);
@@ -288,9 +254,9 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
 
     for (int i = 0; i < m_items.size(); ++i) {
         auto &it = m_items[i];
-        QString baseName = sanitizeFileComponent(it.title, it.slug);
+        QString baseName = LibreConnect::FormatUtils::sanitizeFileComponent(it.title, it.slug);
         if (!it.date.isEmpty()) {
-            const QString cleanDate = sanitizeFileComponent(it.date, QString());
+            const QString cleanDate = LibreConnect::FormatUtils::sanitizeFileComponent(it.date, QString());
             if (!cleanDate.isEmpty() && !baseName.contains(cleanDate)) {
                 baseName = QStringLiteral("%1_%2").arg(cleanDate, baseName);
             }
@@ -305,11 +271,11 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
         it.filePath = dir.filePath(it.fileName);
 
         const QFileInfo fi(it.filePath);
-        it.existsOnDisk = fi.exists() && fi.size() > 1024;
+        it.existsOnDisk = fi.exists() && fi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
         if (it.existsOnDisk) {
             it.status = QStringLiteral("exists");
             it.progress = 1.0;
-            it.statusText = tr("موجود (%1)").arg(formatBytes(fi.size()));
+            it.statusText = tr("موجود (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
             it.selected = false;
         } else {
             it.status = QStringLiteral("pending");
@@ -348,7 +314,7 @@ void RecordingQueueModel::selectAll()
     for (auto &it : m_items) {
         it.selected = true;
     }
-    emit dataChanged(index(0), index(m_items.size() - 1), {SelectedRole});
+    emit dataChanged(index(0), index(static_cast<int>(m_items.size()) - 1), {SelectedRole});
     emit summaryChanged();
 }
 
@@ -360,7 +326,7 @@ void RecordingQueueModel::selectNone()
     for (auto &it : m_items) {
         it.selected = false;
     }
-    emit dataChanged(index(0), index(m_items.size() - 1), {SelectedRole});
+    emit dataChanged(index(0), index(static_cast<int>(m_items.size()) - 1), {SelectedRole});
     emit summaryChanged();
 }
 
@@ -372,7 +338,7 @@ void RecordingQueueModel::selectNotDownloaded()
     for (auto &it : m_items) {
         it.selected = !it.existsOnDisk && it.status != QLatin1String("done");
     }
-    emit dataChanged(index(0), index(m_items.size() - 1), {SelectedRole});
+    emit dataChanged(index(0), index(static_cast<int>(m_items.size()) - 1), {SelectedRole});
     emit summaryChanged();
 }
 
@@ -401,7 +367,7 @@ void RecordingQueueModel::startSelectedDownloads()
     QDir().mkpath(m_targetFolder);
     m_running = true;
     m_waitingForWebDownload = false;
-    m_totalInBatch = m_queue.size();
+    m_totalInBatch = static_cast<int>(m_queue.size());
     m_completedInBatch = 0;
     m_summaryText = tr("در حال آماده‌سازی صف دانلود (%1 جلسه)...").arg(m_totalInBatch);
     emit summaryChanged();
@@ -433,7 +399,7 @@ void RecordingQueueModel::retryFailed()
     QDir().mkpath(m_targetFolder);
     m_running = true;
     m_waitingForWebDownload = false;
-    m_totalInBatch = m_queue.size();
+    m_totalInBatch = static_cast<int>(m_queue.size());
     m_completedInBatch = 0;
     m_summaryText = tr("تلاش مجدد برای %1 جلسه...").arg(m_totalInBatch);
     emit summaryChanged();
@@ -441,7 +407,7 @@ void RecordingQueueModel::retryFailed()
     startNextInQueue();
 }
 
-void RecordingQueueModel::cancelAllDownloads()
+void RecordingQueueModel::cancelAllDownloadsInternal(bool emitSignals)
 {
     const bool wasRunning = m_running;
     m_running = false;
@@ -453,7 +419,12 @@ void RecordingQueueModel::cancelAllDownloads()
         m_activeWebDownload = nullptr;
     }
 
-    if (wasRunning) {
+    if (!m_activePartPath.isEmpty()) {
+        QFile::remove(m_activePartPath);
+        m_activePartPath.clear();
+    }
+
+    if (wasRunning && emitSignals) {
         emit browserTransferCancelled();
     }
 
@@ -461,7 +432,9 @@ void RecordingQueueModel::cancelAllDownloads()
         m_items[m_activeIndex].status = QStringLiteral("cancelled");
         m_items[m_activeIndex].progress = 0.0;
         m_items[m_activeIndex].statusText = tr("لغو شد");
-        notifyRowChanged(m_activeIndex);
+        if (emitSignals) {
+            notifyRowChanged(m_activeIndex);
+        }
         m_activeIndex = -1;
     }
 
@@ -469,15 +442,24 @@ void RecordingQueueModel::cancelAllDownloads()
         if (idx >= 0 && idx < m_items.size() && m_items[idx].status == QLatin1String("queued")) {
             m_items[idx].status = m_items[idx].existsOnDisk ? QStringLiteral("exists") : QStringLiteral("pending");
             m_items[idx].statusText = m_items[idx].existsOnDisk ? tr("موجود") : QString();
-            notifyRowChanged(idx);
+            if (emitSignals) {
+                notifyRowChanged(idx);
+            }
         }
     }
     m_queue.clear();
 
     if (wasRunning) {
         m_summaryText = tr("صف دانلود متوقف شد.");
-        emit summaryChanged();
+        if (emitSignals) {
+            emit summaryChanged();
+        }
     }
+}
+
+void RecordingQueueModel::cancelAllDownloads()
+{
+    cancelAllDownloadsInternal(true);
 }
 
 void RecordingQueueModel::startNextInQueue()
@@ -512,7 +494,7 @@ void RecordingQueueModel::beginItemDownload(int idx, bool runSsoFirst)
     m_activeIndex = idx;
     auto &it = m_items[idx];
 
-    const QUrl dlUrl = buildZipDownloadUrl(it.recordingUrl, it.fileName);
+    const QUrl dlUrl = LibreConnect::FormatUtils::buildZipDownloadUrl(it.recordingUrl, it.slug);
     if (!dlUrl.isValid()) {
         it.status = QStringLiteral("error");
         it.statusText = tr("آدرس جلسه معتبر نیست");
@@ -557,10 +539,14 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
     auto &it = m_items[idx];
 
     QDir().mkpath(m_targetFolder);
-    // Remove pre-existing file so Chromium saves cleanly under exact target filename
-    QFile::remove(it.filePath);
+    // Download to a staging .part file so any existing it.filePath is preserved until verification succeeds
+    const QString partFileName = it.fileName + QStringLiteral(".part");
+    const QString partPath = QDir(m_targetFolder).filePath(partFileName);
+    QFile::remove(partPath);
+    m_activePartPath = partPath;
+
     dl->setDownloadDirectory(m_targetFolder);
-    dl->setDownloadFileName(it.fileName);
+    dl->setDownloadFileName(partFileName);
 
     it.status = QStringLiteral("downloading");
     it.progress = 0.0;
@@ -568,19 +554,23 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
     notifyRowChanged(idx);
     emit summaryChanged();
 
-    auto updateProgress = [this, dl, idx]() {
-        if (m_activeWebDownload != dl || !m_running || idx < 0 || idx >= m_items.size()) {
+    const QPointer<QWebEngineDownloadRequest> dlPtr(dl);
+
+    auto updateProgress = [this, dlPtr, idx]() {
+        if (!dlPtr || m_activeWebDownload != dlPtr || !m_running || idx < 0 || idx >= m_items.size()) {
             return;
         }
-        const qint64 rec = dl->receivedBytes();
-        const qint64 tot = dl->totalBytes();
+        const qint64 rec = dlPtr->receivedBytes();
+        const qint64 tot = dlPtr->totalBytes();
         auto &item = m_items[idx];
         if (tot > 0) {
             item.progress = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
-            item.statusText = tr("%1 از %2").arg(formatBytes(rec), formatBytes(tot));
+            item.statusText = tr("%1 از %2")
+                                  .arg(LibreConnect::FormatUtils::formatBytes(rec),
+                                       LibreConnect::FormatUtils::formatBytes(tot));
         } else {
             item.progress = -1.0;
-            item.statusText = formatBytes(rec);
+            item.statusText = LibreConnect::FormatUtils::formatBytes(rec);
         }
         notifyRowChanged(idx);
         emit summaryChanged();
@@ -589,33 +579,74 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
     connect(dl, &QWebEngineDownloadRequest::receivedBytesChanged, this, updateProgress);
     connect(dl, &QWebEngineDownloadRequest::totalBytesChanged, this, updateProgress);
 
-    connect(dl, &QWebEngineDownloadRequest::stateChanged, this, [this, dl, idx](QWebEngineDownloadRequest::DownloadState state) {
-        if (m_activeWebDownload != dl) {
+    connect(dl, &QWebEngineDownloadRequest::stateChanged, this, [this, dlPtr, idx, partPath](QWebEngineDownloadRequest::DownloadState state) {
+        if (!dlPtr || m_activeWebDownload != dlPtr) {
             return;
         }
         if (state == QWebEngineDownloadRequest::DownloadCompleted) {
             m_activeWebDownload = nullptr;
+            m_activePartPath.clear();
             if (!m_running || idx < 0 || idx >= m_items.size()) {
                 return;
             }
             auto &item = m_items[idx];
-            const QString actualPath = QDir(dl->downloadDirectory()).filePath(dl->downloadFileName());
-            item.filePath = actualPath;
-            const QFileInfo fi(actualPath);
-            item.existsOnDisk = fi.exists() && fi.size() > 1024;
+            const QString downloadedPath = QDir(dlPtr->downloadDirectory()).filePath(dlPtr->downloadFileName());
+
+            // Verify ZIP magic bytes (PK\x03\x04) and minimum size before marking "done"
+            if (!isValidZipFile(downloadedPath)) {
+                QFile::remove(downloadedPath);
+                const QFileInfo existingFi(item.filePath);
+                item.existsOnDisk = existingFi.exists() && existingFi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
+                item.status = QStringLiteral("error");
+                item.progress = 0.0;
+                item.statusText = tr("فایل دریافت‌شده یک آرشیو ZIP معتبر نیست");
+                notifyRowChanged(idx);
+                emit summaryChanged();
+                startNextInQueue();
+                return;
+            }
+
+            const QString finalPath = item.filePath;
+            if (downloadedPath != finalPath) {
+                if (QFile::exists(finalPath) && !QFile::remove(finalPath)) {
+                    QFile::remove(downloadedPath);
+                    item.status = QStringLiteral("error");
+                    item.progress = 0.0;
+                    item.statusText = tr("جایگزینی فایل قبلی ناموفق بود");
+                    notifyRowChanged(idx);
+                    emit summaryChanged();
+                    startNextInQueue();
+                    return;
+                }
+                if (!QFile::rename(downloadedPath, finalPath)) {
+                    QFile::remove(downloadedPath);
+                    item.status = QStringLiteral("error");
+                    item.progress = 0.0;
+                    item.statusText = tr("ذخیرهٔ فایل نهایی ناموفق بود");
+                    notifyRowChanged(idx);
+                    emit summaryChanged();
+                    startNextInQueue();
+                    return;
+                }
+            }
+
+            const QFileInfo fi(finalPath);
+            item.existsOnDisk = fi.exists() && fi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
             item.selected = false;
             item.status = QStringLiteral("done");
             item.progress = 1.0;
-            item.statusText = tr("دانلود شد (%1)").arg(formatBytes(fi.size()));
+            item.statusText = tr("دانلود شد (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
             ++m_completedInBatch;
             notifyRowChanged(idx);
             emit summaryChanged();
-            emit itemDownloadCompleted(actualPath);
+            emit itemDownloadCompleted(finalPath);
 
             startNextInQueue();
         } else if (state == QWebEngineDownloadRequest::DownloadCancelled ||
                    state == QWebEngineDownloadRequest::DownloadInterrupted) {
             m_activeWebDownload = nullptr;
+            m_activePartPath.clear();
+            QFile::remove(partPath);
             if (!m_running || idx < 0 || idx >= m_items.size()) {
                 return;
             }
@@ -644,9 +675,13 @@ void RecordingQueueModel::notifyBrowserDownloadFailed(const QString &reason, boo
     auto &item = m_items[idx];
 
     // If vc2 returned an HTML page instead of starting a ZIP download, run SESS SSO handshake once!
+    // Dispatch via QueuedConnection to avoid re-entrant signal loops.
     if (htmlReturned && !item.retriedWithSso && !m_portalOrigin.isEmpty()) {
         item.retriedWithSso = true;
-        beginItemDownload(idx, true);
+        QMetaObject::invokeMethod(
+            this,
+            [this, idx]() { beginItemDownload(idx, true); },
+            Qt::QueuedConnection);
         return;
     }
 

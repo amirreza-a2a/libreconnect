@@ -41,20 +41,28 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> ChatModel::roleNames() const
 {
-    return {
+    static const QHash<int, QByteArray> roles{
         {TimeSecRole, "timeSec"},
         {FormattedTimeRole, "formattedTime"},
         {SenderRole, "sender"},
         {TextRole, "text"},
         {IsPastRole, "isPast"}
     };
+    return roles;
 }
 
 void ChatModel::setMessages(QVector<LibreConnect::ChatEntry> messages)
 {
+    const auto byTime = [](const LibreConnect::ChatEntry &a, const LibreConnect::ChatEntry &b) {
+        return a.recordingTimeSec < b.recordingTimeSec;
+    };
+    if (!std::is_sorted(messages.cbegin(), messages.cend(), byTime)) {
+        std::stable_sort(messages.begin(), messages.end(), byTime);
+    }
+
     beginResetModel();
     m_messages = std::move(messages);
-    m_currentRecordingTimeSec = 0.0;
+    m_currentRecordingTimeSec = -1.0;
     m_activeIndex = -1;
     endResetModel();
 
@@ -69,6 +77,9 @@ void ChatModel::clear()
 
 void ChatModel::updatePlaybackRecordingTime(double recordingTimeSec)
 {
+    if (!std::isfinite(recordingTimeSec)) {
+        return;
+    }
     if (std::abs(recordingTimeSec - m_currentRecordingTimeSec) < 0.25) {
         return;
     }

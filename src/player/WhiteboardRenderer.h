@@ -29,4 +29,8 @@ private:
                            double logicalH,
                            bool onPdfImage,
                            bool darkBoard);
+    static void drawLaserPointer(QPainter *painter,
+                                 const QRectF &stageRect,
+                                 const WhiteboardEngine *engine);
+    static void drawStageFrame(QPainter *painter, const QRectF &stageRect);
 };

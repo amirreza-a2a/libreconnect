@@ -5,6 +5,10 @@
   <project_license>GPL-3.0-or-later</project_license>
   <name>LibreConnect</name>
   <summary>Native Adobe Connect desktop client, offline ZIP player, and video exporter</summary>
+  <developer id="io.github.amirreza_a2a">
+    <name>LibreConnect Contributors</name>
+  </developer>
+  <content_rating type="oars-1.1" />
   <description>
     <p>
       LibreConnect is a cross-platform C++20 and Qt 6 desktop application for attending
@@ -17,6 +21,7 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.6.0" date="2026-12-13"/>
     <release version="0.5.1" date="2026-12-13"/>
   </releases>
 </component>

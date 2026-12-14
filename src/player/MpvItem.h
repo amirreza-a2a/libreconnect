@@ -3,9 +3,14 @@
 #include <QElapsedTimer>
 #include <QQuickFramebufferObject>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
+
+#include <atomic>
+#include <memory>
+#include <vector>
 
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
@@ -31,6 +36,16 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
 
 public:
+    struct MpvHandleDeleter {
+        void operator()(mpv_handle *h) const noexcept
+        {
+            if (h) {
+                mpv_terminate_destroy(h);
+            }
+        }
+    };
+    using UniqueMpvHandle = std::unique_ptr<mpv_handle, MpvHandleDeleter>;
+
     explicit MpvItem(QQuickItem *parent = nullptr);
     ~MpvItem() override;
 
@@ -60,9 +75,7 @@ public:
     Q_INVOKABLE void toggleVoiceBoost();
     Q_INVOKABLE void stop();
 
-    mpv_handle *mpvHandle() const { return m_mpv; }
-    mpv_render_context *mpvRenderContext() const { return m_mpvGl; }
-    void setMpvRenderContext(mpv_render_context *ctx) { m_mpvGl = ctx; }
+    mpv_handle *mpvHandle() const { return m_videoMpv.get(); }
 
 signals:
     void playingChanged();
@@ -75,6 +88,9 @@ signals:
     void voiceBoostChanged();
     void activeTracksTextChanged();
 
+protected:
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+
 private slots:
     void onMasterTick();
     void doUpdate();
@@ -82,7 +98,7 @@ private slots:
 private:
     struct AudioTrack {
         LibreConnect::MediaSegment seg;
-        mpv_handle *handle = nullptr;
+        UniqueMpvHandle handle;
         bool loaded = false;
         bool paused = true;
         qint64 lastSeekMs = 0;
@@ -90,9 +106,15 @@ private:
 
     static void onMpvRenderUpdate(void *ctx);
     static void drainMpvEvents(mpv_handle *h);
-    mpv_handle *createHeadlessAudioMpv() const;
+    UniqueMpvHandle createHeadlessAudioMpv() const;
     void destroyAudioTracks();
     void syncAllTracks(bool forceSeek);
+    void syncSingleHandle(mpv_handle *h,
+                          double targetLocal,
+                          bool forceSeek,
+                          qint64 nowMs,
+                          bool &pausedState,
+                          qint64 &lastSeekMs);
     void setHandlePause(mpv_handle *h, bool paused);
     void setHandleSpeed(mpv_handle *h, double rate);
     void setHandleVolume(mpv_handle *h, double percent);
@@ -101,14 +123,16 @@ private:
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);
     void seekHandle(mpv_handle *h, double sec);
 
-    mpv_handle *m_mpv = nullptr;
-    mpv_render_context *m_mpvGl = nullptr;
+    // Declared before mpv handles so handles are always destroyed before temp dir is released
+    std::shared_ptr<QTemporaryDir> m_tempDir;
+    std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<mpv_handle> m_videoMpv;
 
     QTimer m_tickTimer;
     QElapsedTimer m_clock;
     QElapsedTimer m_monotonic;
 
-    QVector<AudioTrack> m_audioTracks;
+    std::vector<AudioTrack> m_audioTracks;
     QVector<LibreConnect::MediaSegment> m_videoSegments;
     int m_activeVideoIndex = -1;
     bool m_videoPaused = true;

@@ -1,6 +1,8 @@
 #include <clocale>
+#include <cstdlib>
 
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -12,6 +14,13 @@
 #include <QUrl>
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
+#include "DeepLinkParser.h"
+#include "SingleInstanceGuard.h"
+
+#ifndef LIBRECONNECT_VERSION
+#define LIBRECONNECT_VERSION "0.7.0"
+#endif
+
 int main(int argc, char *argv[])
 {
     // Both libmpv OpenGL FBO and QtWebEngineQuick require OpenGL initialized before QGuiApplication
@@ -21,7 +30,7 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("LibreConnect"));
     app.setApplicationName(QStringLiteral("LibreConnect"));
-    app.setApplicationVersion(QStringLiteral("0.5.1"));
+    app.setApplicationVersion(QStringLiteral(LIBRECONNECT_VERSION));
     app.setDesktopFileName(QStringLiteral("libreconnect"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/libreconnect.png")));
 
@@ -55,20 +64,45 @@ int main(int argc, char *argv[])
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("LibreConnect — Native Adobe Connect Client & Offline Player"));
+    parser.setApplicationDescription(QStringLiteral("LibreConnect — Universal Adobe Connect Client & Offline Player"));
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument(QStringLiteral("file"), QStringLiteral("Optional Adobe Connect .zip recording to open."));
+    parser.addPositionalArgument(
+        QStringLiteral("target"),
+        QStringLiteral("Optional Adobe Connect .zip recording path or connectpro:// / https:// room URL."));
     parser.process(app);
 
+    QString primaryArg;
     QString initialZipPath;
+    QString initialUrl;
     if (!parser.positionalArguments().isEmpty()) {
-        initialZipPath = parser.positionalArguments().constFirst();
+        primaryArg = parser.positionalArguments().constFirst().trimmed();
+        if (DeepLinkParser::isConnectDeepLink(primaryArg)
+            || primaryArg.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
+            || primaryArg.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)) {
+            initialUrl = primaryArg;
+        } else {
+            QString localPath = primaryArg;
+            if (localPath.startsWith(QLatin1String("file://"), Qt::CaseInsensitive)) {
+                localPath = QUrl(localPath).toLocalFile();
+            }
+            const QFileInfo fi(localPath);
+            initialZipPath = fi.exists() ? fi.absoluteFilePath() : localPath;
+            primaryArg = initialZipPath;
+        }
+    }
+
+    // Forward deep-link URLs / ZIP paths to an existing LibreConnect instance if one is running
+    SingleInstanceGuard instanceGuard;
+    if (instanceGuard.tryActivateExisting(primaryArg)) {
+        return 0;
     }
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
-        {QStringLiteral("initialZipPath"), initialZipPath}
+        {QStringLiteral("initialZipPath"), initialZipPath},
+        {QStringLiteral("initialUrl"), initialUrl},
+        {QStringLiteral("instanceGuard"), QVariant::fromValue(&instanceGuard)}
     });
 
     QObject::connect(

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import LibreConnect
@@ -8,7 +8,13 @@ ApplicationWindow {
     id: root
 
     property string initialZipPath: ""
+    property string initialUrl: ""
+    property var instanceGuard: null
+    property string pendingLiveUrl: ""
+    property string toastMessage: ""
+    property bool toastIsError: false
     property int currentTab: 0 // 0 = Offline Player, 1 = Live Class & Portal
+    property bool liveTabEverOpened: false
     property bool showMissingPdfPrompt: false
     property bool showSettings: false
     property bool showBatchDownload: false
@@ -26,13 +32,16 @@ ApplicationWindow {
                                               && root.overlayDrawerMode
                                               && (settingsStore.libraryPanelVisible || settingsStore.chatPanelVisible)
 
-    readonly property bool anyLibrarySearchFocused: libraryPanel.searchFocused || overlayLibraryPanel.searchFocused
+    readonly property bool modalOpen: root.showMissingPdfPrompt
+                                      || root.showSettings
+                                      || root.showBatchDownload
+                                      || root.showExportDialog
+
+    readonly property bool anyLibrarySearchFocused: libraryPanel.searchFocused
+                                                    || (overlayLibraryLoader.item ? overlayLibraryLoader.item.searchFocused : false)
 
     readonly property bool playerShortcutsEnabled: root.currentTab === 0
-                                                   && !root.showMissingPdfPrompt
-                                                   && !root.showSettings
-                                                   && !root.showBatchDownload
-                                                   && !root.showExportDialog
+                                                   && !root.modalOpen
                                                    && !root.anyLibrarySearchFocused
 
     function openArchiveSafely(pathOrUrl) {
@@ -42,6 +51,53 @@ ApplicationWindow {
             settingsStore.libraryPanelVisible = false
         }
         engine.openZip(pathOrUrl)
+    }
+
+    function openExportDialog() {
+        if (!videoExporter.exporting) {
+            videoExporter.resetStatus()
+        }
+        root.showExportDialog = true
+    }
+
+    function showToast(msg, isError) {
+        root.toastMessage = msg
+        root.toastIsError = Boolean(isError)
+        toastHideTimer.restart()
+    }
+
+    function bringToFront() {
+        root.show()
+        root.raise()
+        root.requestActivate()
+    }
+
+    function handleExternalUrl(rawUrl) {
+        const res = sessionManager.resolveAndPrepareUrl(rawUrl)
+        if (!res || !res.valid) {
+            root.showToast(res && res.error ? res.error : qsTr("آدرس لینک کلاس معتبر نیست."), true)
+            root.bringToFront()
+            return
+        }
+        root.pendingLiveUrl = res.roomUrl
+        root.liveTabEverOpened = true
+        root.currentTab = 1
+        if (liveClassLoader.item) {
+            liveClassLoader.item.openExternalRoomUrl(res.roomUrl)
+            root.pendingLiveUrl = ""
+        }
+        root.bringToFront()
+        if (res.injectedSession) {
+            root.showToast(qsTr("نشست %1 تزریق شد — در حال ورود به کلاس...").arg(res.host), false)
+        } else {
+            root.showToast(qsTr("در حال باز کردن کلاس روی %1...").arg(res.host), false)
+        }
+    }
+
+    function openPortalForMissingPdf() {
+        root.showMissingPdfPrompt = false
+        root.liveTabEverOpened = true
+        root.currentTab = 1
     }
 
     function toggleLibraryPanel() {
@@ -85,6 +141,23 @@ ApplicationWindow {
         root.setFullscreen(!root.fullscreenMode)
     }
 
+    function handleEscape() {
+        if (root.showSettings) {
+            root.showSettings = false
+        } else if (root.showExportDialog) {
+            root.showExportDialog = false
+        } else if (root.showBatchDownload) {
+            root.showBatchDownload = false
+        } else if (root.showMissingPdfPrompt && !sessionManager.downloading) {
+            root.showMissingPdfPrompt = false
+        } else if (root.overlayDrawerOpen) {
+            settingsStore.libraryPanelVisible = false
+            settingsStore.chatPanelVisible = false
+        } else if (root.fullscreenMode) {
+            root.setFullscreen(false)
+        }
+    }
+
     onSingleSidePaneModeChanged: {
         // When snapping into split-screen, avoid squeezing 3 columns simultaneously
         if (root.singleSidePaneMode && settingsStore.libraryPanelVisible && settingsStore.chatPanelVisible) {
@@ -93,6 +166,9 @@ ApplicationWindow {
     }
 
     onCurrentTabChanged: {
+        if (root.currentTab === 1) {
+            root.liveTabEverOpened = true
+        }
         if (root.currentTab !== 0 && root.fullscreenMode) {
             root.setFullscreen(false)
         }
@@ -149,6 +225,17 @@ ApplicationWindow {
         }
     }
 
+    // Always-active lightweight WebEngineProfile host so Tab 0 persistent cookies work without instantiating Chromium views
+    WebProfileHost {
+        id: webProfileHost
+        webSession: sessionManager
+        onQueueDownloadClaimed: {
+            if (liveClassLoader.item) {
+                liveClassLoader.item.onQueueDownloadClaimed()
+            }
+        }
+    }
+
     VideoExporter {
         id: videoExporter
     }
@@ -201,309 +288,48 @@ ApplicationWindow {
         onRejected: root.pendingManualPdfCtId = -1
     }
 
-    // --- Pro Player Keyboard Shortcuts (guarded against modals & text search input) ---
-    Shortcut {
-        sequence: "Space"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.togglePlayPause()
+    // Pro Player Keyboard Shortcuts (guarded against modals & text search input)
+    AppShortcuts {
+        playerShortcutsEnabled: root.playerShortcutsEnabled
+        fullscreenMode: root.fullscreenMode
+        modalOpen: root.modalOpen
+        overlayDrawerOpen: root.overlayDrawerOpen
+        exportAvailable: engine.loaded && !engine.loading
+        seekStepSeconds: settingsStore.seekStepSeconds
+
+        onTogglePlayPauseRequested: playerView.togglePlayPause()
+        onSeekRelativeRequested: (deltaSec) => playerView.seekRelative(deltaSec)
+        onSeekToPercentRequested: (percent) => playerView.seekToPercent(percent)
+        onToggleFullscreenRequested: root.toggleFullscreen()
+        onToggleMuteRequested: playerView.toggleMute()
+        onToggleVoiceBoostRequested: playerView.toggleVoiceBoost()
+        onAddQuickBookmarkRequested: playerView.addQuickBookmark()
+        onStepSpeedRequested: (delta) => playerView.stepSpeed(delta)
+        onToggleChatRequested: root.toggleChatPanel()
+        onToggleLibraryRequested: root.toggleLibraryPanel()
+        onOpenExportRequested: root.openExportDialog()
+        onEscapeRequested: root.handleEscape()
     }
 
-    Shortcut {
-        sequence: "Left"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.seekRelative(-settingsStore.seekStepSeconds)
-    }
-
-    Shortcut {
-        sequence: "Right"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.seekRelative(settingsStore.seekStepSeconds)
-    }
-
-    Shortcut {
-        sequence: "J"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.seekRelative(-10)
-    }
-
-    Shortcut {
-        sequence: "L"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.seekRelative(10)
-    }
-
-    Shortcut {
-        sequence: "F"
-        enabled: root.playerShortcutsEnabled
-        onActivated: root.toggleFullscreen()
-    }
-
-    Shortcut {
-        sequence: "M"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.toggleMute()
-    }
-
-    Shortcut {
-        sequence: "V"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.toggleVoiceBoost()
-    }
-
-    Shortcut {
-        sequence: "B"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.addQuickBookmark()
-    }
-
-    Shortcut {
-        sequence: "["
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.stepSpeed(-0.25)
-    }
-
-    Shortcut {
-        sequence: "]"
-        enabled: root.playerShortcutsEnabled
-        onActivated: playerView.stepSpeed(0.25)
-    }
-
-    Shortcut {
-        sequence: "C"
-        enabled: root.playerShortcutsEnabled && !root.fullscreenMode
-        onActivated: root.toggleChatPanel()
-    }
-
-    Shortcut {
-        sequence: "Ctrl+E"
-        enabled: root.playerShortcutsEnabled && engine.loaded && !engine.loading
-        onActivated: {
-            if (!videoExporter.exporting) {
-                videoExporter.resetStatus()
-            }
-            root.showExportDialog = true
-        }
-    }
-
-    Shortcut {
-        sequence: "K"
-        enabled: root.playerShortcutsEnabled && !root.fullscreenMode
-        onActivated: root.toggleLibraryPanel()
-    }
-
-    // Percentage jump shortcuts 0-9 (0%..90%)
-    Shortcut { sequence: "0"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.0) }
-    Shortcut { sequence: "1"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.1) }
-    Shortcut { sequence: "2"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.2) }
-    Shortcut { sequence: "3"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.3) }
-    Shortcut { sequence: "4"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.4) }
-    Shortcut { sequence: "5"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.5) }
-    Shortcut { sequence: "6"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.6) }
-    Shortcut { sequence: "7"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.7) }
-    Shortcut { sequence: "8"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.8) }
-    Shortcut { sequence: "9"; enabled: root.playerShortcutsEnabled; onActivated: playerView.seekToPercent(0.9) }
-
-    Shortcut {
-        sequence: "Escape"
-        enabled: root.showSettings || root.showExportDialog || root.showMissingPdfPrompt || root.showBatchDownload || root.fullscreenMode || root.overlayDrawerOpen
-        onActivated: {
-            if (root.showSettings) {
-                root.showSettings = false
-            } else if (root.showExportDialog) {
-                root.showExportDialog = false
-            } else if (root.showBatchDownload) {
-                root.showBatchDownload = false
-            } else if (root.showMissingPdfPrompt && !sessionManager.downloading) {
-                root.showMissingPdfPrompt = false
-            } else if (root.overlayDrawerOpen) {
-                settingsStore.libraryPanelVisible = false
-                settingsStore.chatPanelVisible = false
-            } else if (root.fullscreenMode) {
-                root.setFullscreen(false)
-            }
-        }
-    }
-
-    header: Item {
+    header: AppHeader {
         visible: !root.fullscreenMode
-        implicitHeight: root.fullscreenMode ? 0 : headerCol.implicitHeight
+        compactHeader: root.compactHeader
+        currentTab: root.currentTab
+        showSettings: root.showSettings
+        timelineEngine: engine
+        webSession: sessionManager
+        exporter: videoExporter
+        libraryModel: libraryStore
+        appSettings: settingsStore
+        hasActiveExport: videoExporter.exporting
 
-        ColumnLayout {
-            id: headerCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            spacing: 0
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 54
-                color: "#111622"
-                clip: true
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: root.compactHeader ? 10 : 16
-                    anchors.rightMargin: root.compactHeader ? 10 : 16
-                    spacing: root.compactHeader ? 6 : 10
-
-                    RowLayout {
-                        spacing: 7
-
-                        Image {
-                            source: "qrc:/icons/libreconnect-128.png"
-                            Layout.preferredWidth: root.compactHeader ? 24 : 28
-                            Layout.preferredHeight: root.compactHeader ? 24 : 28
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
-                        }
-
-                        Rectangle {
-                            width: 8
-                            height: 8
-                            radius: 4
-                            color: engine.errorMessage !== ""
-                                   ? "#ef4444"
-                                   : (engine.loaded ? "#22c55e" : "#3b82f6")
-                        }
-
-                        Label {
-                            text: qsTr("LibreConnect")
-                            font.pixelSize: root.compactHeader ? 14 : 16
-                            font.bold: true
-                            color: "#f8fafc"
-                        }
-
-                        Rectangle {
-                            visible: !root.compactHeader
-                            radius: 5
-                            color: "#1b2335"
-                            border.width: 1
-                            border.color: "#28354f"
-                            implicitWidth: badgeText.implicitWidth + 12
-                            implicitHeight: 22
-
-                            Label {
-                                id: badgeText
-                                anchors.centerIn: parent
-                                text: "v" + Qt.application.version
-                                font.pixelSize: 11
-                                font.family: "monospace"
-                                color: "#93c5fd"
-                            }
-                        }
-                    }
-
-                    // Mode switcher tabs
-                    RowLayout {
-                        spacing: 4
-
-                        AppButton {
-                            compact: true
-                            active: root.currentTab === 0
-                            text: root.compactHeader ? qsTr("آفلاین") : qsTr("پخش‌کنندهٔ آفلاین")
-                            onClicked: root.currentTab = 0
-                        }
-
-                        AppButton {
-                            compact: true
-                            active: root.currentTab === 1
-                            text: root.compactHeader ? qsTr("کلاس آنلاین") : qsTr("کلاس آنلاین و پورتال")
-                            onClicked: root.currentTab = 1
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        visible: !root.compactHeader || engine.errorMessage !== ""
-                        text: engine.errorMessage !== ""
-                              ? engine.errorMessage
-                              : (engine.statusMessage !== ""
-                                 ? engine.statusMessage
-                                 : qsTr("پخش آنی کلاس‌های ضبط‌شده و اتصال مستقیم به کلاس آنلاین"))
-                        color: engine.errorMessage !== "" ? "#f87171" : "#94a3b8"
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                    }
-
-                    Item {
-                        Layout.fillWidth: true
-                        visible: root.compactHeader && engine.errorMessage === ""
-                    }
-
-                    // Live Export Progress Pill (clickable to reopen ExportDialog while exporting in background)
-                    AppButton {
-                        compact: true
-                        primary: true
-                        visible: videoExporter.exporting
-                        text: qsTr("🎬 خروجی ⁦%1%⁩").arg(Math.round(videoExporter.progress * 100))
-                        onClicked: root.showExportDialog = true
-                    }
-
-                    // Toggle Course Library drawer button
-                    AppButton {
-                        compact: true
-                        visible: root.currentTab === 0
-                        active: settingsStore.libraryPanelVisible
-                        text: libraryStore.totalCount > 0
-                              ? (root.compactHeader
-                                 ? qsTr("دروس (%1)").arg(libraryStore.totalCount)
-                                 : qsTr("کتابخانه (%1)").arg(libraryStore.totalCount))
-                              : qsTr("کتابخانه")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("باز و بسته کردن کتابخانهٔ دروس (K)")
-                        onClicked: root.toggleLibraryPanel()
-                    }
-
-                    // Toggle side chat panel button
-                    AppButton {
-                        compact: true
-                        visible: root.currentTab === 0
-                        active: settingsStore.chatPanelVisible
-                        text: engine.chatModel.totalCount > 0
-                              ? qsTr("چت (%1)").arg(engine.chatModel.totalCount)
-                              : (root.compactHeader ? qsTr("چت") : qsTr("چت کلاس"))
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("باز و بسته کردن پنل چت (C)")
-                        onClicked: root.toggleChatPanel()
-                    }
-
-                    AppButton {
-                        compact: true
-                        active: root.showSettings
-                        text: root.compactHeader ? "⚙" : qsTr("تنظیمات")
-                        ToolTip.visible: hovered && root.compactHeader
-                        ToolTip.text: qsTr("تنظیمات")
-                        onClicked: root.showSettings = !root.showSettings
-                    }
-
-                    AppButton {
-                        primary: true
-                        compact: true
-                        text: root.compactHeader ? qsTr("📂 ZIP") : qsTr("باز کردن ZIP")
-                        ToolTip.visible: hovered && root.compactHeader
-                        ToolTip.text: qsTr("باز کردن فایل زیپ کلاس")
-                        enabled: !engine.loading
-                        onClicked: zipDialog.open()
-                    }
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: "#1e2636"
-                }
-            }
-
-            DownloadBanner {
-                Layout.fillWidth: true
-                webSession: sessionManager
-                onOpenDownloadedZipRequested: (zipPath) => root.openArchiveSafely(zipPath)
-            }
-        }
+        onRequestOpenZip: zipDialog.open()
+        onRequestOpenSettings: root.showSettings = !root.showSettings
+        onRequestOpenExport: root.showExportDialog = true
+        onRequestToggleLibrary: root.toggleLibraryPanel()
+        onRequestToggleChat: root.toggleChatPanel()
+        onRequestSwitchTab: (tab) => root.currentTab = tab
+        onRequestOpenDownloadedZip: (zipPath) => root.openArchiveSafely(zipPath)
     }
 
     Item {
@@ -551,12 +377,7 @@ ApplicationWindow {
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
                     onToggleFullscreenRequested: root.toggleFullscreen()
-                    onExportRequested: {
-                        if (!videoExporter.exporting) {
-                            videoExporter.resetStatus()
-                        }
-                        root.showExportDialog = true
-                    }
+                    onExportRequested: root.openExportDialog()
                     onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
                     onOpenPdfRequested: {
                         if (engine.whiteboardEngine.pdfLoaded) {
@@ -584,12 +405,21 @@ ApplicationWindow {
                 }
             }
 
-            // Tab 1: Live Classroom & University Portal (QtWebEngine)
-            LiveClassView {
-                id: liveClassView
-                webSession: sessionManager
-                tabActive: root.currentTab === 1
-                onOpenBatchDialogRequested: root.showBatchDownload = true
+            // Tab 1: Live Classroom & Server Portal (QtWebEngine — deferred until first open)
+            Loader {
+                id: liveClassLoader
+                active: root.currentTab === 1 || root.liveTabEverOpened
+                sourceComponent: Component {
+                    LiveClassView {
+                        webSession: sessionManager
+                        webProfile: webProfileHost.profile
+                        tabActive: root.currentTab === 1
+                        initialExternalUrl: root.pendingLiveUrl
+                        onExternalUrlConsumed: root.pendingLiveUrl = ""
+                        onOpenBatchDialogRequested: root.showBatchDownload = true
+                        onToastRequested: (msg, isError) => root.showToast(msg, isError)
+                    }
+                }
             }
         }
 
@@ -621,13 +451,18 @@ ApplicationWindow {
                     onClicked: {}
                 }
 
-                LibraryPanel {
-                    id: overlayLibraryPanel
+                Loader {
+                    id: overlayLibraryLoader
                     anchors.fill: parent
-                    clip: true
-                    libraryModel: libraryStore
-                    onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
-                    onCloseRequested: settingsStore.libraryPanelVisible = false
+                    active: root.overlayDrawerOpen && settingsStore.libraryPanelVisible
+                    sourceComponent: Component {
+                        LibraryPanel {
+                            clip: true
+                            libraryModel: libraryStore
+                            onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
+                            onCloseRequested: settingsStore.libraryPanelVisible = false
+                        }
+                    }
                 }
             }
 
@@ -643,15 +478,20 @@ ApplicationWindow {
                     onClicked: {}
                 }
 
-                ChatPanel {
-                    id: overlayChatPanel
+                Loader {
+                    id: overlayChatLoader
                     anchors.fill: parent
-                    clip: true
-                    chatModel: engine.chatModel
-                    onSeekToRecordingTime: (recordingSec) => {
-                        playerView.seekToSeconds(recordingSec)
+                    active: root.overlayDrawerOpen && settingsStore.chatPanelVisible && !settingsStore.libraryPanelVisible
+                    sourceComponent: Component {
+                        ChatPanel {
+                            clip: true
+                            chatModel: engine.chatModel
+                            onSeekToRecordingTime: (recordingSec) => {
+                                playerView.seekToSeconds(recordingSec)
+                            }
+                            onCloseRequested: settingsStore.chatPanelVisible = false
+                        }
                     }
-                    onCloseRequested: settingsStore.chatPanelVisible = false
                 }
             }
         }
@@ -670,10 +510,7 @@ ApplicationWindow {
                         root.pendingManualPdfCtId = targetCtId
                         pdfDialog.open()
                     }
-                    onOpenLiveLoginRequested: {
-                        root.showMissingPdfPrompt = false
-                        root.currentTab = 1
-                    }
+                    onOpenLiveLoginRequested: root.openPortalForMissingPdf()
                     onClosed: root.showMissingPdfPrompt = false
                 }
             }
@@ -730,11 +567,59 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: toastHideTimer
+        interval: 4200
+        onTriggered: root.toastMessage = ""
+    }
+
+    Connections {
+        target: root.instanceGuard
+        enabled: root.instanceGuard !== null
+        function onExternalUrlReceived(url) {
+            root.handleExternalUrl(url)
+        }
+        function onExternalZipReceived(zipPath) {
+            root.openArchiveSafely(zipPath)
+            root.bringToFront()
+        }
+        function onRaiseWindowRequested() {
+            root.bringToFront()
+        }
+    }
+
+    Rectangle {
+        visible: root.toastMessage !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
+        z: 90
+        radius: 10
+        color: root.toastIsError ? "#3b1116" : "#0b2919"
+        border.width: 1
+        border.color: root.toastIsError ? "#ef4444" : "#22c55e"
+        width: Math.min(root.width - 48, Math.max(220, toastLbl.contentWidth + 36))
+        height: toastLbl.contentHeight + 18
+
+        Label {
+            id: toastLbl
+            anchors.centerIn: parent
+            width: Math.min(root.width - 84, 520)
+            text: root.toastMessage
+            color: root.toastIsError ? "#fecaca" : "#bbf7d0"
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
+
     Component.onCompleted: {
         if (root.singleSidePaneMode && settingsStore.libraryPanelVisible && settingsStore.chatPanelVisible) {
             settingsStore.libraryPanelVisible = false
         }
-        if (root.initialZipPath !== "") {
+        if (root.initialUrl !== "") {
+            root.handleExternalUrl(root.initialUrl)
+        } else if (root.initialZipPath !== "") {
             root.openArchiveSafely(root.initialZipPath)
         }
     }

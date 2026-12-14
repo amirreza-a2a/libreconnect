@@ -59,7 +59,7 @@ void WhiteboardRenderer::drawShapes(QPainter *painter,
                 QPainterPath path;
                 const QPointF first(s.x + s.points[0].x() * s.width, s.y + s.points[0].y() * s.height);
                 path.moveTo(first);
-                for (int i = 1; i < s.points.size(); ++i) {
+                for (qsizetype i = 1; i < s.points.size(); ++i) {
                     const QPointF pt(s.x + s.points[i].x() * s.width, s.y + s.points[i].y() * s.height);
                     path.lineTo(pt);
                 }
@@ -90,6 +90,36 @@ void WhiteboardRenderer::drawShapes(QPainter *painter,
     }
 
     painter->restore();
+}
+
+void WhiteboardRenderer::drawLaserPointer(QPainter *painter,
+                                          const QRectF &stageRect,
+                                          const WhiteboardEngine *engine)
+{
+    if (!engine || !engine->pointerVisible()) {
+        return;
+    }
+    const QPointF pct = engine->pointerPercent();
+    if (pct.x() < 0.0 || pct.x() > 100.0 || pct.y() < 0.0 || pct.y() > 100.0) {
+        return;
+    }
+    const QPointF pos(stageRect.left() + (pct.x() / 100.0) * stageRect.width(),
+                      stageRect.top() + (pct.y() / 100.0) * stageRect.height());
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(QColor(239, 68, 68, 65));
+    painter->drawEllipse(pos, 13.0, 13.0);
+    painter->setBrush(QColor(239, 68, 68, 225));
+    painter->drawEllipse(pos, 5.5, 5.5);
+    painter->setBrush(QColor(255, 255, 255, 230));
+    painter->drawEllipse(pos, 2.0, 2.0);
+}
+
+void WhiteboardRenderer::drawStageFrame(QPainter *painter, const QRectF &stageRect)
+{
+    painter->setClipping(false);
+    painter->setBrush(Qt::NoBrush);
+    painter->setPen(QPen(QColor(QStringLiteral("#30363d")), 1.2));
+    painter->drawRoundedRect(stageRect, 10.0, 10.0);
 }
 
 void WhiteboardRenderer::paintFrame(QPainter *painter,
@@ -169,25 +199,8 @@ void WhiteboardRenderer::paintFrame(QPainter *painter,
             }
         }
 
-        if (engine->pointerVisible()) {
-            const QPointF pct = engine->pointerPercent();
-            if (pct.x() >= 0.0 && pct.x() <= 100.0 && pct.y() >= 0.0 && pct.y() <= 100.0) {
-                const QPointF pos(stageRect.left() + (pct.x() / 100.0) * stageRect.width(),
-                                  stageRect.top() + (pct.y() / 100.0) * stageRect.height());
-                painter->setPen(Qt::NoPen);
-                painter->setBrush(QColor(239, 68, 68, 65));
-                painter->drawEllipse(pos, 13.0, 13.0);
-                painter->setBrush(QColor(239, 68, 68, 225));
-                painter->drawEllipse(pos, 5.5, 5.5);
-                painter->setBrush(QColor(255, 255, 255, 230));
-                painter->drawEllipse(pos, 2.0, 2.0);
-            }
-        }
-
-        painter->setClipping(false);
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(QColor(QStringLiteral("#30363d")), 1.2));
-        painter->drawRoundedRect(stageRect, 10.0, 10.0);
+        drawLaserPointer(painter, stageRect, engine);
+        drawStageFrame(painter, stageRect);
         painter->restore();
         return;
     }
@@ -238,26 +251,8 @@ void WhiteboardRenderer::paintFrame(QPainter *painter,
     }
 
     drawShapes(painter, shapes, stageRect, logicalW, logicalH, hasPdfImage, darkBoard);
-
-    if (engine->pointerVisible()) {
-        const QPointF pct = engine->pointerPercent();
-        if (pct.x() >= 0.0 && pct.x() <= 100.0 && pct.y() >= 0.0 && pct.y() <= 100.0) {
-            const QPointF pos(stageRect.left() + (pct.x() / 100.0) * stageRect.width(),
-                              stageRect.top() + (pct.y() / 100.0) * stageRect.height());
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(239, 68, 68, 65));
-            painter->drawEllipse(pos, 13.0, 13.0);
-            painter->setBrush(QColor(239, 68, 68, 225));
-            painter->drawEllipse(pos, 5.5, 5.5);
-            painter->setBrush(QColor(255, 255, 255, 230));
-            painter->drawEllipse(pos, 2.0, 2.0);
-        }
-    }
-
-    painter->setClipping(false);
-    painter->setBrush(Qt::NoBrush);
-    painter->setPen(QPen(QColor(QStringLiteral("#30363d")), 1.2));
-    painter->drawRoundedRect(stageRect, 10.0, 10.0);
+    drawLaserPointer(painter, stageRect, engine);
+    drawStageFrame(painter, stageRect);
 
     painter->restore();
 }

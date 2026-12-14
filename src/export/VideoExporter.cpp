@@ -1,11 +1,15 @@
 #include "VideoExporter.h"
 
 #include "ChatModel.h"
+#include "FfmpegPlanBuilder.h"
+#include "FfmpegProgressParser.h"
+#include "SrtSubtitleWriter.h"
 #include "TimelineEngine.h"
 #include "TimelineModels.h"
 #include "WhiteboardEngine.h"
 #include "WhiteboardRenderer.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
@@ -16,25 +20,29 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QPainter>
+#include <QPointer>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QTextStream>
 #include <QUrl>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <memory>
+#include <system_error>
 
 namespace {
 
+constexpr qsizetype kMaxStderrTailBytes = 16 * 1024;
+
 struct ExportJob {
     quint64 generation = 0;
+    std::shared_ptr<std::atomic<bool>> cancelToken;
     QString ffmpegExe;
     QString outputPath;
     QString archiveName;
-    QString presetId; // "telegram" | "hd" | "audio"
+    LibreConnect::ExportPreset preset = LibreConnect::ExportPreset::Telegram;
     bool voiceBoost = false;
     bool includeChatSubtitles = false;
     bool darkBoard = false;
@@ -51,105 +59,68 @@ struct ExportJob {
     std::shared_ptr<QTemporaryDir> sourceTempDir; // Keeps extracted FLV/PNG files alive even if user switches ZIP
 };
 
-QString formatSrtTime(double sec)
+void appendBoundedTail(QByteArray &tail, const QByteArray &chunk, qsizetype maxBytes = kMaxStderrTailBytes)
 {
-    const qint64 totalMs = std::max<qint64>(0, static_cast<qint64>(std::llround(sec * 1000.0)));
-    const qint64 ms = totalMs % 1000;
-    const qint64 totalSec = totalMs / 1000;
-    const qint64 s = totalSec % 60;
-    const qint64 m = (totalSec / 60) % 60;
-    const qint64 h = totalSec / 3600;
-    return QStringLiteral("%1:%2:%3,%4")
-        .arg(h, 2, 10, QLatin1Char('0'))
-        .arg(m, 2, 10, QLatin1Char('0'))
-        .arg(s, 2, 10, QLatin1Char('0'))
-        .arg(ms, 3, 10, QLatin1Char('0'));
+    if (chunk.isEmpty() || maxBytes <= 0) {
+        return;
+    }
+    if (chunk.size() >= maxBytes) {
+        tail = chunk.right(maxBytes);
+        return;
+    }
+    tail.append(chunk);
+    if (tail.size() > maxBytes) {
+        tail.remove(0, tail.size() - maxBytes);
+    }
 }
 
-bool writeChatSrt(const QVector<LibreConnect::ChatEntry> &messages,
-                  double totalDuration,
-                  const QString &srtPath)
+void terminateProcessSafely(QProcess &proc)
 {
-    if (messages.isEmpty()) {
-        return false;
+    if (proc.state() == QProcess::NotRunning) {
+        return;
     }
-    QFile f(srtPath);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        return false;
+    proc.closeWriteChannel();
+    proc.terminate();
+    if (!proc.waitForFinished(1500)) {
+        proc.kill();
+        proc.waitForFinished(1500);
     }
-    QTextStream out(&f);
-    out.setEncoding(QStringConverter::Utf8);
-
-    int idx = 0;
-    for (int i = 0; i < messages.size(); ++i) {
-        const auto &msg = messages.at(i);
-        const QString cleanText = msg.text.trimmed();
-        if (cleanText.isEmpty()) {
-            continue;
-        }
-        const double startSec = std::clamp(msg.recordingTimeSec, 0.0, std::max(0.0, totalDuration - 0.5));
-        double endSec = startSec + 5.0;
-        if (i + 1 < messages.size()) {
-            const double nextSec = messages.at(i + 1).recordingTimeSec;
-            if (nextSec > startSec + 1.5) {
-                endSec = std::min(endSec, nextSec - 0.1);
-            }
-        }
-        endSec = std::clamp(endSec, startSec + 1.5, std::max(startSec + 1.5, totalDuration));
-
-        ++idx;
-        out << idx << "\n";
-        out << formatSrtTime(startSec) << " --> " << formatSrtTime(endSec) << "\n";
-        if (!msg.sender.trimmed().isEmpty()) {
-            out << msg.sender.trimmed() << ": " << cleanText << "\n\n";
-        } else {
-            out << cleanText << "\n\n";
-        }
-    }
-    f.close();
-    return idx > 0;
 }
 
-QString buildAudioFilterGraph(int firstAudioInputIdx,
-                              const QVector<LibreConnect::MediaSegment> &audioSegments,
-                              bool voiceBoost)
+class ScopedFfmpegProcess
 {
-    QStringList parts;
-    const int count = audioSegments.size();
+public:
+    ScopedFfmpegProcess() = default;
+    ~ScopedFfmpegProcess() { terminateNow(); }
 
-    if (count == 0) {
-        parts << QStringLiteral("anullsrc=channel_layout=mono:sample_rate=44100[amixed]");
-    } else if (count == 1) {
-        const qint64 delayMs = std::max<qint64>(0, static_cast<qint64>(std::llround(audioSegments.at(0).recordingOffsetSec * 1000.0)));
-        if (delayMs > 0) {
-            parts << QStringLiteral("[%1:a]aresample=44100:async=1,adelay=delays=%2:all=1[amixed]").arg(firstAudioInputIdx).arg(delayMs);
-        } else {
-            parts << QStringLiteral("[%1:a]aresample=44100:async=1[amixed]").arg(firstAudioInputIdx);
-        }
-    } else {
-        QString mixInputs;
-        for (int i = 0; i < count; ++i) {
-            const int inIdx = firstAudioInputIdx + i;
-            const qint64 delayMs = std::max<qint64>(0, static_cast<qint64>(std::llround(audioSegments.at(i).recordingOffsetSec * 1000.0)));
-            if (delayMs > 0) {
-                parts << QStringLiteral("[%1:a]aresample=44100:async=1,adelay=delays=%2:all=1[a%3]").arg(inIdx).arg(delayMs).arg(i);
-            } else {
-                parts << QStringLiteral("[%1:a]aresample=44100:async=1[a%2]").arg(inIdx).arg(i);
-            }
-            mixInputs += QStringLiteral("[a%1]").arg(i);
-        }
-        parts << QStringLiteral("%1amix=inputs=%2:duration=longest:dropout_transition=0:normalize=0[amixed]")
-                     .arg(mixInputs)
-                     .arg(count);
+    ScopedFfmpegProcess(const ScopedFfmpegProcess &) = delete;
+    ScopedFfmpegProcess &operator=(const ScopedFfmpegProcess &) = delete;
+
+    QProcess &process() { return m_process; }
+    void terminateNow() { terminateProcessSafely(m_process); }
+
+private:
+    QProcess m_process;
+};
+
+bool atomicReplaceFile(const QString &sourcePath, const QString &destPath, QString &errorOut)
+{
+    std::error_code ec;
+#ifdef Q_OS_WIN
+    const std::filesystem::path src(sourcePath.toStdWString());
+    const std::filesystem::path dst(destPath.toStdWString());
+#else
+    const QByteArray srcEncoded = QFile::encodeName(sourcePath);
+    const QByteArray dstEncoded = QFile::encodeName(destPath);
+    const std::filesystem::path src(srcEncoded.constData());
+    const std::filesystem::path dst(dstEncoded.constData());
+#endif
+    std::filesystem::rename(src, dst, ec);
+    if (ec) {
+        errorOut = QString::fromLocal8Bit(ec.message().c_str());
+        return false;
     }
-
-    if (voiceBoost && count > 0) {
-        parts << QStringLiteral("[amixed]highpass=f=80,dynaudnorm=f=150:g=15:p=0.9[aout]");
-    } else {
-        parts << QStringLiteral("[amixed]anull[aout]");
-    }
-
-    return parts.join(QLatin1Char(';'));
+    return true;
 }
 
 void paintAudioOnlyTitleCard(QImage &img, const QString &archiveName, double totalDuration)
@@ -187,19 +158,6 @@ void paintAudioOnlyTitleCard(QImage &img, const QString &archiveName, double tot
                QStringLiteral("LibreConnect  •  %1").arg(durStr));
 }
 
-void terminateProcessSafely(QProcess &proc)
-{
-    if (proc.state() == QProcess::NotRunning) {
-        return;
-    }
-    proc.closeWriteChannel();
-    proc.terminate();
-    if (!proc.waitForFinished(1500)) {
-        proc.kill();
-        proc.waitForFinished(1500);
-    }
-}
-
 } // namespace
 
 VideoExporter::VideoExporter(QObject *parent)
@@ -210,7 +168,8 @@ VideoExporter::VideoExporter(QObject *parent)
 
 VideoExporter::~VideoExporter()
 {
-    cancelExport();
+    m_alive->store(false, std::memory_order_release);
+    cancelExportInternal(false);
     if (m_worker) {
         m_worker->wait(5000);
         m_worker = nullptr;
@@ -295,8 +254,8 @@ QString VideoExporter::suggestOutputPath(TimelineEngine *engine,
         }
     }
 
-    const QString ext = (presetId == QLatin1String("audio")) ? QStringLiteral(".m4a") : QStringLiteral(".mp4");
-    return QDir::cleanPath(QDir(dirPath).filePath(baseName + ext));
+    const LibreConnect::PresetSpec spec = LibreConnect::presetSpec(LibreConnect::parseExportPreset(presetId));
+    return QDir::cleanPath(QDir(dirPath).filePath(baseName + spec.extension));
 }
 
 QString VideoExporter::urlToLocalPath(const QString &pathOrUrl) const
@@ -326,10 +285,19 @@ void VideoExporter::resetStatus()
 
 void VideoExporter::cancelExport()
 {
-    m_cancelRequested.store(true);
+    cancelExportInternal(true);
+}
+
+void VideoExporter::cancelExportInternal(bool emitSignals)
+{
+    if (m_cancelToken) {
+        m_cancelToken->store(true, std::memory_order_relaxed);
+    }
     if (m_exporting) {
         m_stageText = tr("در حال لغو خروجی...");
-        emit progressChanged();
+        if (emitSignals) {
+            emit progressChanged();
+        }
     }
 }
 
@@ -381,10 +349,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
         return;
     }
 
-    QString outPath = outputPathOrUrl.trimmed();
-    if (outPath.startsWith(QStringLiteral("file://"))) {
-        outPath = QUrl(outPath).toLocalFile();
-    }
+    QString outPath = urlToLocalPath(outputPathOrUrl);
     if (outPath.isEmpty()) {
         m_errorMessage = tr("مسیر ذخیرهٔ فایل خروجی مشخص نشده است.");
         emit stateChanged();
@@ -392,36 +357,48 @@ void VideoExporter::startExport(TimelineEngine *engine,
         return;
     }
 
-    const QString requiredExt = (presetId == QLatin1String("audio")) ? QStringLiteral(".m4a") : QStringLiteral(".mp4");
-    if (!outPath.endsWith(requiredExt, Qt::CaseInsensitive)) {
-        outPath += requiredExt;
+    const LibreConnect::ExportPreset preset = LibreConnect::parseExportPreset(presetId);
+    const LibreConnect::PresetSpec spec = LibreConnect::presetSpec(preset);
+    if (!outPath.endsWith(spec.extension, Qt::CaseInsensitive)) {
+        outPath += spec.extension;
     }
     outPath = QDir::cleanPath(outPath);
 
-    QDir().mkpath(QFileInfo(outPath).absolutePath());
+    const QString outDir = QFileInfo(outPath).absolutePath();
+    if (outDir.isEmpty() || !QDir().mkpath(outDir)) {
+        m_errorMessage = tr("ساخت پوشهٔ ذخیرهٔ فایل خروجی ممکن نشد: %1").arg(outDir);
+        emit stateChanged();
+        emit exportFailed(m_errorMessage);
+        return;
+    }
 
+    WhiteboardEngine *wbEngine = engine->whiteboardEngine();
+    ChatModel *chatModel = engine->chatModel();
+
+    auto cancelToken = std::make_shared<std::atomic<bool>>(false);
     auto job = std::make_shared<ExportJob>();
     job->generation = ++m_jobGeneration;
+    job->cancelToken = cancelToken;
     job->ffmpegExe = m_ffmpegExecutable;
     job->outputPath = outPath;
     job->archiveName = engine->archiveName();
-    job->presetId = presetId;
+    job->preset = preset;
     job->voiceBoost = voiceBoost;
-    job->includeChatSubtitles = includeChatSubtitles && (presetId != QLatin1String("audio"));
+    job->includeChatSubtitles = includeChatSubtitles && (preset != LibreConnect::ExportPreset::Audio);
     job->darkBoard = darkBoard;
     job->followPdfZoom = followPdfZoom;
     job->totalDuration = std::max(1.0, engine->totalDuration());
     job->hasScreenshare = engine->hasScreenshare();
-    job->hasWhiteboard = engine->whiteboardEngine()->hasContent();
+    job->hasWhiteboard = wbEngine && wbEngine->hasContent();
     job->audioSegments = engine->audioSegments();
     job->videoSegments = engine->videoSegments();
-    job->chatMessages = engine->chatModel()->messages();
-    if (!job->hasScreenshare && job->hasWhiteboard && presetId != QLatin1String("audio")) {
-        job->wbSnapshot = engine->whiteboardEngine()->createExportSnapshot();
+    job->chatMessages = chatModel ? chatModel->messages() : QVector<LibreConnect::ChatEntry>{};
+    if (!job->hasScreenshare && job->hasWhiteboard && preset != LibreConnect::ExportPreset::Audio && wbEngine) {
+        job->wbSnapshot = wbEngine->createExportSnapshot();
     }
     job->sourceTempDir = engine->tempDirHandle();
 
-    m_cancelRequested.store(false);
+    m_cancelToken = cancelToken;
     m_exporting = true;
     m_completed = false;
     m_progress = 0.0;
@@ -434,270 +411,151 @@ void VideoExporter::startExport(TimelineEngine *engine,
     emit stateChanged();
     emit progressChanged();
 
-    auto postProgress = [this, gen = job->generation](double prog, const QString &stage, const QString &speed, const QString &eta) {
-        QMetaObject::invokeMethod(
-            this,
-            [this, gen, prog, stage, speed, eta]() {
-                if (m_jobGeneration != gen || !m_exporting) {
-                    return;
-                }
-                m_progress = std::clamp(prog, 0.0, 1.0);
-                m_stageText = stage;
-                m_speedText = speed;
-                m_etaText = eta;
-                emit progressChanged();
-            },
-            Qt::QueuedConnection);
+    const QPointer<VideoExporter> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    auto postProgress = [self, alive, gen = job->generation](double prog,
+                                                             const QString &stage,
+                                                             const QString &speed,
+                                                             const QString &eta) {
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen, prog, stage, speed, eta]() {
+                    if (!alive->load(std::memory_order_acquire) || !self || self->m_jobGeneration != gen || !self->m_exporting) {
+                        return;
+                    }
+                    self->m_progress = std::clamp(prog, 0.0, 1.0);
+                    self->m_stageText = stage;
+                    self->m_speedText = speed;
+                    self->m_etaText = eta;
+                    emit self->progressChanged();
+                },
+                Qt::QueuedConnection);
+        }
     };
 
-    QThread *worker = QThread::create([this, job, postProgress]() {
+    QThread *worker = QThread::create([self, alive, job, postProgress]() {
         bool ok = false;
         bool cancelled = false;
         QString errMsg;
         qint64 finalBytes = 0;
 
+        const auto isCancelled = [&job]() -> bool {
+            return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
+        };
+
         QTemporaryDir workTemp;
         QString srtPath;
-        bool hasSrt = false;
         if (job->includeChatSubtitles && !job->chatMessages.isEmpty() && workTemp.isValid()) {
-            srtPath = QDir(workTemp.path()).filePath(QStringLiteral("chat.srt"));
-            hasSrt = writeChatSrt(job->chatMessages, job->totalDuration, srtPath);
+            const QString candidateSrt = QDir(workTemp.path()).filePath(QStringLiteral("chat.srt"));
+            if (LibreConnect::writeChatSrtFile(job->chatMessages, job->totalDuration, candidateSrt)) {
+                srtPath = candidateSrt;
+            }
         }
 
-        const bool isAudioOnly = (job->presetId == QLatin1String("audio"));
-        const bool isHd = (job->presetId == QLatin1String("hd"));
-        const int outW = isHd ? 1920 : 1280;
-        const int outH = isHd ? 1080 : 720;
-        const int crf = isHd ? 23 : 27;
-        const QString audioBitrate = isHd ? QStringLiteral("96k") : QStringLiteral("64k");
-        const QString audioChannels = isHd ? QStringLiteral("2") : QStringLiteral("1");
+        const QString stagedPath = job->outputPath + QStringLiteral(".libreconnect.part");
+        QFile::remove(stagedPath);
+
+        LibreConnect::ExportPlanInput planInput;
+        planInput.preset = job->preset;
+        planInput.hasScreenshare = job->hasScreenshare;
+        planInput.voiceBoost = job->voiceBoost;
+        planInput.totalDuration = job->totalDuration;
+        planInput.audioSegments = job->audioSegments;
+        planInput.videoSegments = job->videoSegments;
+        planInput.srtPath = srtPath;
+        planInput.outputPath = stagedPath;
+
+        const LibreConnect::FfmpegPlan plan = LibreConnect::buildFfmpegPlan(planInput);
 
         QElapsedTimer wallClock;
         wallClock.start();
 
-        // Remove any previous output file before starting
-        QFile::remove(job->outputPath);
+        QByteArray stderrTail;
 
-        if (isAudioOnly || job->hasScreenshare) {
-            // === PIPELINE 1 (Audio-Only M4A) & PIPELINE 2 (Pure FFmpeg Screenshare MP4) ===
-            const int fps = isHd ? 20 : 15;
-            QStringList args;
-            args << QStringLiteral("-y")
-                 << QStringLiteral("-hide_banner")
-                 << QStringLiteral("-loglevel") << QStringLiteral("error")
-                 << QStringLiteral("-progress") << QStringLiteral("pipe:1")
-                 << QStringLiteral("-nostats");
-
-            int nextInputIdx = 0;
-            const int firstVideoIdx = nextInputIdx;
-            if (!isAudioOnly) {
-                for (const auto &v : job->videoSegments) {
-                    args << QStringLiteral("-i") << v.filePath;
-                    ++nextInputIdx;
-                }
-            }
-            const int firstAudioIdx = nextInputIdx;
-            for (const auto &a : job->audioSegments) {
-                args << QStringLiteral("-i") << a.filePath;
-                ++nextInputIdx;
-            }
-            int srtInputIdx = -1;
-            if (hasSrt) {
-                srtInputIdx = nextInputIdx;
-                args << QStringLiteral("-sub_charenc") << QStringLiteral("UTF-8")
-                     << QStringLiteral("-i") << srtPath;
-                ++nextInputIdx;
-            }
-
-            QStringList filterParts;
-            QString videoOutLabel;
-            if (!isAudioOnly) {
-                const QString durStr = QString::number(job->totalDuration, 'f', 3);
-                filterParts << QStringLiteral("color=c=#0b0e14:s=%1x%2:r=%3:d=%4[base0]")
-                                   .arg(outW)
-                                   .arg(outH)
-                                   .arg(fps)
-                                   .arg(durStr);
-
-                for (int k = 0; k < job->videoSegments.size(); ++k) {
-                    const auto &v = job->videoSegments.at(k);
-                    const QString offStr = QString::number(std::max(0.0, v.recordingOffsetSec), 'f', 3);
-                    const QString endStr = QString::number(std::max(v.recordingOffsetSec + 0.1, v.endSec()), 'f', 3);
-                    filterParts << QStringLiteral("[%1:v]scale=%2:%3:force_original_aspect_ratio=decrease,"
-                                                  "pad=%2:%3:(ow-iw)/2:(oh-ih)/2:color=#0b0e14,"
-                                                  "fps=%4,setpts=PTS-STARTPTS+%5/TB[v%6]")
-                                       .arg(firstVideoIdx + k)
-                                       .arg(outW)
-                                       .arg(outH)
-                                       .arg(fps)
-                                       .arg(offStr)
-                                       .arg(k);
-                    filterParts << QStringLiteral("[base%1][v%2]overlay=eof_action=pass:enable='between(t,%3,%4)'[base%5]")
-                                       .arg(k)
-                                       .arg(k)
-                                       .arg(offStr)
-                                       .arg(endStr)
-                                       .arg(k + 1);
-                }
-                videoOutLabel = QStringLiteral("[base%1]").arg(job->videoSegments.size());
-            }
-
-            filterParts << buildAudioFilterGraph(firstAudioIdx, job->audioSegments, job->voiceBoost);
-            args << QStringLiteral("-filter_complex") << filterParts.join(QLatin1Char(';'));
-
-            if (!isAudioOnly) {
-                args << QStringLiteral("-map") << videoOutLabel
-                     << QStringLiteral("-c:v") << QStringLiteral("libx264")
-                     << QStringLiteral("-preset") << QStringLiteral("veryfast")
-                     << QStringLiteral("-tune") << QStringLiteral("stillimage")
-                     << QStringLiteral("-crf") << QString::number(crf)
-                     << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
-            }
-
-            args << QStringLiteral("-map") << QStringLiteral("[aout]")
-                 << QStringLiteral("-c:a") << QStringLiteral("aac")
-                 << QStringLiteral("-b:a") << audioBitrate
-                 << QStringLiteral("-ac") << audioChannels
-                 << QStringLiteral("-ar") << QStringLiteral("44100");
-
-            if (hasSrt && srtInputIdx >= 0) {
-                args << QStringLiteral("-map") << QStringLiteral("%1:0").arg(srtInputIdx)
-                     << QStringLiteral("-c:s") << QStringLiteral("mov_text")
-                     << QStringLiteral("-metadata:s:s:0") << QStringLiteral("language=fas")
-                     << QStringLiteral("-metadata:s:s:0") << QStringLiteral("title=Chat");
-            }
-
-            args << QStringLiteral("-t") << QString::number(job->totalDuration, 'f', 3)
-                 << QStringLiteral("-movflags") << QStringLiteral("+faststart")
-                 << job->outputPath;
-
+        if (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly
+            || plan.pipeline == LibreConnect::ExportPipelineKind::Screenshare) {
+            const bool isAudioOnly = (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly);
             postProgress(0.02,
-                         isAudioOnly ? tr("در حال میکس و ساخت فایل صوتی...") : tr("در حال رندر ویدیوی اسکرین‌شیر با FFmpeg..."),
+                         isAudioOnly
+                             ? VideoExporter::tr("در حال میکس و ساخت فایل صوتی...")
+                             : VideoExporter::tr("در حال رندر ویدیوی اسکرین‌شیر با FFmpeg..."),
                          QString(),
                          QString());
 
-            QProcess proc;
-            proc.start(job->ffmpegExe, args);
+            ScopedFfmpegProcess scopedProc;
+            QProcess &proc = scopedProc.process();
+            proc.start(job->ffmpegExe, plan.arguments);
             if (!proc.waitForStarted(8000)) {
-                errMsg = tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
+                errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
             } else {
-                QByteArray lineBuf;
-                QString curSpeed;
-                double curOutSec = 0.0;
+                LibreConnect::FfmpegProgressParser progressParser;
                 QElapsedTimer uiThrottle;
                 uiThrottle.start();
 
                 while (proc.state() != QProcess::NotRunning) {
-                    if (m_cancelRequested.load()) {
+                    if (isCancelled()) {
                         cancelled = true;
-                        terminateProcessSafely(proc);
+                        scopedProc.terminateNow();
                         break;
                     }
                     proc.waitForReadyRead(150);
-                    lineBuf += proc.readAllStandardOutput();
-                    int nl = -1;
-                    while ((nl = lineBuf.indexOf('\n')) >= 0) {
-                        const QString line = QString::fromUtf8(lineBuf.left(nl)).trimmed();
-                        lineBuf.remove(0, nl + 1);
-                        if (line.startsWith(QStringLiteral("out_time_us="))) {
-                            const qint64 us = line.mid(12).toLongLong();
-                            if (us > 0) {
-                                curOutSec = static_cast<double>(us) / 1000000.0;
-                            }
-                        } else if (line.startsWith(QStringLiteral("speed="))) {
-                            const QString sp = line.mid(6).trimmed();
-                            if (sp != QLatin1String("N/A") && !sp.isEmpty()) {
-                                curSpeed = QStringLiteral("\u2066%1\u2069").arg(sp);
-                            }
-                        }
-                    }
+                    progressParser.feed(proc.readAllStandardOutput());
+                    appendBoundedTail(stderrTail, proc.readAllStandardError());
 
-                    if (uiThrottle.elapsed() >= 220 && curOutSec > 0.0) {
+                    if (uiThrottle.elapsed() >= 220 && progressParser.outTimeSec() > 0.0) {
                         uiThrottle.restart();
-                        const double frac = std::clamp(curOutSec / job->totalDuration, 0.02, 0.98);
-                        const double elapsedSec = std::max(0.1, static_cast<double>(wallClock.elapsed()) / 1000.0);
-                        const double rate = curOutSec / elapsedSec;
-                        const double remainSec = (rate > 0.05) ? std::max(0.0, (job->totalDuration - curOutSec) / rate) : 0.0;
-                        postProgress(frac,
-                                     isAudioOnly ? tr("در حال خروجی صدا...") : tr("در حال رندر ویدیو..."),
-                                     curSpeed,
-                                     remainSec > 0.5 ? formatDurationCompact(remainSec) : QString());
+                        const double elapsedSec = static_cast<double>(wallClock.elapsed()) / 1000.0;
+                        const LibreConnect::ProgressEstimate est = LibreConnect::computeProgress(
+                            progressParser.outTimeSec(),
+                            job->totalDuration,
+                            elapsedSec,
+                            0.02,
+                            0.98);
+                        postProgress(est.fraction,
+                                     isAudioOnly
+                                         ? VideoExporter::tr("در حال خروجی صدا...")
+                                         : VideoExporter::tr("در حال رندر ویدیو..."),
+                                     progressParser.speedText(),
+                                     est.hasEta ? VideoExporter::formatDurationCompact(est.remainingSec) : QString());
                     }
                 }
 
                 if (!cancelled) {
                     proc.waitForFinished(5000);
+                    progressParser.feed(proc.readAllStandardOutput());
+                    appendBoundedTail(stderrTail, proc.readAllStandardError());
                     if (proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
                         ok = true;
                     } else {
-                        const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+                        const QString stderrStr = QString::fromUtf8(stderrTail).trimmed();
                         errMsg = stderrStr.isEmpty()
-                                     ? tr("خروجی FFmpeg با کد خطای %1 متوقف شد.").arg(proc.exitCode())
-                                     : tr("خطای FFmpeg: %1").arg(stderrStr.left(240));
+                                     ? VideoExporter::tr("خروجی FFmpeg با کد خطای %1 متوقف شد.").arg(proc.exitCode())
+                                     : VideoExporter::tr("خطای FFmpeg: %1").arg(stderrStr.right(240));
                     }
                 }
             }
         } else {
-            // === PIPELINE 3: Hybrid Offscreen Qt Whiteboard/PDF (or Audio Title Card) -> FFmpeg Raw Pipe ===
-            const int fps = isHd ? 15 : 10;
+            // Hybrid Offscreen Qt Whiteboard/PDF (or Audio Title Card) -> FFmpeg Raw Pipe
+            const int outW = plan.spec.width;
+            const int outH = plan.spec.height;
+            const int fps = std::max(1, plan.fps);
             const qint64 totalFrames = std::max<qint64>(1, static_cast<qint64>(std::ceil(job->totalDuration * fps)));
 
-            QStringList args;
-            args << QStringLiteral("-y")
-                 << QStringLiteral("-hide_banner")
-                 << QStringLiteral("-loglevel") << QStringLiteral("error")
-                 << QStringLiteral("-f") << QStringLiteral("rawvideo")
-                 << QStringLiteral("-pix_fmt") << QStringLiteral("bgra")
-                 << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(outW).arg(outH)
-                 << QStringLiteral("-r") << QString::number(fps)
-                 << QStringLiteral("-i") << QStringLiteral("pipe:0");
+            postProgress(0.01,
+                         VideoExporter::tr("در حال راه‌اندازی موتور رندر وایت‌برد و PDF..."),
+                         QString(),
+                         QString());
 
-            const int firstAudioIdx = 1;
-            int nextInputIdx = 1;
-            for (const auto &a : job->audioSegments) {
-                args << QStringLiteral("-i") << a.filePath;
-                ++nextInputIdx;
-            }
-            int srtInputIdx = -1;
-            if (hasSrt) {
-                srtInputIdx = nextInputIdx;
-                args << QStringLiteral("-sub_charenc") << QStringLiteral("UTF-8")
-                     << QStringLiteral("-i") << srtPath;
-                ++nextInputIdx;
-            }
-
-            args << QStringLiteral("-filter_complex")
-                 << buildAudioFilterGraph(firstAudioIdx, job->audioSegments, job->voiceBoost);
-
-            args << QStringLiteral("-map") << QStringLiteral("0:v")
-                 << QStringLiteral("-c:v") << QStringLiteral("libx264")
-                 << QStringLiteral("-preset") << QStringLiteral("veryfast")
-                 << QStringLiteral("-tune") << QStringLiteral("stillimage")
-                 << QStringLiteral("-crf") << QString::number(crf)
-                 << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p")
-                 << QStringLiteral("-map") << QStringLiteral("[aout]")
-                 << QStringLiteral("-c:a") << QStringLiteral("aac")
-                 << QStringLiteral("-b:a") << audioBitrate
-                 << QStringLiteral("-ac") << audioChannels
-                 << QStringLiteral("-ar") << QStringLiteral("44100");
-
-            if (hasSrt && srtInputIdx >= 0) {
-                args << QStringLiteral("-map") << QStringLiteral("%1:0").arg(srtInputIdx)
-                     << QStringLiteral("-c:s") << QStringLiteral("mov_text")
-                     << QStringLiteral("-metadata:s:s:0") << QStringLiteral("language=fas")
-                     << QStringLiteral("-metadata:s:s:0") << QStringLiteral("title=Chat");
-            }
-
-            args << QStringLiteral("-t") << QString::number(job->totalDuration, 'f', 3)
-                 << QStringLiteral("-movflags") << QStringLiteral("+faststart")
-                 << job->outputPath;
-
-            postProgress(0.01, tr("در حال راه‌اندازی موتور رندر وایت‌برد و PDF..."), QString(), QString());
-
-            QProcess proc;
-            proc.start(job->ffmpegExe, args);
+            ScopedFfmpegProcess scopedProc;
+            QProcess &proc = scopedProc.process();
+            proc.start(job->ffmpegExe, plan.arguments);
             if (!proc.waitForStarted(8000)) {
-                errMsg = tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
+                errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
             } else {
                 WhiteboardEngine localWb;
                 if (job->hasWhiteboard) {
@@ -717,11 +575,12 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 bool writeFailed = false;
 
                 for (qint64 f = 0; f < totalFrames; ++f) {
-                    if (m_cancelRequested.load()) {
+                    if (isCancelled()) {
                         cancelled = true;
-                        terminateProcessSafely(proc);
+                        scopedProc.terminateNow();
                         break;
                     }
+                    appendBoundedTail(stderrTail, proc.readAllStandardError());
                     if (proc.state() != QProcess::Running) {
                         writeFailed = true;
                         break;
@@ -734,7 +593,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                             lastAppliedIdx = localWb.appliedIndex();
                             QPainter painter(&frameImg);
                             WhiteboardRenderer::paintFrame(&painter,
-                                                           QRectF(0.0, 0.0, outW, outH),
+                                                           QRectF(0.0, 0.0, static_cast<double>(outW), static_cast<double>(outH)),
                                                            &localWb,
                                                            job->darkBoard,
                                                            job->followPdfZoom);
@@ -744,24 +603,34 @@ void VideoExporter::startExport(TimelineEngine *engine,
                     const char *rawPtr = reinterpret_cast<const char *>(frameImg.constBits());
                     qint64 writtenTotal = 0;
                     while (writtenTotal < frameBytes) {
-                        if (m_cancelRequested.load()) {
+                        if (isCancelled()) {
                             cancelled = true;
-                            terminateProcessSafely(proc);
+                            scopedProc.terminateNow();
                             break;
                         }
+                        appendBoundedTail(stderrTail, proc.readAllStandardError());
                         const qint64 chunk = proc.write(rawPtr + writtenTotal, frameBytes - writtenTotal);
                         if (chunk < 0) {
                             writeFailed = true;
                             break;
                         }
                         writtenTotal += chunk;
-                        if (proc.bytesToWrite() > frameBytes * 2) {
-                            if (!proc.waitForBytesWritten(10000)) {
-                                if (proc.state() != QProcess::Running) {
-                                    writeFailed = true;
-                                    break;
-                                }
+
+                        while (proc.bytesToWrite() > frameBytes * 2) {
+                            if (isCancelled()) {
+                                cancelled = true;
+                                scopedProc.terminateNow();
+                                break;
                             }
+                            appendBoundedTail(stderrTail, proc.readAllStandardError());
+                            proc.waitForBytesWritten(200);
+                            if (proc.state() != QProcess::Running) {
+                                writeFailed = true;
+                                break;
+                            }
+                        }
+                        if (cancelled || writeFailed) {
+                            break;
                         }
                     }
                     if (cancelled || writeFailed) {
@@ -770,39 +639,48 @@ void VideoExporter::startExport(TimelineEngine *engine,
 
                     if (uiThrottle.elapsed() >= 240) {
                         uiThrottle.restart();
-                        const double frac = std::clamp(static_cast<double>(f + 1) / static_cast<double>(totalFrames), 0.01, 0.96);
-                        const double elapsedSec = std::max(0.1, static_cast<double>(wallClock.elapsed()) / 1000.0);
-                        const double rate = t / elapsedSec;
-                        const double remainSec = (rate > 0.05) ? std::max(0.0, (job->totalDuration - t) / rate) : 0.0;
-                        const QString spStr = rate > 0.05
-                                                  ? QStringLiteral("\u2066%1x\u2069").arg(QString::number(rate, 'f', 1))
+                        const double curSec = static_cast<double>(f + 1) / static_cast<double>(fps);
+                        const double elapsedSec = static_cast<double>(wallClock.elapsed()) / 1000.0;
+                        const LibreConnect::ProgressEstimate est = LibreConnect::computeProgress(
+                            curSec,
+                            job->totalDuration,
+                            elapsedSec,
+                            0.01,
+                            0.96);
+                        const QString spStr = est.rate > 0.05
+                                                  ? QStringLiteral("\u2066%1x\u2069").arg(QString::number(est.rate, 'f', 1))
                                                   : QString();
-                        postProgress(frac,
-                                     tr("در حال رندر فریم‌های تخته و PDF..."),
+                        postProgress(est.fraction,
+                                     VideoExporter::tr("در حال رندر فریم‌های تخته و PDF..."),
                                      spStr,
-                                     remainSec > 0.5 ? formatDurationCompact(remainSec) : QString());
+                                     est.hasEta ? VideoExporter::formatDurationCompact(est.remainingSec) : QString());
                     }
                 }
 
                 if (!cancelled) {
-                    postProgress(0.97, tr("در حال نهایی‌سازی فایل MP4 (FastStart)..."), QString(), QString());
+                    postProgress(0.97,
+                                 VideoExporter::tr("در حال نهایی‌سازی فایل MP4 (FastStart)..."),
+                                 QString(),
+                                 QString());
                     proc.closeWriteChannel();
                     while (proc.state() != QProcess::NotRunning) {
-                        if (m_cancelRequested.load()) {
+                        if (isCancelled()) {
                             cancelled = true;
-                            terminateProcessSafely(proc);
+                            scopedProc.terminateNow();
                             break;
                         }
+                        appendBoundedTail(stderrTail, proc.readAllStandardError());
                         proc.waitForFinished(250);
                     }
+                    appendBoundedTail(stderrTail, proc.readAllStandardError());
                     if (!cancelled) {
                         if (!writeFailed && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
                             ok = true;
                         } else {
-                            const QString stderrStr = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+                            const QString stderrStr = QString::fromUtf8(stderrTail).trimmed();
                             errMsg = stderrStr.isEmpty()
-                                         ? tr("رندر ویدیو با خطای FFmpeg (کد %1) متوقف شد.").arg(proc.exitCode())
-                                         : tr("خطای FFmpeg: %1").arg(stderrStr.left(240));
+                                         ? VideoExporter::tr("رندر ویدیو با خطای FFmpeg (کد %1) متوقف شد.").arg(proc.exitCode())
+                                         : VideoExporter::tr("خطای FFmpeg: %1").arg(stderrStr.right(240));
                         }
                     }
                 }
@@ -810,64 +688,74 @@ void VideoExporter::startExport(TimelineEngine *engine,
         }
 
         if (ok) {
-            const QFileInfo outFi(job->outputPath);
-            if (outFi.exists() && outFi.size() > 1024) {
-                finalBytes = outFi.size();
+            const QFileInfo stagedFi(stagedPath);
+            if (stagedFi.exists() && stagedFi.size() > 1024) {
+                QString renameErr;
+                if (atomicReplaceFile(stagedPath, job->outputPath, renameErr)) {
+                    finalBytes = stagedFi.size();
+                } else {
+                    ok = false;
+                    errMsg = VideoExporter::tr("انتقال فایل نهایی خروجی ممکن نشد: %1").arg(renameErr);
+                }
             } else {
                 ok = false;
-                errMsg = tr("فایل خروجی ساخته نشد یا حجم آن معتبر نیست.");
+                errMsg = VideoExporter::tr("فایل خروجی ساخته نشد یا حجم آن معتبر نیست.");
             }
         }
 
         if (!ok) {
-            QFile::remove(job->outputPath);
+            QFile::remove(stagedPath);
         }
 
-        QMetaObject::invokeMethod(
-            this,
-            [this, gen = job->generation, ok, cancelled, errMsg, finalBytes, outPath = job->outputPath]() {
-                if (m_jobGeneration != gen) {
-                    return;
-                }
-                m_exporting = false;
-                if (ok) {
-                    m_completed = true;
-                    m_progress = 1.0;
-                    m_stageText = tr("خروجی با موفقیت ساخته شد!");
-                    m_speedText.clear();
-                    m_etaText.clear();
-                    m_outputSizeText = formatBytes(finalBytes);
-                    m_errorMessage.clear();
-                    emit progressChanged();
-                    emit stateChanged();
-                    emit exportCompleted(outPath);
-                } else if (cancelled) {
-                    m_completed = false;
-                    m_progress = 0.0;
-                    m_stageText = tr("خروجی توسط شما لغو شد.");
-                    m_speedText.clear();
-                    m_etaText.clear();
-                    m_errorMessage.clear();
-                    emit progressChanged();
-                    emit stateChanged();
-                } else {
-                    m_completed = false;
-                    m_errorMessage = errMsg;
-                    m_stageText.clear();
-                    m_speedText.clear();
-                    m_etaText.clear();
-                    emit progressChanged();
-                    emit stateChanged();
-                    emit exportFailed(errMsg);
-                }
-            },
-            Qt::QueuedConnection);
+        if (alive->load(std::memory_order_acquire)) {
+            if (QCoreApplication *app = QCoreApplication::instance()) {
+                QMetaObject::invokeMethod(
+                    app,
+                    [self, alive, gen = job->generation, ok, cancelled, errMsg, finalBytes, outPath = job->outputPath]() {
+                        if (!alive->load(std::memory_order_acquire) || !self || self->m_jobGeneration != gen) {
+                            return;
+                        }
+                        self->m_exporting = false;
+                        if (ok) {
+                            self->m_completed = true;
+                            self->m_progress = 1.0;
+                            self->m_stageText = VideoExporter::tr("خروجی با موفقیت ساخته شد!");
+                            self->m_speedText.clear();
+                            self->m_etaText.clear();
+                            self->m_outputSizeText = VideoExporter::formatBytes(finalBytes);
+                            self->m_errorMessage.clear();
+                            emit self->progressChanged();
+                            emit self->stateChanged();
+                            emit self->exportCompleted(outPath);
+                        } else if (cancelled) {
+                            self->m_completed = false;
+                            self->m_progress = 0.0;
+                            self->m_stageText = VideoExporter::tr("خروجی توسط شما لغو شد.");
+                            self->m_speedText.clear();
+                            self->m_etaText.clear();
+                            self->m_errorMessage.clear();
+                            emit self->progressChanged();
+                            emit self->stateChanged();
+                        } else {
+                            self->m_completed = false;
+                            self->m_errorMessage = errMsg;
+                            self->m_stageText.clear();
+                            self->m_speedText.clear();
+                            self->m_etaText.clear();
+                            emit self->progressChanged();
+                            emit self->stateChanged();
+                            emit self->exportFailed(errMsg);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            }
+        }
     });
 
     m_worker = worker;
-    connect(worker, &QThread::finished, this, [this, worker]() {
-        if (m_worker == worker) {
-            m_worker = nullptr;
+    connect(worker, &QThread::finished, this, [self, worker]() {
+        if (self && self->m_worker == worker) {
+            self->m_worker = nullptr;
         }
         worker->deleteLater();
     });

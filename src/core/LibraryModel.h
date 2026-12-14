@@ -63,7 +63,7 @@ public:
     void setSearchQuery(const QString &query);
 
     QStringList courseNames() const { return m_courseNames; }
-    int totalCount() const { return m_allEntries.size(); }
+    int totalCount() const { return static_cast<int>(m_allEntries.size()); }
     bool hasPreviousSession() const { return !adjacentSessionPath(-1).isEmpty(); }
     bool hasNextSession() const { return !adjacentSessionPath(1).isEmpty(); }
 
@@ -83,7 +83,6 @@ private:
     static QString allCoursesLabel();
     void rebuildFiltered();
     static double readResumeProgress(const QString &filePath);
-    static QString formatBytes(qint64 bytes);
 
     QString m_downloadsDir;
     QString m_currentFilePath;

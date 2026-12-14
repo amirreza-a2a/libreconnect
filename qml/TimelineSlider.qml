@@ -116,7 +116,8 @@ Slider {
         z: 40
         readonly property real activeRatio: control.pressed ? control.visualPosition : control.hoverRatio
         readonly property double previewSec: control.from + activeRatio * Math.max(0, control.to - control.from)
-        readonly property string previewSubtitle: control.previewTitleForTime(previewSec)
+        readonly property int previewWholeSec: Math.floor(previewSec)
+        readonly property string previewSubtitle: control.previewTitleForTime(previewWholeSec)
 
         width: Math.min(260, Math.max(66, previewCol.implicitWidth + 20))
         height: previewCol.implicitHeight + 12
@@ -138,7 +139,7 @@ Slider {
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: control.formatPreviewTime(hoverPill.previewSec)
+                text: control.formatPreviewTime(hoverPill.previewWholeSec)
                 color: "#f8fafc"
                 font.family: "monospace"
                 font.pixelSize: 12

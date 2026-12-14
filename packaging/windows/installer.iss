@@ -1,6 +1,6 @@
 ; LibreConnect Windows Installer Script (Inno Setup 6)
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.7.0"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\win64"
@@ -38,6 +38,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "protocolhandler"; Description: "Register connectpro:// and adobeconnect:// meeting links"; GroupDescription: "System Integration:"
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -46,6 +47,16 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 Name: "{group}\LibreConnect"; Filename: "{app}\libreconnect.exe"
 Name: "{group}\{cm:UninstallProgram,LibreConnect}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\LibreConnect"; Filename: "{app}\libreconnect.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\connectpro"; ValueType: string; ValueName: ""; ValueData: "URL:Adobe Connect Protocol"; Flags: uninsdeletekey; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\connectpro"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\connectpro\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\libreconnect.exe,0"; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\connectpro\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\libreconnect.exe"" ""%1"""; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\adobeconnect"; ValueType: string; ValueName: ""; ValueData: "URL:Adobe Connect Protocol"; Flags: uninsdeletekey; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\adobeconnect"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\adobeconnect\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\libreconnect.exe,0"; Tasks: protocolhandler
+Root: HKA; Subkey: "Software\Classes\adobeconnect\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\libreconnect.exe"" ""%1"""; Tasks: protocolhandler
 
 [Run]
 Filename: "{app}\libreconnect.exe"; Description: "{cm:LaunchProgram,LibreConnect}"; Flags: nowait postinstall skipifsilent

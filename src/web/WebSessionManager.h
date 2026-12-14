@@ -2,15 +2,20 @@
 
 #include "RecordingQueueModel.h"
 
-#include <QFile>
+#include <QHash>
+#include <QList>
+#include <QPair>
 #include <QNetworkAccessManager>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
 #include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
+#include <QSaveFile>
 #include <QString>
 #include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 #include <memory>
@@ -24,6 +29,8 @@ class WebSessionManager : public QObject
     QML_ELEMENT
 
     Q_PROPERTY(QString serverBaseUrl READ serverBaseUrl WRITE setServerBaseUrl NOTIFY serverBaseUrlChanged)
+    Q_PROPERTY(QString activeHost READ activeHost NOTIFY serverBaseUrlChanged)
+    Q_PROPERTY(QVariantList serverProfiles READ serverProfiles NOTIFY serverProfilesChanged)
     Q_PROPERTY(QString downloadsDir READ downloadsDir WRITE setDownloadsDir NOTIFY downloadsDirChanged)
     Q_PROPERTY(bool downloading READ downloading NOTIFY downloadStateChanged)
     Q_PROPERTY(QString downloadFileName READ downloadFileName NOTIFY downloadStateChanged)
@@ -33,6 +40,7 @@ class WebSessionManager : public QObject
     Q_PROPERTY(QString lastDownloadedZipName READ lastDownloadedZipName NOTIFY downloadStateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(int cookieCount READ cookieCount NOTIFY cookieCountChanged)
+    Q_PROPERTY(int activeHostCookieCount READ activeHostCookieCount NOTIFY cookieCountChanged)
     Q_PROPERTY(RecordingQueueModel *recordingQueue READ recordingQueue CONSTANT)
 
 public:
@@ -41,6 +49,9 @@ public:
 
     QString serverBaseUrl() const { return m_serverBaseUrl; }
     void setServerBaseUrl(const QString &url);
+
+    QString activeHost() const;
+    QVariantList serverProfiles() const { return m_serverProfiles; }
 
     QString downloadsDir() const { return m_downloadsDir; }
     void setDownloadsDir(const QString &dirPathOrUrl);
@@ -53,9 +64,17 @@ public:
     QString lastDownloadedZipName() const { return m_lastDownloadedZipName; }
     QString lastError() const { return m_lastError; }
     int cookieCount() const { return m_cookieCount; }
+    int activeHostCookieCount() const;
     RecordingQueueModel *recordingQueue() { return &m_recordingQueue; }
 
     Q_INVOKABLE bool saveServerBaseUrl(const QString &url);
+    Q_INVOKABLE bool addServerProfile(const QString &name, const QString &url);
+    Q_INVOKABLE bool removeServerProfile(int index);
+    Q_INVOKABLE bool selectServerProfile(int index);
+    Q_INVOKABLE QVariantMap resolveAndPrepareUrl(const QString &rawUrl);
+    Q_INVOKABLE int cookieCountForHost(const QString &hostOrUrl) const;
+    Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
+
     Q_INVOKABLE void attachProfile(QObject *profileObj);
     Q_INVOKABLE void handleWebDownload(QObject *downloadObj);
     Q_INVOKABLE void noteVisitedUrl(const QUrl &url);
@@ -71,6 +90,7 @@ public:
 
 signals:
     void serverBaseUrlChanged();
+    void serverProfilesChanged();
     void downloadsDirChanged();
     void downloadStateChanged();
     void lastErrorChanged();
@@ -81,9 +101,15 @@ signals:
 
 private:
     static QString defaultDownloadsDir();
-    static QString formatBytes(qint64 bytes);
     static QString normalizeServerBaseUrl(const QString &raw);
-    void cleanupActiveZipFile(bool deletePartFile);
+    static QString normalizeHostKey(const QString &hostOrUrl);
+    void loadServerProfiles();
+    void saveServerProfiles();
+    void trackCookieAdded(const QNetworkCookie &cookie);
+    void trackCookieRemoved(const QNetworkCookie &cookie);
+    void recomputeCookieCount();
+    void cancelDownloadInternal(bool emitSignals);
+    void cleanupActiveZipFile(bool cancelSave);
 
     QNetworkAccessManager m_nam;
     QNetworkCookieJar *m_cookieJar = nullptr;
@@ -92,13 +118,16 @@ private:
     QPointer<QNetworkReply> m_activeReply;
     QPointer<QWebEngineDownloadRequest> m_activeWebDownload;
 
-    std::unique_ptr<QFile> m_activeZipFile;
-    QString m_activeZipPartPath;
+    std::unique_ptr<QSaveFile> m_activeZipFile;
     bool m_zipMagicChecked = false;
     bool m_zipMagicValid = false;
+    bool m_zipWriteError = false;
     QByteArray m_zipMagicBuf;
 
     QString m_serverBaseUrl;
+    QVariantList m_serverProfiles;
+    QHash<QString, QList<QNetworkCookie>> m_cookiesByHost;
+    QList<QPair<QNetworkCookie, QUrl>> m_pendingInjectedCookies;
     QString m_downloadsDir;
     bool m_downloading = false;
     QString m_downloadFileName;

@@ -1,12 +1,14 @@
 #include "TimelineEngine.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QMetaObject>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QThread>
@@ -30,8 +32,6 @@ struct AsyncZipResult {
     QVector<LibreConnect::MediaSegment> videos;
     QVector<LibreConnect::ChatEntry> chats;
     LibreConnect::ParsedWhiteboardData wbData;
-    int pdfEvents = 0;
-    int wbEvents = 0;
     double totalDuration = 1.0;
     double elapsedSec = 0.0;
 };
@@ -41,6 +41,11 @@ struct AsyncZipResult {
 TimelineEngine::TimelineEngine(QObject *parent)
     : QObject(parent)
 {
+}
+
+TimelineEngine::~TimelineEngine()
+{
+    m_alive->store(false, std::memory_order_release);
 }
 
 void TimelineEngine::openZip(const QString &zipPathOrUrl)
@@ -70,20 +75,30 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
     emit errorMessageChanged();
     emit statusMessageChanged();
 
-    auto updateStage = [this, gen](const QString &stageText) {
-        QMetaObject::invokeMethod(
-            this,
-            [this, gen, stageText]() {
-                if (m_loadGeneration != gen) return;
-                m_loadingStage = stageText;
-                m_statusMessage = stageText;
-                emit loadingChanged();
-                emit statusMessageChanged();
-            },
-            Qt::QueuedConnection);
+    const QPointer<TimelineEngine> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    auto updateStage = [self, alive, gen](const QString &stageText) {
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen, stageText]() {
+                    if (!alive->load(std::memory_order_acquire) || !self || self->m_loadGeneration != gen) {
+                        return;
+                    }
+                    self->m_loadingStage = stageText;
+                    self->m_statusMessage = stageText;
+                    emit self->loadingChanged();
+                    emit self->statusMessageChanged();
+                },
+                Qt::QueuedConnection);
+        }
     };
 
-    QThread *worker = QThread::create([this, gen, localPath, archiveName, archivePath, sourceZipDir, updateStage]() {
+    QThread *worker = QThread::create([self, alive, gen, localPath, archiveName, archivePath, sourceZipDir, updateStage]() {
         auto result = std::make_shared<AsyncZipResult>();
         result->archiveName = archiveName;
         result->archivePath = archivePath;
@@ -94,13 +109,15 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
         result->tempDir = std::make_shared<QTemporaryDir>();
         if (!result->tempDir->isValid()) {
-            result->errorMessage = tr("ساخت پوشهٔ موقت با خطا مواجه شد.");
+            result->errorMessage = TimelineEngine::tr("ساخت پوشهٔ موقت با خطا مواجه شد.");
         } else {
             QString extractErr;
             if (!extractZip(localPath, result->tempDir->path(), extractErr)) {
                 result->errorMessage = extractErr;
+            } else if (!alive->load(std::memory_order_acquire)) {
+                return;
             } else {
-                updateStage(tr("مرحله ۲ از ۴: در حال بررسی ترک‌های صوتی و ویدیویی..."));
+                updateStage(TimelineEngine::tr("مرحله ۲ از ۴: در حال بررسی ترک‌های صوتی و ویدیویی..."));
 
                 QDir dir(result->tempDir->path());
                 const QStringList flvFiles = dir.entryList({QStringLiteral("*.flv")}, QDir::Files, QDir::Name);
@@ -114,6 +131,9 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 };
 
                 for (const QString &flv : flvFiles) {
+                    if (!alive->load(std::memory_order_acquire)) {
+                        return;
+                    }
                     const bool isCamAudio = flv.startsWith(QStringLiteral("cameraVoip"));
                     const bool isScreen = flv.startsWith(QStringLiteral("screenshare"));
                     if (!isCamAudio && !isScreen) {
@@ -159,10 +179,10 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 }
 
                 if (result->audios.isEmpty() && result->videos.isEmpty()) {
-                    result->errorMessage = tr("هیچ فایل صوتی یا ویدیویی معتبری در این زیپ پیدا نشد.");
+                    result->errorMessage = TimelineEngine::tr("هیچ فایل صوتی یا ویدیویی معتبری در این زیپ پیدا نشد.");
                 } else {
                     auto assignWallClockOffsets = [&globalT0](QVector<LibreConnect::MediaSegment> &segs) {
-                        std::sort(segs.begin(), segs.end(), [](const auto &a, const auto &b) {
+                        std::stable_sort(segs.begin(), segs.end(), [](const auto &a, const auto &b) {
                             return a.startDateTime < b.startDateTime;
                         });
                         double maxEnd = 0.0;
@@ -180,13 +200,17 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     const double maxAudioEnd = assignWallClockOffsets(result->audios);
                     const double maxVideoEnd = assignWallClockOffsets(result->videos);
 
-                    updateStage(tr("مرحله ۳ از ۴: در حال پردازش چت‌های کلاس..."));
+                    if (!alive->load(std::memory_order_acquire)) {
+                        return;
+                    }
+
+                    updateStage(TimelineEngine::tr("مرحله ۳ از ۴: در حال پردازش چت‌های کلاس..."));
                     for (const QString &xml : xmlFiles) {
                         if (xml.startsWith(QStringLiteral("ftchat"))) {
                             result->chats.append(parseChatXml(dir.filePath(xml), globalT0));
                         }
                     }
-                    std::sort(result->chats.begin(), result->chats.end(), [](const auto &a, const auto &b) {
+                    std::stable_sort(result->chats.begin(), result->chats.end(), [](const auto &a, const auto &b) {
                         return a.recordingTimeSec < b.recordingTimeSec;
                     });
 
@@ -195,12 +219,11 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                         maxChatTime = result->chats.constLast().recordingTimeSec;
                     }
 
-                    updateStage(tr("مرحله ۴ از ۴: در حال تحلیل وایت‌برد و صفحات PDF..."));
-                    for (const QString &xml : xmlFiles) {
-                        if (xml.startsWith(QStringLiteral("ftcontent"))) {
-                            inspectContentXml(dir.filePath(xml), result->pdfEvents, result->wbEvents);
-                        }
+                    if (!alive->load(std::memory_order_acquire)) {
+                        return;
                     }
+
+                    updateStage(TimelineEngine::tr("مرحله ۴ از ۴: در حال تحلیل وایت‌برد و صفحات PDF..."));
                     result->wbData = WhiteboardEngine::parseFromDirectory(result->tempDir->path(), globalT0);
                     result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxChatTime, 1.0});
                     result->elapsedSec = static_cast<double>(timer.elapsed()) / 1000.0;
@@ -209,51 +232,56 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
             }
         }
 
-        QMetaObject::invokeMethod(
-            this,
-            [this, gen, result]() {
-                if (m_loadGeneration != gen) {
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen, result]() {
+                if (!alive->load(std::memory_order_acquire) || !self || self->m_loadGeneration != gen) {
                     return;
                 }
 
                 if (!result->ok) {
-                    m_loading = false;
-                    m_loadingStage.clear();
-                    m_errorMessage = result->errorMessage;
-                    emit loadingChanged();
-                    emit errorMessageChanged();
+                    self->m_loading = false;
+                    self->m_loadingStage.clear();
+                    self->m_errorMessage = result->errorMessage;
+                    emit self->loadingChanged();
+                    emit self->errorMessageChanged();
                     return;
                 }
 
-                m_tempDir = result->tempDir;
-                m_pdfEvents = result->pdfEvents;
-                m_whiteboardEvents = result->wbEvents;
-                m_totalDuration = result->totalDuration;
-                m_audioSegments = std::move(result->audios);
-                m_videoSegments = std::move(result->videos);
-                m_audioMarkers = buildMarkers(m_audioSegments, m_totalDuration);
-                m_videoMarkers = buildMarkers(m_videoSegments, m_totalDuration);
+                self->m_tempDir = result->tempDir;
+                self->m_pdfEvents = result->wbData.pdfEventCount;
+                self->m_whiteboardEvents = result->wbData.whiteboardEventCount;
+                self->m_totalDuration = result->totalDuration;
+                self->m_audioSegments = std::move(result->audios);
+                self->m_videoSegments = std::move(result->videos);
+                self->m_audioMarkers = buildMarkers(self->m_audioSegments, self->m_totalDuration);
+                self->m_videoMarkers = buildMarkers(self->m_videoSegments, self->m_totalDuration);
 
-                m_whiteboardEngine.applyParsedData(std::move(result->wbData), result->sourceZipDir);
-                m_chatModel.setMessages(std::move(result->chats));
-                m_archiveName = result->archiveName;
-                m_archivePath = result->archivePath;
-                m_loaded = true;
-                m_loading = false;
-                m_loadingStage.clear();
+                self->m_whiteboardEngine.applyParsedData(std::move(result->wbData), result->sourceZipDir);
+                self->m_chatModel.setMessages(std::move(result->chats));
+                self->m_archiveName = result->archiveName;
+                self->m_archivePath = result->archivePath;
+                self->m_loaded = true;
+                self->m_loading = false;
+                self->m_loadingStage.clear();
 
-                m_statusMessage = tr("آماده در %1 ثانیه — %2 ترک صوتی هم‌زمان، %3 ترک ویدیو، %4 پیام چت")
-                                      .arg(QString::number(result->elapsedSec, 'f', 2))
-                                      .arg(m_audioSegments.size())
-                                      .arg(m_videoSegments.size())
-                                      .arg(m_chatModel.totalCount());
+                self->m_statusMessage = TimelineEngine::tr("آماده در %1 ثانیه — %2 ترک صوتی هم‌زمان، %3 ترک ویدیو، %4 پیام چت")
+                                            .arg(QString::number(result->elapsedSec, 'f', 2))
+                                            .arg(self->m_audioSegments.size())
+                                            .arg(self->m_videoSegments.size())
+                                            .arg(self->m_chatModel.totalCount());
 
-                emit loadingChanged();
-                emit loadedChanged();
-                emit statusMessageChanged();
-                emit timelineReady();
-            },
-            Qt::QueuedConnection);
+                emit self->loadingChanged();
+                emit self->loadedChanged();
+                emit self->statusMessageChanged();
+                emit self->timelineReady();
+                },
+                Qt::QueuedConnection);
+        }
     });
 
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
@@ -262,30 +290,61 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
 bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, QString &errorOut)
 {
-    QProcess proc;
 #ifdef Q_OS_WIN
     // Windows 10/11 ships with native bsdtar (tar.exe), which is much faster than PowerShell Expand-Archive
-    proc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), zipPath, QStringLiteral("-C"), destDir});
-    if (proc.waitForFinished(120000) && proc.exitCode() == 0) {
-        return true;
+    {
+        QProcess tarProc;
+        tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), zipPath, QStringLiteral("-C"), destDir});
+        if (tarProc.waitForFinished(120000)
+            && tarProc.exitStatus() == QProcess::NormalExit
+            && tarProc.exitCode() == 0) {
+            return true;
+        }
+        if (tarProc.state() != QProcess::NotRunning) {
+            tarProc.terminate();
+            if (!tarProc.waitForFinished(3000)) {
+                tarProc.kill();
+                tarProc.waitForFinished(3000);
+            }
+        }
     }
+
+    QProcess psProc;
     QString escapedZip = zipPath;
     QString escapedDest = destDir;
     escapedZip.replace(QLatin1Char('\''), QStringLiteral("''"));
     escapedDest.replace(QLatin1Char('\''), QStringLiteral("''"));
-    proc.start(QStringLiteral("powershell"),
-               {QStringLiteral("-NoProfile"),
-                QStringLiteral("-Command"),
-                QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
-                    .arg(escapedZip, escapedDest)});
+    psProc.start(QStringLiteral("powershell"),
+                 {QStringLiteral("-NoProfile"),
+                  QStringLiteral("-Command"),
+                  QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
+                      .arg(escapedZip, escapedDest)});
+    if (!psProc.waitForFinished(120000)
+        || psProc.exitStatus() != QProcess::NormalExit
+        || psProc.exitCode() != 0) {
+        if (psProc.state() != QProcess::NotRunning) {
+            psProc.kill();
+            psProc.waitForFinished(3000);
+        }
+        errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(QString::fromUtf8(psProc.readAllStandardError()));
+        return false;
+    }
+    return true;
 #else
+    QProcess proc;
     proc.start(QStringLiteral("unzip"), {QStringLiteral("-oq"), zipPath, QStringLiteral("-d"), destDir});
-#endif
-    if (!proc.waitForFinished(120000) || proc.exitCode() != 0) {
+    if (!proc.waitForFinished(120000)
+        || proc.exitStatus() != QProcess::NormalExit
+        || proc.exitCode() != 0) {
+        if (proc.state() != QProcess::NotRunning) {
+            proc.kill();
+            proc.waitForFinished(3000);
+        }
         errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(QString::fromUtf8(proc.readAllStandardError()));
         return false;
     }
     return true;
+#endif
 }
 
 QDateTime TimelineEngine::parseStartTimeFromXml(const QString &xmlPath)
@@ -329,7 +388,13 @@ double TimelineEngine::probeDuration(const QString &flvPath, bool &hasAudioOut, 
                 QStringLiteral("-of"),
                 QStringLiteral("default=noprint_wrappers=1"),
                 flvPath});
-    if (!proc.waitForFinished(15000) || proc.exitCode() != 0) {
+    if (!proc.waitForFinished(15000)
+        || proc.exitStatus() != QProcess::NormalExit
+        || proc.exitCode() != 0) {
+        if (proc.state() != QProcess::NotRunning) {
+            proc.kill();
+            proc.waitForFinished(3000);
+        }
         return 0.0;
     }
 
@@ -428,26 +493,12 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
             }
         }
     }
-    return entries;
-}
 
-void TimelineEngine::inspectContentXml(const QString &xmlPath, int &pdfEventsOut, int &wbEventsOut)
-{
-    QFile file(xmlPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        return;
+    if (xml.hasError()) {
+        qWarning() << "Chat XML parse error in" << xmlPath << ":" << xml.errorString();
     }
-    QXmlStreamReader xml(&file);
-    while (!xml.atEnd()) {
-        if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String("String")) {
-            const QString val = xml.readElementText();
-            if (val == QLatin1String("setPdfContentSo")) {
-                ++pdfEventsOut;
-            } else if (val.startsWith(QLatin1String("setWBSo")) || val.startsWith(QLatin1String("set_WB_So"))) {
-                ++wbEventsOut;
-            }
-        }
-    }
+
+    return entries;
 }
 
 QVariantList TimelineEngine::buildMarkers(const QVector<LibreConnect::MediaSegment> &segments, double totalDuration)

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.5.1
+    VERSION 0.7.0
     DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )
@@ -9,14 +9,16 @@ project(LibreConnect
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-include(GNUInstallDirs)
+option(LIBRECONNECT_ENABLE_WARNINGS "Enable compiler warnings (-Wall -Wextra / /W4 /utf-8)" ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS
     Core
     Gui
     Network
     OpenGL
+    Qml
     Quick
     QuickControls2
     WebEngineCore
@@ -27,7 +29,19 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS
 # Falls back automatically to async pdftoppm (poppler-utils) when Qt6::Pdf is not installed.
 find_package(Qt6 6.4 QUIET COMPONENTS Pdf)
 
-qt_standard_project_setup()
+if(Qt6_VERSION VERSION_GREATER_EQUAL "6.5.0")
+    qt_standard_project_setup(REQUIRES 6.5)
+else()
+    qt_standard_project_setup()
+endif()
+
+add_library(libreconnect_warnings INTERFACE)
+if(LIBRECONNECT_ENABLE_WARNINGS)
+    target_compile_options(libreconnect_warnings INTERFACE
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /utf-8 /permissive->
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra>
+    )
+endif()
 
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
@@ -55,7 +69,13 @@ endif()
 
 set(LIBRECONNECT_PLATFORM_SOURCES)
 if(WIN32)
-    list(APPEND LIBRECONNECT_PLATFORM_SOURCES packaging/windows/libreconnect.rc)
+    set(LIBRECONNECT_ICO_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/libreconnect.ico")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/libreconnect.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/libreconnect.rc"
+        @ONLY
+    )
+    list(APPEND LIBRECONNECT_PLATFORM_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/libreconnect.rc")
 endif()
 
 qt_add_executable(libreconnect
@@ -87,6 +107,14 @@ qt_add_qml_module(libreconnect
     SOURCES
         src/core/AppSettings.h
         src/core/AppSettings.cpp
+        src/core/FormatUtils.h
+        src/core/FormatUtils.cpp
+        src/core/DeepLinkParser.h
+        src/core/DeepLinkParser.cpp
+        src/core/SingleInstanceGuard.h
+        src/core/SingleInstanceGuard.cpp
+        src/core/ProtocolRegistrar.h
+        src/core/ProtocolRegistrar.cpp
         src/core/LibraryModel.h
         src/core/LibraryModel.cpp
         src/player/TimelineModels.h
@@ -94,9 +122,9 @@ qt_add_qml_module(libreconnect
         src/player/ChatModel.cpp
         src/player/WhiteboardEngine.h
         src/player/WhiteboardEngine.cpp
-        src/player/WhiteboardCanvas.h
         src/player/WhiteboardRenderer.h
         src/player/WhiteboardRenderer.cpp
+        src/player/WhiteboardCanvas.h
         src/player/WhiteboardCanvas.cpp
         src/player/TimelineEngine.h
         src/player/TimelineEngine.cpp
@@ -106,16 +134,28 @@ qt_add_qml_module(libreconnect
         src/web/RecordingQueueModel.cpp
         src/web/WebSessionManager.h
         src/web/WebSessionManager.cpp
+        src/export/SrtSubtitleWriter.h
+        src/export/SrtSubtitleWriter.cpp
+        src/export/FfmpegPlanBuilder.h
+        src/export/FfmpegPlanBuilder.cpp
+        src/export/FfmpegProgressParser.h
+        src/export/FfmpegProgressParser.cpp
         src/export/VideoExporter.h
         src/export/VideoExporter.cpp
     QML_FILES
         qml/Main.qml
         qml/AppButton.qml
+        qml/AppHeader.qml
+        qml/AppShortcuts.qml
         qml/TimelineSlider.qml
+        qml/VolumeSlider.qml
+        qml/SpinnerRing.qml
         qml/PlayerOsd.qml
+        qml/PlayerOverlays.qml
         qml/LibraryPanel.qml
         qml/PlayerView.qml
         qml/ChatPanel.qml
+        qml/WebProfileHost.qml
         qml/LiveClassView.qml
         qml/MissingPdfDialog.qml
         qml/DownloadBanner.qml
@@ -133,17 +173,24 @@ target_include_directories(libreconnect
         ${CMAKE_CURRENT_SOURCE_DIR}/src/export
 )
 
+target_compile_definitions(libreconnect
+    PRIVATE
+        LIBRECONNECT_VERSION="${PROJECT_VERSION}"
+)
+
 target_link_libraries(libreconnect
     PRIVATE
         Qt6::Core
         Qt6::Gui
         Qt6::Network
         Qt6::OpenGL
+        Qt6::Qml
         Qt6::Quick
         Qt6::QuickControls2
         Qt6::WebEngineCore
         Qt6::WebEngineQuick
         ${LIBRECONNECT_MPV_TARGET}
+        libreconnect_warnings
 )
 
 if(Qt6Pdf_FOUND)
@@ -192,9 +239,10 @@ set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Adobe Connect client, offline ZIP player, and video exporter")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/amirreza-a2a/libreconnect")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
-set(CPACK_DEBIAN_PACKAGE_MAINTAINER "LibreConnect Contributors <https://github.com/amirreza-a2a/libreconnect>")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "LibreConnect Contributors <amirreza-a2a@users.noreply.github.com>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "video")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "ffmpeg, poppler-utils, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-dialogs, qml6-module-qtquick-window, qml6-module-qtwebengine")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "ffmpeg, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtquick-dialogs, qml6-module-qtquick-window, qml6-module-qtwebengine")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "poppler-utils")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 include(CPack)
