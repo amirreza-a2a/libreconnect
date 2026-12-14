@@ -50,7 +50,7 @@ jobs:
           host: 'linux'
           target: 'desktop'
           arch: 'linux_gcc_64'
-          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel'
+          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel qtserialport'
 
       - name: Configure, Build & Install into AppDir
         run: |
@@ -84,7 +84,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           QML_SOURCES_PATHS: '${{ github.workspace }}/qml'
-          EXTRA_QT_PLUGINS: 'platforms;platforminputcontexts;wayland-shell-integration;wayland-decoration-client;xcbglintegrations;imageformats;iconengines;tls;networkinformation;multimedia'
+          EXTRA_QT_PLUGINS: 'platforms;platforminputcontexts;wayland-shell-integration;wayland-decoration-client;xcbglintegrations;imageformats;iconengines;tls;networkinformation'
           EXTRA_QT_MODULES: 'webenginecore;webenginequick;pdf;websockets;webchannel;positioning;svg'
         run: |
           QMAKE_BIN="$(command -v qmake6 || command -v qmake || find "${Qt6_DIR:-${QT_ROOT_DIR:-$GITHUB_WORKSPACE/..}}" -name qmake -type f 2>/dev/null | head -n 1)"
@@ -336,7 +336,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel'
+          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel qtserialport'
 
       - name: Setup MSVC 2022 x64
         uses: ilammy/msvc-dev-cmd@v1
@@ -376,7 +376,28 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path "deps/ffmpeg" | Out-Null
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "deps/ffmpeg.zip"
+          $urls = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $downloaded = $false
+          foreach ($url in $urls) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                Write-Host "Downloading FFmpeg (attempt $attempt): $url"
+                Invoke-WebRequest -Uri $url -OutFile "deps/ffmpeg.zip" -MaximumRetryCount 2 -RetryIntervalSec 3
+                if ((Get-Item "deps/ffmpeg.zip").Length -gt 10MB) {
+                  $downloaded = $true
+                  break
+                }
+              } catch {
+                Write-Warning "Download attempt $attempt failed for ${url}: $_"
+                Start-Sleep -Seconds (3 * $attempt)
+              }
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw "Failed to download FFmpeg archive from all mirrors" }
           7z x "deps/ffmpeg.zip" -o"deps/ffmpeg" -y | Out-Null
           $ffmpegExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           if (-not $ffmpegExe) { throw "ffmpeg.exe not found in archive" }
