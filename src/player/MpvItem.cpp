@@ -1,4 +1,5 @@
 #include "MpvItem.h"
+#include "AudioFilterChain.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -17,7 +18,7 @@
 namespace {
 
 constexpr qint64 kSeekCooldownMs = 650;
-constexpr const char *kVoiceBoostFilter = "lavfi=[highpass=f=80,dynaudnorm=f=150:g=15:p=0.9]";
+constexpr qint64 kFallbackCooldownMs = 300;
 
 bool isMpvLiveDebugEnabled()
 {
@@ -119,6 +120,7 @@ MpvItem::MpvItem(QQuickItem *parent)
     : QQuickFramebufferObject(parent)
 {
     m_monotonic.start();
+    m_rnnModelPath = LibreConnect::ensureBundledRnnoiseModel();
 
     if (mpv_handle *raw = mpv_create()) {
         std::shared_ptr<mpv_handle> videoHandle(raw, MpvHandleDeleter{});
@@ -167,30 +169,45 @@ QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const
     return new MpvRenderer(const_cast<MpvItem *>(this), m_alive, m_videoMpv);
 }
 
-void MpvItem::drainMpvEvents(mpv_handle *h)
+void MpvItem::drainMpvEvents(mpv_handle *h, bool isAudioHandle)
 {
     if (!h) {
         return;
     }
     const bool debug = isMpvLiveDebugEnabled();
+    int detectedFallbackBackend = 0;
+    QString fallbackReason;
+
     while (true) {
         const mpv_event *ev = mpv_wait_event(h, 0);
         if (!ev || ev->event_id == MPV_EVENT_NONE) {
             break;
         }
-        if (!debug) {
-            continue;
-        }
         if (ev->event_id == MPV_EVENT_LOG_MESSAGE && ev->data) {
             const auto *msg = static_cast<const mpv_event_log_message *>(ev->data);
+            const QString prefix = QString::fromUtf8(msg->prefix ? msg->prefix : "core");
+            const QString level = QString::fromUtf8(msg->level ? msg->level : "info");
             const QString text = QString::fromUtf8(msg->text ? msg->text : "").trimmed();
-            if (!text.isEmpty()) {
-                qInfo().noquote() << QStringLiteral("[LiveDebug Mpv %1/%2] %3")
-                                         .arg(QString::fromUtf8(msg->prefix ? msg->prefix : "core"),
-                                              QString::fromUtf8(msg->level ? msg->level : "info"),
-                                              text);
+
+            if (isAudioHandle && m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)
+                && LibreConnect::isMpvAudioFilterRuntimeError(prefix, level, text)) {
+                const QString lower = text.toLower();
+                if (lower.contains(QLatin1String("ladspa")) || lower.contains(QLatin1String("deep_filter"))) {
+                    detectedFallbackBackend = static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa);
+                    fallbackReason = text;
+                } else if (lower.contains(QLatin1String("arnndn"))) {
+                    detectedFallbackBackend = static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn);
+                    fallbackReason = text;
+                } else if (m_effectiveEnhanceBackend > static_cast<int>(LibreConnect::StudioBackend::SpectralAfftdn)) {
+                    detectedFallbackBackend = m_effectiveEnhanceBackend;
+                    fallbackReason = text;
+                }
             }
-        } else if (ev->event_id == MPV_EVENT_FILE_LOADED) {
+
+            if (debug && !text.isEmpty()) {
+                qInfo().noquote() << QStringLiteral("[LiveDebug Mpv %1/%2] %3").arg(prefix, level, text);
+            }
+        } else if (debug && ev->event_id == MPV_EVENT_FILE_LOADED) {
             auto propStr = [h](const char *name) -> QString {
                 if (char *s = mpv_get_property_string(h, name)) {
                     const QString out = QString::fromUtf8(s);
@@ -203,12 +220,16 @@ void MpvItem::drainMpvEvents(mpv_handle *h)
                                      .arg(propStr("track-list/count"),
                                           propStr("audio-codec"),
                                           propStr("video-codec"));
-        } else if (ev->event_id == MPV_EVENT_END_FILE && ev->data) {
+        } else if (debug && ev->event_id == MPV_EVENT_END_FILE && ev->data) {
             const auto *endf = static_cast<const mpv_event_end_file *>(ev->data);
             qInfo().noquote() << QStringLiteral("[LiveDebug Mpv] END_FILE reason=%1 error=%2")
                                      .arg(static_cast<int>(endf->reason))
                                      .arg(endf->error);
         }
+    }
+
+    if (detectedFallbackBackend != 0) {
+        triggerRuntimeFallback(detectedFallbackBackend, fallbackReason);
     }
 }
 
@@ -244,7 +265,7 @@ MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv(bool live) const
     mpv_set_option_string(h.get(), "vo", "null");
     mpv_set_option_string(h.get(), "ytdl", "no");
     mpv_set_option_string(h.get(), "audio-pitch-correction", "yes");
-    mpv_set_option_string(h.get(), "volume-max", "150");
+    mpv_set_option_string(h.get(), "volume-max", "200");
     if (live) {
         mpv_set_option_string(h.get(), "cache", "no");
         mpv_set_option_string(h.get(), "cache-pause", "no");
@@ -262,9 +283,7 @@ MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv(bool live) const
     if (mpv_initialize(h.get()) < 0) {
         return nullptr;
     }
-    if (live && isMpvLiveDebugEnabled()) {
-        mpv_request_log_messages(h.get(), "info");
-    }
+    mpv_request_log_messages(h.get(), (live && isMpvLiveDebugEnabled()) ? "info" : "error");
     return h;
 }
 
@@ -381,7 +400,7 @@ void MpvItem::syncLiveAudioUrls(const QStringList &urls)
         }
         setHandleVolume(track.handle.get(), m_volume);
         setHandleMute(track.handle.get(), m_muted);
-        setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
+        setHandleVoiceEnhanceMode(track.handle.get());
 
         int pauseFlag = 0;
         mpv_set_property(track.handle.get(), "pause", MPV_FORMAT_FLAG, &pauseFlag);
@@ -560,7 +579,7 @@ void MpvItem::stepSpeed(double delta)
 
 void MpvItem::setVolume(double percent)
 {
-    const double clamped = std::clamp(percent, 0.0, 150.0);
+    const double clamped = std::clamp(percent, 0.0, 200.0);
     if (std::abs(clamped - m_volume) < 0.5) {
         return;
     }
@@ -597,21 +616,53 @@ void MpvItem::toggleMute()
 
 void MpvItem::setVoiceBoost(bool enabled)
 {
-    if (m_voiceBoost == enabled) {
-        return;
-    }
-    m_voiceBoost = enabled;
-    for (auto &track : m_audioTracks) {
-        if (track.handle) {
-            setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
-        }
-    }
-    emit voiceBoostChanged();
+    setVoiceEnhanceMode(enabled
+                            ? static_cast<int>(LibreConnect::VoiceEnhanceMode::Clear)
+                            : static_cast<int>(LibreConnect::VoiceEnhanceMode::Off));
 }
 
 void MpvItem::toggleVoiceBoost()
 {
-    setVoiceBoost(!m_voiceBoost);
+    cycleVoiceEnhanceMode();
+}
+
+void MpvItem::setVoiceEnhanceMode(int mode)
+{
+    const int clamped = static_cast<int>(LibreConnect::clampVoiceEnhanceMode(mode));
+    if (m_voiceEnhanceMode == clamped) {
+        return;
+    }
+    const bool wasBoost = (m_voiceEnhanceMode > 0);
+    m_voiceEnhanceMode = clamped;
+    const bool isBoost = (m_voiceEnhanceMode > 0);
+
+    applyEnhanceModeToAllAudioTracks(false);
+
+    emit voiceEnhanceModeChanged();
+    if (wasBoost != isBoost) {
+        emit voiceBoostChanged();
+    }
+}
+
+void MpvItem::cycleVoiceEnhanceMode()
+{
+    setVoiceEnhanceMode((m_voiceEnhanceMode + 1) % 3);
+}
+
+void MpvItem::setDeepFilterLadspaPath(const QString &path, bool enabled)
+{
+    const QString clean = path.trimmed();
+    if (m_deepFilterLadspaPath == clean && m_deepFilterLadspaEnabled == enabled) {
+        return;
+    }
+    if (m_deepFilterLadspaPath != clean) {
+        m_ladspaRuntimeFailed = false;
+    }
+    m_deepFilterLadspaPath = clean;
+    m_deepFilterLadspaEnabled = enabled;
+    if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
+        applyEnhanceModeToAllAudioTracks(false);
+    }
 }
 
 void MpvItem::stop()
@@ -630,9 +681,9 @@ void MpvItem::stop()
 void MpvItem::onMasterTick()
 {
     if (m_liveMode) {
-        drainMpvEvents(m_videoMpv.get());
+        drainMpvEvents(m_videoMpv.get(), false);
         for (const auto &track : m_audioTracks) {
-            drainMpvEvents(track.handle.get());
+            drainMpvEvents(track.handle.get(), true);
         }
         return;
     }
@@ -687,11 +738,11 @@ void MpvItem::syncAllTracks(bool forceSeek)
     const qint64 nowMs = m_monotonic.elapsed();
     QStringList activeNames;
 
-    drainMpvEvents(m_videoMpv.get());
+    drainMpvEvents(m_videoMpv.get(), false);
 
     // 1. Parallel multi-track audio sync
     for (auto &track : m_audioTracks) {
-        drainMpvEvents(track.handle.get());
+        drainMpvEvents(track.handle.get(), true);
 
         const bool inRange = (m_position >= track.seg.recordingOffsetSec)
                              && (m_position < track.seg.endSec());
@@ -707,7 +758,7 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 setHandleSpeed(track.handle.get(), m_speed);
                 setHandleVolume(track.handle.get(), m_volume);
                 setHandleMute(track.handle.get(), m_muted);
-                setHandleVoiceBoost(track.handle.get(), m_voiceBoost);
+                setHandleVoiceEnhanceMode(track.handle.get());
             }
 
             if (!track.loaded) {
@@ -799,10 +850,96 @@ void MpvItem::setHandleMute(mpv_handle *h, bool muted)
     mpv_set_property_async(h, 0, "mute", MPV_FORMAT_FLAG, &flag);
 }
 
-void MpvItem::setHandleVoiceBoost(mpv_handle *h, bool enabled)
+void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
 {
-    const char *af = enabled ? kVoiceBoostFilter : "";
-    mpv_set_property_string(h, "af", af);
+    for (auto &track : m_audioTracks) {
+        if (!track.handle) {
+            continue;
+        }
+        setHandleVoiceEnhanceMode(track.handle.get());
+        if (reloadTracks && track.loaded) {
+            if (m_liveMode) {
+                const QByteArray urlUtf8 = track.seg.filePath.toUtf8();
+                const char *cmd[] = {"loadfile", urlUtf8.constData(), "replace", nullptr};
+                mpv_command_async(track.handle.get(), 0, cmd);
+            } else {
+                const double targetLocal = std::max(0.0, m_position - track.seg.recordingOffsetSec);
+                loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
+                track.paused = !m_playing;
+                track.lastSeekMs = m_monotonic.elapsed();
+            }
+        }
+    }
+}
+
+void MpvItem::triggerRuntimeFallback(int failedBackend, const QString &reason)
+{
+    const qint64 nowMs = m_monotonic.elapsed();
+    if (nowMs - m_lastFallbackMs < kFallbackCooldownMs) {
+        return;
+    }
+
+    bool changed = false;
+    if (failedBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa) && !m_ladspaRuntimeFailed) {
+        m_ladspaRuntimeFailed = true;
+        changed = true;
+    } else if (failedBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn) && !m_arnndnRuntimeFailed) {
+        m_arnndnRuntimeFailed = true;
+        changed = true;
+    }
+    if (!changed) {
+        return;
+    }
+
+    m_lastFallbackMs = nowMs;
+    qWarning().noquote() << QStringLiteral("[AudioEnhance] falling back after mpv filter error (%1): %2")
+                                .arg(failedBackend)
+                                .arg(reason);
+    applyEnhanceModeToAllAudioTracks(true);
+}
+
+void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h)
+{
+    if (!h) {
+        return;
+    }
+
+    LibreConnect::AudioFilterOptions opts;
+    opts.mode = LibreConnect::clampVoiceEnhanceMode(m_voiceEnhanceMode);
+    opts.rnnModelPath = m_rnnModelPath;
+    opts.deepFilterLadspaPath = m_deepFilterLadspaPath;
+    opts.allowArnndn = !m_arnndnRuntimeFailed;
+    opts.allowLadspa = m_deepFilterLadspaEnabled && !m_ladspaRuntimeFailed;
+    opts.forExport = false;
+
+    const LibreConnect::AudioFilterResult res = LibreConnect::buildVoiceFilterChain(opts);
+    const int newBackend = static_cast<int>(res.activeBackend);
+    if (m_effectiveEnhanceBackend != newBackend) {
+        m_effectiveEnhanceBackend = newBackend;
+        emit effectiveEnhanceBackendChanged();
+    }
+
+    if (res.filterExpression.isEmpty()) {
+        mpv_set_property_string(h, "af", "");
+        return;
+    }
+
+    const QByteArray afProp = QByteArrayLiteral("lavfi=[") + res.filterExpression.toUtf8() + QByteArrayLiteral("]");
+    const int rc = mpv_set_property_string(h, "af", afProp.constData());
+    if (rc < 0) {
+        qWarning().noquote() << QStringLiteral("[AudioEnhance] mpv rejected af=%1 rc=%2")
+                                    .arg(QString::fromUtf8(afProp))
+                                    .arg(rc);
+        if (res.activeBackend == LibreConnect::StudioBackend::DeepFilterLadspa && !m_ladspaRuntimeFailed) {
+            m_ladspaRuntimeFailed = true;
+            setHandleVoiceEnhanceMode(h);
+        } else if (res.activeBackend == LibreConnect::StudioBackend::NeuralArnndn && !m_arnndnRuntimeFailed) {
+            m_arnndnRuntimeFailed = true;
+            setHandleVoiceEnhanceMode(h);
+        } else {
+            mpv_set_property_string(h, "af", "");
+        }
+    }
 }
 
 void MpvItem::loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused)

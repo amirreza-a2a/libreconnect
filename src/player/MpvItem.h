@@ -34,6 +34,8 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     Q_PROPERTY(bool voiceBoost READ voiceBoost WRITE setVoiceBoost NOTIFY voiceBoostChanged)
+    Q_PROPERTY(int voiceEnhanceMode READ voiceEnhanceMode WRITE setVoiceEnhanceMode NOTIFY voiceEnhanceModeChanged)
+    Q_PROPERTY(int effectiveEnhanceBackend READ effectiveEnhanceBackend NOTIFY effectiveEnhanceBackendChanged)
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
     Q_PROPERTY(bool liveMode READ liveMode WRITE setLiveMode NOTIFY liveModeChanged)
 
@@ -60,7 +62,9 @@ public:
     double speed() const { return m_speed; }
     double volume() const { return m_volume; }
     bool muted() const { return m_muted; }
-    bool voiceBoost() const { return m_voiceBoost; }
+    bool voiceBoost() const { return m_voiceEnhanceMode > 0; }
+    int voiceEnhanceMode() const { return m_voiceEnhanceMode; }
+    int effectiveEnhanceBackend() const { return m_effectiveEnhanceBackend; }
     QString activeTracksText() const { return m_activeTracksText; }
     bool liveMode() const { return m_liveMode; }
     void setLiveMode(bool live);
@@ -80,6 +84,9 @@ public:
     Q_INVOKABLE void toggleMute();
     Q_INVOKABLE void setVoiceBoost(bool enabled);
     Q_INVOKABLE void toggleVoiceBoost();
+    Q_INVOKABLE void setVoiceEnhanceMode(int mode);
+    Q_INVOKABLE void cycleVoiceEnhanceMode();
+    Q_INVOKABLE void setDeepFilterLadspaPath(const QString &path, bool enabled);
     Q_INVOKABLE void stop();
 
     mpv_handle *mpvHandle() const { return m_videoMpv.get(); }
@@ -93,6 +100,8 @@ signals:
     void volumeChanged();
     void mutedChanged();
     void voiceBoostChanged();
+    void voiceEnhanceModeChanged();
+    void effectiveEnhanceBackendChanged();
     void activeTracksTextChanged();
     void liveModeChanged();
 
@@ -113,7 +122,7 @@ private:
     };
 
     static void onMpvRenderUpdate(void *ctx);
-    static void drainMpvEvents(mpv_handle *h);
+    void drainMpvEvents(mpv_handle *h, bool isAudioHandle = false);
     static void applyLiveOptions(mpv_handle *h);
     UniqueMpvHandle createHeadlessAudioMpv(bool live = false) const;
     void destroyAudioTracks();
@@ -128,7 +137,9 @@ private:
     void setHandleSpeed(mpv_handle *h, double rate);
     void setHandleVolume(mpv_handle *h, double percent);
     void setHandleMute(mpv_handle *h, bool muted);
-    void setHandleVoiceBoost(mpv_handle *h, bool enabled);
+    void setHandleVoiceEnhanceMode(mpv_handle *h);
+    void triggerRuntimeFallback(int failedBackend, const QString &reason);
+    void applyEnhanceModeToAllAudioTracks(bool reloadTracks);
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);
     void seekHandle(mpv_handle *h, double sec);
 
@@ -154,7 +165,14 @@ private:
     double m_speed = 1.0;
     double m_volume = 100.0;
     bool m_muted = false;
-    bool m_voiceBoost = false;
+    int m_voiceEnhanceMode = 0;
+    int m_effectiveEnhanceBackend = 0;
+    QString m_rnnModelPath;
+    QString m_deepFilterLadspaPath;
+    bool m_deepFilterLadspaEnabled = false;
+    bool m_arnndnRuntimeFailed = false;
+    bool m_ladspaRuntimeFailed = false;
+    qint64 m_lastFallbackMs = -10000;
     bool m_liveMode = false;
     bool m_liveVideoOptionsApplied = false;
     QString m_liveVideoUrl;

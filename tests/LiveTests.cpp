@@ -64,6 +64,7 @@ private slots:
     void testAudioFilterChainAndEscaping();
     void testBundledModelExtraction();
     void testAppSettingsVoiceEnhanceMigration();
+    void testMpvFilterRuntimeErrorDetection();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1182,6 +1183,26 @@ void LiveTests::testAppSettingsVoiceEnhanceMigration()
     reloaded.resetToDefaults();
     QCOMPARE(reloaded.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceOff));
     QCOMPARE(reloaded.deepFilterEnabled(), false);
+}
+
+void LiveTests::testMpvFilterRuntimeErrorDetection()
+{
+    using LibreConnect::isMpvAudioFilterRuntimeError;
+
+    QVERIFY(isMpvAudioFilterRuntimeError(
+        QStringLiteral("lavfi"), QStringLiteral("fatal"), QStringLiteral("parsing the filter graph failed")));
+    QVERIFY(isMpvAudioFilterRuntimeError(
+        QStringLiteral("user_filter_wrapper"), QStringLiteral("error"), QStringLiteral("Creating filter 'lavfi' failed.")));
+    QVERIFY(isMpvAudioFilterRuntimeError(
+        QStringLiteral("ffmpeg"), QStringLiteral("error"), QStringLiteral("Parsed_arnndn_2: Failed to open model file")));
+    QVERIFY(isMpvAudioFilterRuntimeError(
+        QStringLiteral("ffmpeg"), QStringLiteral("error"), QStringLiteral("Parsed_ladspa_0: Failed to load")));
+    QVERIFY(isMpvAudioFilterRuntimeError(
+        QStringLiteral("cplayer"), QStringLiteral("error"), QStringLiteral("Audio filter initialized failed!")));
+    QVERIFY(!isMpvAudioFilterRuntimeError(
+        QStringLiteral("ao/pulse"), QStringLiteral("warn"), QStringLiteral("underrun")));
+    QVERIFY(!isMpvAudioFilterRuntimeError(
+        QStringLiteral("lavfi"), QStringLiteral("info"), QStringLiteral("filter graph ready")));
 }
 
 QTEST_MAIN(LiveTests)

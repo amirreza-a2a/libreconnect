@@ -37,5 +37,6 @@ QString escapeAvFilterPath(const QString &nativePath);
 bool isValidRnnoiseModelFile(const QString &path);
 QString ensureBundledRnnoiseModel(const QString &overrideTargetDir = QString());
 AudioFilterResult buildVoiceFilterChain(const AudioFilterOptions &opts);
+bool isMpvAudioFilterRuntimeError(const QString &prefix, const QString &level, const QString &text);
 
 } // namespace LibreConnect

@@ -166,4 +166,27 @@ AudioFilterResult buildVoiceFilterChain(const AudioFilterOptions &opts)
     return result;
 }
 
+bool isMpvAudioFilterRuntimeError(const QString &prefix, const QString &level, const QString &text)
+{
+    const QString lvl = level.trimmed().toLower();
+    if (lvl != QLatin1String("error") && lvl != QLatin1String("fatal")) {
+        return false;
+    }
+    const QString pfx = prefix.trimmed().toLower();
+    const QString msg = text.trimmed().toLower();
+
+    if (pfx == QLatin1String("lavfi") || pfx == QLatin1String("user_filter_wrapper")) {
+        return msg.contains(QLatin1String("failed")) || msg.contains(QLatin1String("no such filter"));
+    }
+    if (pfx == QLatin1String("ffmpeg")) {
+        return msg.contains(QLatin1String("arnndn"))
+            || msg.contains(QLatin1String("ladspa"))
+            || msg.contains(QLatin1String("avfiltergraph"));
+    }
+    if (pfx == QLatin1String("cplayer")) {
+        return msg.contains(QLatin1String("audio filter initialized failed"));
+    }
+    return false;
+}
+
 } // namespace LibreConnect
