@@ -20,14 +20,22 @@ AppSettings::AppSettings(QObject *parent)
     m_seekStepSeconds = std::clamp(s.value(QStringLiteral("player/seekStepSeconds"), 10).toInt(), 1, 120);
     m_defaultFollowPdfZoom = s.value(QStringLiteral("player/defaultFollowPdfZoom"), true).toBool();
     m_defaultDarkBoard = s.value(QStringLiteral("player/defaultDarkBoard"), false).toBool();
+
+    const int storedVersion = s.value(QStringLiteral("app/settingsVersion"), 0).toInt();
+    if (storedVersion < 1) {
+        if (!s.contains(QStringLiteral("player/defaultVoiceEnhanceMode"))
+            && s.value(QStringLiteral("player/defaultVoiceBoost"), false).toBool()) {
+            s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), static_cast<int>(VoiceClear));
+        }
+        s.setValue(QStringLiteral("app/settingsVersion"), kCurrentSettingsVersion);
+        s.sync();
+    }
+
     if (s.contains(QStringLiteral("player/defaultVoiceEnhanceMode"))) {
         m_defaultVoiceEnhanceMode = std::clamp(
             s.value(QStringLiteral("player/defaultVoiceEnhanceMode"), static_cast<int>(VoiceOff)).toInt(),
             static_cast<int>(VoiceOff),
             static_cast<int>(VoiceStudio));
-    } else if (s.value(QStringLiteral("player/defaultVoiceBoost"), false).toBool()) {
-        m_defaultVoiceEnhanceMode = static_cast<int>(VoiceClear);
-        s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), m_defaultVoiceEnhanceMode);
     }
     m_deepFilterEnabled = s.value(QStringLiteral("audio/deepFilterEnabled"), false).toBool();
     m_promptMissingPdf = s.value(QStringLiteral("privacy/promptMissingPdf"), true).toBool();
@@ -157,6 +165,7 @@ void AppSettings::setDeepFilterEnabled(bool enabled)
     }
     m_deepFilterEnabled = enabled;
     QSettings s;
+    s.setValue(QStringLiteral("app/settingsVersion"), kCurrentSettingsVersion);
     s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
     s.sync();
     emit deepFilterEnabledChanged();
@@ -239,6 +248,7 @@ void AppSettings::resetToDefaults()
     s.setValue(QStringLiteral("player/defaultDarkBoard"), m_defaultDarkBoard);
     s.setValue(QStringLiteral("player/defaultVoiceEnhanceMode"), m_defaultVoiceEnhanceMode);
     s.setValue(QStringLiteral("player/defaultVoiceBoost"), false);
+    s.setValue(QStringLiteral("app/settingsVersion"), kCurrentSettingsVersion);
     s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
     s.setValue(QStringLiteral("privacy/promptMissingPdf"), m_promptMissingPdf);
     s.sync();

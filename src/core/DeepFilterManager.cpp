@@ -78,11 +78,11 @@ QString DeepFilterManager::installBaseDir() const
     if (!m_overrideInstallDir.isEmpty()) {
         return m_overrideInstallDir;
     }
-    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    if (appData.isEmpty()) {
+    const QString appLocalData = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (appLocalData.isEmpty()) {
         return {};
     }
-    return QDir(QDir(appData).filePath(QStringLiteral("plugins"))).filePath(QStringLiteral("deep-filter"));
+    return QDir(QDir(appLocalData).filePath(QStringLiteral("plugins"))).filePath(QStringLiteral("deep-filter"));
 }
 
 QVector<DeepFilterManager::ArtifactSpec> DeepFilterManager::plannedArtifacts() const

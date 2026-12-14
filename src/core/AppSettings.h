@@ -19,6 +19,7 @@ class AppSettings : public QObject
     Q_PROPERTY(bool defaultVoiceBoost READ defaultVoiceBoost WRITE setDefaultVoiceBoost NOTIFY defaultVoiceBoostChanged)
     Q_PROPERTY(int defaultVoiceEnhanceMode READ defaultVoiceEnhanceMode WRITE setDefaultVoiceEnhanceMode NOTIFY defaultVoiceEnhanceModeChanged)
     Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterEnabledChanged)
+    Q_PROPERTY(int settingsVersion READ settingsVersion CONSTANT)
     Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
     Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
 
@@ -29,6 +30,8 @@ public:
         VoiceStudio = 2
     };
     Q_ENUM(VoiceEnhanceMode)
+
+    static constexpr int kCurrentSettingsVersion = 1;
 
     explicit AppSettings(QObject *parent = nullptr);
 
@@ -60,6 +63,7 @@ public:
     void setDeepFilterEnabled(bool enabled);
 
     Q_INVOKABLE QString voiceEnhanceModeLabel(int mode) const;
+    int settingsVersion() const { return kCurrentSettingsVersion; }
 
     bool promptMissingPdf() const { return m_promptMissingPdf; }
     void setPromptMissingPdf(bool prompt);

@@ -13,6 +13,7 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -1145,6 +1146,16 @@ void LiveTests::testBundledModelExtraction()
     const QString repairedPath = LibreConnect::ensureBundledRnnoiseModel(tmpDir.path());
     QCOMPARE(repairedPath, modelPath);
     QVERIFY(LibreConnect::isValidRnnoiseModelFile(repairedPath));
+
+    // Verify default extraction targets AppLocalDataLocation/models/bd.rnnn cleanly (isolated via Qt test mode)
+    const bool prevTestMode = QStandardPaths::isTestModeEnabled();
+    QStandardPaths::setTestModeEnabled(true);
+    auto restoreTestMode = qScopeGuard([prevTestMode]() { QStandardPaths::setTestModeEnabled(prevTestMode); });
+    const QString expectedLocalBase = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString defaultExtracted = LibreConnect::ensureBundledRnnoiseModel();
+    QVERIFY(!defaultExtracted.isEmpty());
+    QCOMPARE(QFileInfo(defaultExtracted).absolutePath(), QDir(expectedLocalBase).filePath(QStringLiteral("models")));
+    QVERIFY(LibreConnect::isValidRnnoiseModelFile(defaultExtracted));
 }
 
 void LiveTests::testAppSettingsVoiceEnhanceMigration()
@@ -1169,10 +1180,22 @@ void LiveTests::testAppSettingsVoiceEnhanceMigration()
         seed.sync();
     }
 
-    // Legacy boolean defaultVoiceBoost=true must migrate cleanly to VoiceClear (1)
+    // Legacy boolean defaultVoiceBoost=true must migrate cleanly to VoiceClear (1) and bump app/settingsVersion to 1
     AppSettings migrated;
+    QCOMPARE(migrated.settingsVersion(), 1);
     QCOMPARE(migrated.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceClear));
     QCOMPARE(migrated.deepFilterEnabled(), false);
+    QCOMPARE(QSettings().value(QStringLiteral("app/settingsVersion")).toInt(), 1);
+
+    // Once at settingsVersion >= 1, deleting defaultVoiceEnhanceMode does not re-trigger legacy migration
+    {
+        QSettings s;
+        s.remove(QStringLiteral("player/defaultVoiceEnhanceMode"));
+        s.setValue(QStringLiteral("player/defaultVoiceBoost"), true);
+        s.sync();
+    }
+    AppSettings alreadyMigrated;
+    QCOMPARE(alreadyMigrated.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceOff));
 
     // Clamping & persistence check
     migrated.setDefaultVoiceEnhanceMode(99);
@@ -1181,13 +1204,15 @@ void LiveTests::testAppSettingsVoiceEnhanceMigration()
     QCOMPARE(migrated.deepFilterEnabled(), true);
 
     AppSettings reloaded;
+    QCOMPARE(reloaded.settingsVersion(), 1);
     QCOMPARE(reloaded.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceStudio));
     QCOMPARE(reloaded.deepFilterEnabled(), true);
 
-    // resetToDefaults resets both
+    // resetToDefaults resets values and preserves app/settingsVersion == 1
     reloaded.resetToDefaults();
     QCOMPARE(reloaded.defaultVoiceEnhanceMode(), static_cast<int>(AppSettings::VoiceOff));
     QCOMPARE(reloaded.deepFilterEnabled(), false);
+    QCOMPARE(QSettings().value(QStringLiteral("app/settingsVersion")).toInt(), 1);
 }
 
 void LiveTests::testMpvFilterRuntimeErrorDetection()

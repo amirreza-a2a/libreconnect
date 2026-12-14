@@ -88,7 +88,7 @@ QString ensureBundledRnnoiseModel(const QString &overrideTargetDir)
 {
     QString targetDir = overrideTargetDir.trimmed();
     if (targetDir.isEmpty()) {
-        const QString base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         if (base.isEmpty()) {
             return {};
         }
