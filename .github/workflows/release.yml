@@ -1,4 +1,4 @@
-name: Release (Linux DEB + Windows Setup & Portable)
+name: Release (Linux Universal AppImage & Portable + Ubuntu DEB + Windows)
 
 on:
   push:
@@ -7,14 +7,187 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release version tag (e.g. v0.8.1)'
+        description: 'Release version tag (e.g. v0.8.2)'
         required: true
-        default: 'v0.8.1'
+        default: 'v0.8.2'
 
 permissions:
   contents: write
 
 jobs:
+  build-linux-universal:
+    name: Build Universal Linux (Self-Contained AppImage + Portable tar.gz)
+    # Build on Ubuntu 22.04 (glibc 2.35) so binaries run across Ubuntu 22.04/24.04,
+    # Debian 12+, Fedora, Arch, Mint, Manjaro, openSUSE, etc. with zero extra packages.
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Install build dependencies (libmpv, OpenGL, X11/Wayland, FUSE)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl xz-utils patchelf \
+            libmpv-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+            libxcb-xinerama0 libnss3 libnspr4 libasound2 libpulse0 libdbus-1-3 \
+            libfontconfig1 libfreetype6 libxtst6 libxcomposite1 libxdamage1 \
+            libxrandr2 libgbm1 libfuse2
+
+      - name: Install Qt 6.8.3 (Linux gcc_64 + WebEngine + PDF + WebSockets)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'linux'
+          target: 'desktop'
+          arch: 'linux_gcc_64'
+          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel'
+
+      - name: Configure, Build & Install into AppDir
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build -j"$(nproc)"
+          DESTDIR="$PWD/AppDir" cmake --install build
+
+      - name: Bundle Static FFmpeg (for zero-dependency MP4/M4A export)
+        run: |
+          mkdir -p deps/ffmpeg
+          curl -fSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" \
+            -o deps/ffmpeg.tar.xz
+          tar -xJf deps/ffmpeg.tar.xz -C deps/ffmpeg --strip-components=1
+          install -Dm755 deps/ffmpeg/bin/ffmpeg AppDir/usr/bin/ffmpeg
+          AppDir/usr/bin/ffmpeg -version | head -n 1
+
+      - name: Download linuxdeploy + Qt plugin + appimagetool
+        run: |
+          mkdir -p tools
+          curl -fSL -o tools/linuxdeploy-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fSL -o tools/linuxdeploy-plugin-qt-x86_64.AppImage \
+            https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          curl -fSL -o tools/appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x tools/*.AppImage
+
+      - name: Bundle Qt 6, QtWebEngine, PDFium & libmpv into AppDir
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          QMAKE: '${{ env.Qt6_DIR }}/bin/qmake'
+          QML_SOURCES_PATHS: '${{ github.workspace }}/qml'
+          EXTRA_QT_PLUGINS: 'platforms;platforminputcontexts;wayland-shell-integration;wayland-decoration-client;xcbglintegrations;imageformats;iconengines;tls;networkinformation;multimedia'
+          EXTRA_QT_MODULES: 'webenginecore;webenginequick;pdf;websockets;webchannel;positioning;svg'
+        run: |
+          ./tools/linuxdeploy-x86_64.AppImage \
+            --appdir AppDir \
+            --executable AppDir/usr/bin/libreconnect \
+            --desktop-file AppDir/usr/share/applications/libreconnect.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/512x512/apps/libreconnect.png \
+            --plugin qt
+
+          # Ensure QtWebEngineProcess, ICU data, PAK resources & locales are bundled
+          QT_ROOT="${Qt6_DIR}"
+          mkdir -p AppDir/usr/libexec AppDir/usr/resources AppDir/usr/translations/qtwebengine_locales
+          cp -a "$QT_ROOT/libexec/QtWebEngineProcess" AppDir/usr/libexec/
+          cp -a "$QT_ROOT/resources/"* AppDir/usr/resources/
+          if [ -d "$QT_ROOT/translations/qtwebengine_locales" ]; then
+            cp -a "$QT_ROOT/translations/qtwebengine_locales/"* AppDir/usr/translations/qtwebengine_locales/
+          fi
+
+          # Ensure libmpv and its shared deps are bundled alongside Qt libs
+          MPV_LIB="$(ldd AppDir/usr/bin/libreconnect | awk '/libmpv\.so/ {print $3; exit}')"
+          if [ -n "$MPV_LIB" ] && [ -f "$MPV_LIB" ]; then
+            ./tools/linuxdeploy-x86_64.AppImage --appdir AppDir --library "$MPV_LIB"
+          fi
+
+          # Write qt.conf so QtWebEngine locates bundled resources/libexec relatively
+          cat << 'EOF' > AppDir/usr/bin/qt.conf
+          [Paths]
+          Prefix = ..
+          Libraries = lib
+          Plugins = plugins
+          Imports = qml
+          Qml2Imports = qml
+          LibraryExecutables = libexec
+          Data = .
+          Translations = translations
+          EOF
+
+          # Write self-contained AppRun wrapper (handles Ubuntu 24.04 AppArmor sandbox & bundled FFmpeg)
+          cat << 'EOF' > AppDir/AppRun
+          #!/usr/bin/env bash
+          set -e
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export PATH="${HERE}/usr/bin:${PATH}"
+          export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+          export QT_PLUGIN_PATH="${HERE}/usr/plugins"
+          export QML_IMPORT_PATH="${HERE}/usr/qml"
+          export QML2_IMPORT_PATH="${HERE}/usr/qml"
+          export QTWEBENGINEPROCESS_PATH="${HERE}/usr/libexec/QtWebEngineProcess"
+          export QTWEBENGINE_RESOURCES_PATH="${HERE}/usr/resources"
+          export QTWEBENGINE_LOCALES_PATH="${HERE}/usr/translations/qtwebengine_locales"
+          export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+          # Ubuntu 24.04+ restricts unprivileged user namespaces by default;
+          # allow Chromium/QtWebEngine to start cleanly without requiring sysctl changes.
+          if [ -z "${QTWEBENGINE_DISABLE_SANDBOX:-}" ]; then
+            export QTWEBENGINE_DISABLE_SANDBOX=1
+          fi
+
+          exec "${HERE}/usr/bin/libreconnect" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          # Verify critical bundled files before packaging
+          for req in \
+            AppDir/AppRun \
+            AppDir/usr/bin/libreconnect \
+            AppDir/usr/bin/ffmpeg \
+            AppDir/usr/libexec/QtWebEngineProcess \
+            AppDir/usr/resources/icudtl.dat; do
+            if [ ! -e "$req" ]; then
+              echo "ERROR: Missing required bundled file: $req" >&2
+              exit 1
+            fi
+          done
+
+      - name: Package Universal AppImage & Portable tar.gz
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          ARCH: 'x86_64'
+        run: |
+          mkdir -p dist
+          TAG="${{ steps.meta.outputs.tag }}"
+
+          # 1. Universal AppImage (double-click / chmod +x on any Linux distro)
+          ./tools/appimagetool-x86_64.AppImage AppDir "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
+          chmod +x "dist/LibreConnect-${TAG}-linux-x86_64.AppImage"
+
+          # 2. Portable tar.gz (for distros/environments without libfuse2)
+          PORTABLE_DIR="LibreConnect-${TAG}-linux-x86_64"
+          cp -a AppDir "$PORTABLE_DIR"
+          ln -sf AppRun "$PORTABLE_DIR/run-libreconnect.sh"
+          tar -czf "dist/LibreConnect-${TAG}-linux-x86_64-portable.tar.gz" "$PORTABLE_DIR"
+          ls -lh dist/
+
+      - name: Upload Universal Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-universal
+          path: |
+            dist/*.AppImage
+            dist/*-portable.tar.gz
+
   build-linux-deb:
     name: Build Ubuntu 24.04 (.deb)
     runs-on: ubuntu-24.04
@@ -138,17 +311,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/libreconnect.exe" "$stage/libreconnect.exe" -Force
 
-          # Deploy Qt 6 + QML + QtWebEngine + QtPdf + MSVC runtime
           windeployqt.exe --release --qmldir qml --no-translations --compiler-runtime "$stage/libreconnect.exe"
 
-          # Bundle libmpv-2.dll and ffmpeg.exe directly alongside libreconnect.exe
           $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
           if (-not $mpvDll) { throw "libmpv-2.dll not found" }
           Copy-Item $mpvDll.FullName "$stage/libmpv-2.dll" -Force
           Copy-Item "deps/ffmpeg.exe" "$stage/ffmpeg.exe" -Force
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          # Sanity-check critical bundled binaries
           foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "QtWebEngineProcess.exe")) {
             if (-not (Test-Path "$stage/$req")) {
               throw "Missing required bundled binary: $req"
@@ -163,10 +333,8 @@ jobs:
           $tag = "${{ steps.meta.outputs.tag }}"
           $ver = "${{ steps.meta.outputs.version }}"
 
-          # 1. Portable ZIP
           7z a -tzip "dist/LibreConnect-$tag-win64-portable.zip" ".\dist\win64\*" -mx=9
 
-          # 2. Inno Setup Installer (.exe)
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc).Source }
           & $iscc "/DAppVersion=$ver" "/DStageDir=..\..\dist\win64" "/DOutputDir=..\..\dist" "packaging\windows\installer.iss"
@@ -182,7 +350,7 @@ jobs:
 
   publish-release:
     name: Publish Draft GitHub Release
-    needs: [ build-linux-deb, build-windows ]
+    needs: [ build-linux-universal, build-linux-deb, build-windows ]
     runs-on: ubuntu-24.04
     steps:
       - name: Download all release artifacts
@@ -208,9 +376,15 @@ jobs:
             ## LibreConnect ${{ github.event.inputs.tag_name || github.ref_name }}
 
             ### دانلود و نصب / Download & Install
-            - **ویندوز (پیشنهادی):** فایل `*-win64-setup.exe` را اجرا کنید (شامل تمام پیش‌نیازها، `libmpv` و `FFmpeg` — بدون نیاز به نصب جداگانه و بدون نیاز به دسترسی Admin).
+            - **ویندوز (پیشنهادی):** فایل `*-win64-setup.exe` را اجرا کنید (شامل تمام پیش‌نیازها، `libmpv` و `FFmpeg`).
             - **ویندوز (پرتابل):** فایل `*-win64-portable.zip` را اکسترکت کرده و `libreconnect.exe` را اجرا کنید.
-            - **اوبونتو ۲۴.۰۴:**
+            - **لینوکس (همهٔ توزیع‌ها — بدون نیاز به نصب پیش‌نیاز):**
+              ```bash
+              chmod +x LibreConnect-*-linux-x86_64.AppImage
+              ./LibreConnect-*-linux-x86_64.AppImage
+              ```
+            - **لینوکس (پرتابل بدون FUSE):** فایل `*-linux-x86_64-portable.tar.gz` را اکسترکت کرده و `./run-libreconnect.sh` را اجرا کنید.
+            - **اوبونتو ۲۴.۰۴ (بستهٔ سیستمی `.deb`):**
               ```bash
               sudo apt install ./LibreConnect-*-ubuntu24.04-amd64.deb
               ```
