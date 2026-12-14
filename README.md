@@ -1,21 +1,21 @@
-&lt;p align=&quot;center&quot;&gt;
-  &lt;img src=&quot;resources/icons/libreconnect-128.png&quot; width=&quot;112&quot; height=&quot;112&quot; alt=&quot;LibreConnect Logo&quot; /&gt;
-&lt;/p&gt;
+<p align="center">
+  <img src="resources/icons/libreconnect-128.png" width="112" height="112" alt="LibreConnect Logo" />
+</p>
 
-&lt;h1 align=&quot;center&quot;&gt;LibreConnect&lt;/h1&gt;
+<h1 align="center">LibreConnect</h1>
 
-&lt;p align=&quot;center&quot;&gt;
-  &lt;strong&gt;Cross-platform native desktop client, instant offline ZIP recording player, batch downloader, and shareable video exporter for Adobe Connect.&lt;/strong&gt;
-  &lt;br /&gt;
+<p align="center">
+  <strong>Cross-platform native desktop client, instant offline ZIP recording player, batch downloader, and shareable video exporter for Adobe Connect.</strong>
+  <br />
   کلاینت دسکتاپ بومی، پخش‌کنندهٔ فوری جلسات ضبط‌شده، دانلودر دسته‌جمعی و خروجی‌گیر ویدیو برای کلاس‌های ادوبی کانکت
-&lt;/p&gt;
+</p>
 
-&lt;p align=&quot;center&quot;&gt;
-  &lt;a href=&quot;https://github.com/amirreza-a2a/libreconnect/releases&quot;&gt;&lt;img src=&quot;https://img.shields.io/github/v/release/amirreza-a2a/libreconnect?style=flat-square&amp;color=2563eb&quot; alt=&quot;Latest Release&quot; /&gt;&lt;/a&gt;
-  &lt;a href=&quot;LICENSE&quot;&gt;&lt;img src=&quot;https://img.shields.io/badge/license-GPL--3.0-22c55e?style=flat-square&quot; alt=&quot;License: GPL-3.0&quot; /&gt;&lt;/a&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/Qt-6.4%2B-41cd52?style=flat-square&quot; alt=&quot;Qt 6&quot; /&gt;
-  &lt;img src=&quot;https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-38bdf8?style=flat-square&quot; alt=&quot;Platform: Windows | Linux&quot; /&gt;
-&lt;/p&gt;
+<p align="center">
+  <a href="https://github.com/amirreza-a2a/libreconnect/releases"><img src="https://img.shields.io/github/v/release/amirreza-a2a/libreconnect?style=flat-square&color=2563eb" alt="Latest Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-22c55e?style=flat-square" alt="License: GPL-3.0" /></a>
+  <img src="https://img.shields.io/badge/Qt-6.4%2B-41cd52?style=flat-square" alt="Qt 6" />
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-38bdf8?style=flat-square" alt="Platform: Windows | Linux" />
+</p>
 
 ## Key Features
 
