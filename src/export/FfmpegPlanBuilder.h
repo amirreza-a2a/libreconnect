@@ -5,6 +5,7 @@
 #include <QStringView>
 #include <QVector>
 
+#include "AudioFilterChain.h"
 #include "TimelineModels.h"
 
 namespace LibreConnect {
@@ -36,7 +37,10 @@ struct PresetSpec {
 struct ExportPlanInput {
     ExportPreset preset = ExportPreset::Telegram;
     bool hasScreenshare = false;
-    bool voiceBoost = false;
+    VoiceEnhanceMode voiceEnhanceMode = VoiceEnhanceMode::Off;
+    QString rnnModelPath;
+    bool allowArnndn = true;
+    bool skipDenoiserStage = false;
     double totalDuration = 1.0;
     QVector<MediaSegment> audioSegments;
     QVector<MediaSegment> videoSegments;
@@ -56,7 +60,10 @@ PresetSpec presetSpec(ExportPreset preset);
 
 QString buildAudioFilterGraph(int firstAudioInputIdx,
                               const QVector<MediaSegment> &audioSegments,
-                              bool voiceBoost);
+                              VoiceEnhanceMode voiceEnhanceMode,
+                              const QString &rnnModelPath = QString(),
+                              bool allowArnndn = true,
+                              bool skipDenoiserStage = false);
 
 FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input);
 

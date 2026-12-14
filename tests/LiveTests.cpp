@@ -21,6 +21,7 @@
 
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
+#include "FfmpegPlanBuilder.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveRoomBootstrap.h"
@@ -65,6 +66,7 @@ private slots:
     void testBundledModelExtraction();
     void testAppSettingsVoiceEnhanceMigration();
     void testMpvFilterRuntimeErrorDetection();
+    void testFfmpegPlanBuilderVoiceModes();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1203,6 +1205,70 @@ void LiveTests::testMpvFilterRuntimeErrorDetection()
         QStringLiteral("ao/pulse"), QStringLiteral("warn"), QStringLiteral("underrun")));
     QVERIFY(!isMpvAudioFilterRuntimeError(
         QStringLiteral("lavfi"), QStringLiteral("info"), QStringLiteral("filter graph ready")));
+}
+
+void LiveTests::testFfmpegPlanBuilderVoiceModes()
+{
+    using namespace LibreConnect;
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString modelPath = ensureBundledRnnoiseModel(tmpDir.path());
+    QVERIFY(isValidRnnoiseModelFile(modelPath));
+
+    QVector<MediaSegment> twoSegs;
+    MediaSegment s0;
+    s0.filePath = QStringLiteral("/tmp/audio0.flv");
+    s0.recordingOffsetSec = 0.0;
+    s0.durationSec = 100.0;
+    MediaSegment s1;
+    s1.filePath = QStringLiteral("/tmp/audio1.flv");
+    s1.recordingOffsetSec = 12.5;
+    s1.durationSec = 80.0;
+    twoSegs << s0 << s1;
+
+    // 1) Off -> anull, no loudnorm
+    const QString offGraph = buildAudioFilterGraph(1, twoSegs, VoiceEnhanceMode::Off, modelPath, true);
+    QVERIFY(offGraph.contains(QStringLiteral("amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[amixed];[amixed]anull[aout]")));
+    QVERIFY(!offGraph.contains(QStringLiteral("loudnorm")));
+
+    // 2) Zero audio segments -> anull even if Studio mode requested
+    const QString zeroGraph = buildAudioFilterGraph(1, {}, VoiceEnhanceMode::Studio, modelPath, true);
+    QCOMPARE(zeroGraph, QStringLiteral("anullsrc=channel_layout=mono:sample_rate=44100[amixed];[amixed]anull[aout]"));
+
+    // 3) Clear export -> highpass=100, lowpass=7500, capped dynaudnorm, alimiter, loudnorm
+    const QString clearGraph = buildAudioFilterGraph(0, twoSegs.mid(0, 1), VoiceEnhanceMode::Clear, modelPath, true);
+    QVERIFY(clearGraph.contains(QStringLiteral("[amixed]highpass=f=100,lowpass=f=7500,")));
+    QVERIFY(clearGraph.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=4:r=0.5:p=0.92,alimiter=limit=0.95,loudnorm=I=-16:TP=-1.5:LRA=11[aout]")));
+
+    // 4) Studio AudioOnly (M4A) plan -> arnndn (no 7500Hz cut), lowpass=10000 after arnndn, loudnorm, and explicit -ar 44100
+    ExportPlanInput audioIn;
+    audioIn.preset = ExportPreset::Audio;
+    audioIn.voiceEnhanceMode = VoiceEnhanceMode::Studio;
+    audioIn.rnnModelPath = modelPath;
+    audioIn.allowArnndn = true;
+    audioIn.totalDuration = 120.0;
+    audioIn.audioSegments = twoSegs.mid(0, 1);
+    audioIn.outputPath = tmpDir.filePath(QStringLiteral("out.m4a"));
+
+    const FfmpegPlan audioPlan = buildFfmpegPlan(audioIn);
+    QCOMPARE(audioPlan.pipeline, ExportPipelineKind::AudioOnly);
+    const int fcIdx = audioPlan.arguments.indexOf(QStringLiteral("-filter_complex"));
+    QVERIFY(fcIdx >= 0 && fcIdx + 1 < audioPlan.arguments.size());
+    const QString fc = audioPlan.arguments.at(fcIdx + 1);
+    QVERIFY(fc.contains(QStringLiteral("aresample=48000,arnndn=m=")));
+    QVERIFY(fc.contains(QStringLiteral(":mix=0.82,lowpass=f=10000,")));
+    QVERIFY(fc.endsWith(QStringLiteral(",loudnorm=I=-16:TP=-1.5:LRA=11[aout]")));
+    QVERIFY(!fc.contains(QStringLiteral("lowpass=f=7500")));
+
+    const int arIdx = audioPlan.arguments.indexOf(QStringLiteral("-ar"));
+    QVERIFY(arIdx >= 0 && arIdx + 1 < audioPlan.arguments.size());
+    QCOMPARE(audioPlan.arguments.at(arIdx + 1), QStringLiteral("44100"));
+
+    // 5) Studio with allowArnndn=false -> afftdn fallback + loudnorm
+    const QString fallbackGraph = buildAudioFilterGraph(0, twoSegs.mid(0, 1), VoiceEnhanceMode::Studio, modelPath, false);
+    QVERIFY(fallbackGraph.contains(QStringLiteral("afftdn=nr=12:nf=-35:tn=1,lowpass=f=10000,")));
+    QVERIFY(fallbackGraph.endsWith(QStringLiteral(",loudnorm=I=-16:TP=-1.5:LRA=11[aout]")));
 }
 
 QTEST_MAIN(LiveTests)

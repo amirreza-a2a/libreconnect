@@ -5,7 +5,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
 
@@ -187,6 +193,48 @@ bool isMpvAudioFilterRuntimeError(const QString &prefix, const QString &level, c
         return msg.contains(QLatin1String("audio filter initialized failed"));
     }
     return false;
+}
+
+bool probeFfmpegFilter(const QString &ffmpegExecutable, const QString &filterName)
+{
+    const QString exe = ffmpegExecutable.trimmed();
+    const QString cleanFilter = filterName.trimmed().toLower();
+    if (exe.isEmpty() || cleanFilter.isEmpty()) {
+        return false;
+    }
+
+    static QMutex cacheMutex;
+    static QHash<QString, QSet<QString>> filterCache;
+
+    {
+        QMutexLocker lock(&cacheMutex);
+        const auto it = filterCache.constFind(exe);
+        if (it != filterCache.cend()) {
+            return it.value().contains(cleanFilter);
+        }
+    }
+
+    QProcess proc;
+    proc.start(exe, {QStringLiteral("-hide_banner"), QStringLiteral("-filters")});
+    QSet<QString> parsedFilters;
+    bool queriedOk = false;
+    if (proc.waitForFinished(4000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0) {
+        queriedOk = true;
+        const QString output = QString::fromUtf8(proc.readAllStandardOutput());
+        static const QRegularExpression lineRe(QStringLiteral(R"(^\s*[T.S]{1,3}[C.]?\s+([A-Za-z0-9_]+)\s+)"));
+        for (const QString &line : output.split(QLatin1Char('\n'))) {
+            const QRegularExpressionMatch m = lineRe.match(line);
+            if (m.hasMatch()) {
+                parsedFilters.insert(m.captured(1).toLower());
+            }
+        }
+    }
+
+    if (queriedOk) {
+        QMutexLocker lock(&cacheMutex);
+        filterCache.insert(exe, parsedFilters);
+    }
+    return parsedFilters.contains(cleanFilter);
 }
 
 } // namespace LibreConnect

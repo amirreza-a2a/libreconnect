@@ -62,7 +62,10 @@ PresetSpec presetSpec(ExportPreset preset)
 
 QString buildAudioFilterGraph(int firstAudioInputIdx,
                               const QVector<MediaSegment> &audioSegments,
-                              bool voiceBoost)
+                              VoiceEnhanceMode voiceEnhanceMode,
+                              const QString &rnnModelPath,
+                              bool allowArnndn,
+                              bool skipDenoiserStage)
 {
     QStringList parts;
     const int count = static_cast<int>(audioSegments.size());
@@ -105,8 +108,20 @@ QString buildAudioFilterGraph(int firstAudioInputIdx,
                      .arg(count);
     }
 
-    if (voiceBoost && count > 0) {
-        parts << QStringLiteral("[amixed]highpass=f=80,dynaudnorm=f=150:g=15:p=0.9[aout]");
+    if (voiceEnhanceMode != VoiceEnhanceMode::Off && count > 0) {
+        AudioFilterOptions opts;
+        opts.mode = voiceEnhanceMode;
+        opts.rnnModelPath = rnnModelPath;
+        opts.allowArnndn = allowArnndn;
+        opts.allowLadspa = false;
+        opts.skipDenoiserStage = skipDenoiserStage;
+        opts.forExport = true;
+        const AudioFilterResult res = buildVoiceFilterChain(opts);
+        if (!res.filterExpression.isEmpty()) {
+            parts << QStringLiteral("[amixed]%1[aout]").arg(res.filterExpression);
+        } else {
+            parts << QStringLiteral("[amixed]anull[aout]");
+        }
     } else {
         parts << QStringLiteral("[amixed]anull[aout]");
     }
@@ -213,7 +228,12 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         videoMapLabel = QStringLiteral("0:v");
     }
 
-    filterParts << buildAudioFilterGraph(firstAudioIdx, input.audioSegments, input.voiceBoost);
+    filterParts << buildAudioFilterGraph(firstAudioIdx,
+                                        input.audioSegments,
+                                        input.voiceEnhanceMode,
+                                        input.rnnModelPath,
+                                        input.allowArnndn,
+                                        input.skipDenoiserStage);
     args << QStringLiteral("-filter_complex") << filterParts.join(QLatin1Char(';'));
 
     if (!isAudioOnly) {

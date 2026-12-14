@@ -47,7 +47,7 @@ public:
     Q_INVOKABLE void startExport(TimelineEngine *engine,
                                  const QString &outputPathOrUrl,
                                  const QString &presetId,
-                                 bool voiceBoost,
+                                 int voiceEnhanceMode,
                                  bool includeChatSubtitles,
                                  bool darkBoard,
                                  bool followPdfZoom);

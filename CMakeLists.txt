@@ -496,6 +496,8 @@ if(Qt6Test_FOUND)
 
         src/core/FormatUtils.cpp
 
+        src/export/FfmpegPlanBuilder.cpp
+
         src/web/RecordingQueueModel.cpp
 
         src/web/WebSessionManager.cpp
@@ -517,6 +519,10 @@ if(Qt6Test_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/src
 
             ${CMAKE_CURRENT_SOURCE_DIR}/src/core
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/export
+
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/player
 
             ${CMAKE_CURRENT_SOURCE_DIR}/src/web
 

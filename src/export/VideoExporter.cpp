@@ -1,5 +1,6 @@
 #include "VideoExporter.h"
 
+#include "AudioFilterChain.h"
 #include "ChatModel.h"
 #include "FfmpegPlanBuilder.h"
 #include "FfmpegProgressParser.h"
@@ -43,7 +44,7 @@ struct ExportJob {
     QString outputPath;
     QString archiveName;
     LibreConnect::ExportPreset preset = LibreConnect::ExportPreset::Telegram;
-    bool voiceBoost = false;
+    int voiceEnhanceMode = 0;
     bool includeChatSubtitles = false;
     bool darkBoard = false;
     bool followPdfZoom = true;
@@ -323,7 +324,7 @@ void VideoExporter::openOutputFile() const
 void VideoExporter::startExport(TimelineEngine *engine,
                                 const QString &outputPathOrUrl,
                                 const QString &presetId,
-                                bool voiceBoost,
+                                int voiceEnhanceMode,
                                 bool includeChatSubtitles,
                                 bool darkBoard,
                                 bool followPdfZoom)
@@ -383,7 +384,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
     job->outputPath = outPath;
     job->archiveName = engine->archiveName();
     job->preset = preset;
-    job->voiceBoost = voiceBoost;
+    job->voiceEnhanceMode = static_cast<int>(LibreConnect::clampVoiceEnhanceMode(voiceEnhanceMode));
     job->includeChatSubtitles = includeChatSubtitles && (preset != LibreConnect::ExportPreset::Audio);
     job->darkBoard = darkBoard;
     job->followPdfZoom = followPdfZoom;
@@ -460,17 +461,27 @@ void VideoExporter::startExport(TimelineEngine *engine,
         const QString stagedPath = job->outputPath + QStringLiteral(".libreconnect.part");
         QFile::remove(stagedPath);
 
+        const LibreConnect::VoiceEnhanceMode enhanceMode = LibreConnect::clampVoiceEnhanceMode(job->voiceEnhanceMode);
+        const QString rnnModelPath = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio)
+                                         ? LibreConnect::ensureBundledRnnoiseModel()
+                                         : QString();
+        bool allowArnndn = (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio)
+                           && !rnnModelPath.isEmpty()
+                           && LibreConnect::probeFfmpegFilter(job->ffmpegExe, QStringLiteral("arnndn"));
+
         LibreConnect::ExportPlanInput planInput;
         planInput.preset = job->preset;
         planInput.hasScreenshare = job->hasScreenshare;
-        planInput.voiceBoost = job->voiceBoost;
+        planInput.voiceEnhanceMode = enhanceMode;
+        planInput.rnnModelPath = rnnModelPath;
+        planInput.allowArnndn = allowArnndn;
         planInput.totalDuration = job->totalDuration;
         planInput.audioSegments = job->audioSegments;
         planInput.videoSegments = job->videoSegments;
         planInput.srtPath = srtPath;
         planInput.outputPath = stagedPath;
 
-        const LibreConnect::FfmpegPlan plan = LibreConnect::buildFfmpegPlan(planInput);
+        LibreConnect::FfmpegPlan plan = LibreConnect::buildFfmpegPlan(planInput);
 
         QElapsedTimer wallClock;
         wallClock.start();
@@ -487,12 +498,15 @@ void VideoExporter::startExport(TimelineEngine *engine,
                          QString(),
                          QString());
 
-            ScopedFfmpegProcess scopedProc;
-            QProcess &proc = scopedProc.process();
-            proc.start(job->ffmpegExe, plan.arguments);
-            if (!proc.waitForStarted(8000)) {
-                errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
-            } else {
+            auto runFfmpegPass = [&](const QStringList &ffmpegArgs) {
+                stderrTail.clear();
+                ScopedFfmpegProcess scopedProc;
+                QProcess &proc = scopedProc.process();
+                proc.start(job->ffmpegExe, ffmpegArgs);
+                if (!proc.waitForStarted(8000)) {
+                    errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
+                    return;
+                }
                 LibreConnect::FfmpegProgressParser progressParser;
                 QElapsedTimer uiThrottle;
                 uiThrottle.start();
@@ -537,6 +551,19 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                      ? VideoExporter::tr("خروجی FFmpeg با کد خطای %1 متوقف شد.").arg(proc.exitCode())
                                      : VideoExporter::tr("خطای FFmpeg: %1").arg(stderrStr.right(240));
                     }
+                }
+            };
+
+            runFfmpegPass(plan.arguments);
+            if (!ok && !cancelled && planInput.allowArnndn) {
+                const QString errLower = QString::fromUtf8(stderrTail).toLower();
+                if (errLower.contains(QLatin1String("arnndn")) || errLower.contains(QLatin1String("no such filter"))) {
+                    qWarning() << "[VideoExporter] arnndn failed in FFmpeg, retrying with afftdn fallback";
+                    QFile::remove(stagedPath);
+                    errMsg.clear();
+                    planInput.allowArnndn = false;
+                    plan = LibreConnect::buildFfmpegPlan(planInput);
+                    runFfmpegPass(plan.arguments);
                 }
             }
         } else {
