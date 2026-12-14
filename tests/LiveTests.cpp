@@ -21,6 +21,7 @@
 
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
+#include "DeepFilterManager.h"
 #include "FfmpegPlanBuilder.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
@@ -67,6 +68,7 @@ private slots:
     void testAppSettingsVoiceEnhanceMigration();
     void testMpvFilterRuntimeErrorDetection();
     void testFfmpegPlanBuilderVoiceModes();
+    void testDeepFilterManagerDownloadVerifyUninstall();
 };
 
 void LiveTests::testSoSyncUserListAndRoles()
@@ -1269,6 +1271,79 @@ void LiveTests::testFfmpegPlanBuilderVoiceModes()
     const QString fallbackGraph = buildAudioFilterGraph(0, twoSegs.mid(0, 1), VoiceEnhanceMode::Studio, modelPath, false);
     QVERIFY(fallbackGraph.contains(QStringLiteral("afftdn=nr=12:nf=-35:tn=1,lowpass=f=10000,")));
     QVERIFY(fallbackGraph.endsWith(QStringLiteral(",loudnorm=I=-16:TP=-1.5:LRA=11[aout]")));
+}
+
+void LiveTests::testDeepFilterManagerDownloadVerifyUninstall()
+{
+    const QByteArray mockCliPayload = QByteArrayLiteral("#!/bin/sh\necho mock-deep-filter\n") + QByteArray(1024, 'A');
+    const QByteArray mockCliSha = QCryptographicHash::hash(mockCliPayload, QCryptographicHash::Sha256).toHex();
+    const QByteArray mockSoPayload = QByteArrayLiteral("ELF-MOCK-LADSPA") + QByteArray(1024, 'B');
+    const QByteArray mockSoSha = QCryptographicHash::hash(mockSoPayload, QCryptographicHash::Sha256).toHex();
+
+    QTcpServer srv;
+    QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, mockCliPayload, mockSoPayload]() {
+        while (srv.hasPendingConnections()) {
+            QTcpSocket *sock = srv.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, mockCliPayload, mockSoPayload]() {
+                const QByteArray req = sock->readAll();
+                const QByteArray body = req.contains("/ladspa.so") ? mockSoPayload : mockCliPayload;
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: "
+                    + QByteArray::number(body.size())
+                    + "\r\nConnection: close\r\n\r\n" + body;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    QTemporaryDir pluginDir;
+    QVERIFY(pluginDir.isValid());
+    const QString baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(srv.serverPort());
+
+    // 1) Mismatched SHA-256 must fail cleanly and leave installed=false
+    DeepFilterManager badMgr;
+    badMgr.setOverrideConfigForTest(
+        pluginDir.path(),
+        baseUrl + QStringLiteral("/deep-filter"),
+        QByteArray(64, '0'),
+        baseUrl + QStringLiteral("/ladspa.so"),
+        mockSoSha);
+    QSignalSpy failSpy(&badMgr, &DeepFilterManager::installFailed);
+    badMgr.install();
+    QVERIFY(failSpy.wait(4000));
+    QVERIFY(!badMgr.installed());
+    QVERIFY(!badMgr.errorMessage().isEmpty());
+
+    // 2) Valid SHA-256 installs CLI (+ LADSPA on Linux), sets executable permission on Unix, then uninstalls cleanly
+    DeepFilterManager okMgr;
+    okMgr.setOverrideConfigForTest(
+        pluginDir.path(),
+        baseUrl + QStringLiteral("/deep-filter"),
+        mockCliSha,
+        baseUrl + QStringLiteral("/ladspa.so"),
+        mockSoSha);
+    QSignalSpy doneSpy(&okMgr, &DeepFilterManager::installCompleted);
+    okMgr.install();
+    QVERIFY(doneSpy.wait(4000));
+    QVERIFY(okMgr.installed());
+    QVERIFY(!okMgr.cliExecutablePath().isEmpty());
+    QVERIFY(DeepFilterManager::verifyFileSha256(okMgr.cliExecutablePath(), mockCliSha));
+#ifndef Q_OS_WIN
+    QVERIFY(QFileInfo(okMgr.cliExecutablePath()).isExecutable());
+    if (okMgr.ladspaPlaybackSupported()) {
+        QVERIFY(okMgr.ladspaInstalled());
+        QVERIFY(DeepFilterManager::verifyFileSha256(okMgr.ladspaPluginPath(), mockSoSha));
+    }
+#endif
+
+    const QString installedCli = okMgr.cliExecutablePath();
+    okMgr.uninstall();
+    QVERIFY(!okMgr.installed());
+    QVERIFY(okMgr.cliExecutablePath().isEmpty());
+    QVERIFY(!QFileInfo::exists(installedCli));
 }
 
 QTEST_MAIN(LiveTests)

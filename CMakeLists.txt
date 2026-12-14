@@ -238,6 +238,10 @@ qt_add_qml_module(libreconnect
 
         src/core/AudioFilterChain.cpp
 
+        src/core/DeepFilterManager.h
+
+        src/core/DeepFilterManager.cpp
+
         src/core/FormatUtils.h
 
         src/core/FormatUtils.cpp
@@ -491,6 +495,10 @@ if(Qt6Test_FOUND)
         src/core/AppSettings.cpp
 
         src/core/AudioFilterChain.cpp
+
+        src/core/DeepFilterManager.h
+
+        src/core/DeepFilterManager.cpp
 
         src/core/DeepLinkParser.cpp
 
