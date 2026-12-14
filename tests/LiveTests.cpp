@@ -54,6 +54,8 @@ class LiveTests : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void testSoSyncUserListAndRoles();
     void testChangeListOldValueAndTopLevelData();
     void testSoSyncCmdStringChat();
@@ -71,7 +73,61 @@ private slots:
     void testFfmpegPlanBuilderVoiceModes();
     void testDeepFilterManagerDownloadVerifyUninstall();
     void testDeepFilterExportPrepassPlan();
+
+private:
+    QTemporaryDir m_testConfigDir;
+    bool m_prevTestMode = false;
+    QSettings::Format m_prevSettingsFormat = QSettings::NativeFormat;
+    QString m_prevOrg;
+    QString m_prevApp;
 };
+
+void LiveTests::initTestCase()
+{
+    QVERIFY(m_testConfigDir.isValid());
+
+    m_prevTestMode = QStandardPaths::isTestModeEnabled();
+    m_prevSettingsFormat = QSettings::defaultFormat();
+    m_prevOrg = QCoreApplication::organizationName();
+    m_prevApp = QCoreApplication::applicationName();
+
+    // Isolate Qt standard paths and QSettings completely so tests never touch real user config/data files
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("LibreConnectLiveTests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_testConfigDir.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_testConfigDir.path());
+
+    QSettings settings;
+    settings.clear();
+    settings.sync();
+    QVERIFY(QDir::cleanPath(settings.fileName()).startsWith(QDir::cleanPath(m_testConfigDir.path())));
+}
+
+void LiveTests::cleanupTestCase()
+{
+    {
+        QSettings settings;
+        if (QDir::cleanPath(settings.fileName()).startsWith(QDir::cleanPath(m_testConfigDir.path()))) {
+            settings.clear();
+            settings.sync();
+        }
+    }
+
+    if (QStandardPaths::isTestModeEnabled()) {
+        const QString localBase = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (!localBase.isEmpty()) {
+            QDir(QDir(localBase).filePath(QStringLiteral("models"))).removeRecursively();
+            QDir(QDir(localBase).filePath(QStringLiteral("plugins"))).removeRecursively();
+        }
+    }
+
+    QSettings::setDefaultFormat(m_prevSettingsFormat);
+    QCoreApplication::setOrganizationName(m_prevOrg);
+    QCoreApplication::setApplicationName(m_prevApp);
+    QStandardPaths::setTestModeEnabled(m_prevTestMode);
+}
 
 void LiveTests::testSoSyncUserListAndRoles()
 {
@@ -1147,12 +1203,16 @@ void LiveTests::testBundledModelExtraction()
     QCOMPARE(repairedPath, modelPath);
     QVERIFY(LibreConnect::isValidRnnoiseModelFile(repairedPath));
 
-    // Verify default extraction targets AppLocalDataLocation/models/bd.rnnn cleanly (isolated via Qt test mode)
-    const bool prevTestMode = QStandardPaths::isTestModeEnabled();
-    QStandardPaths::setTestModeEnabled(true);
-    auto restoreTestMode = qScopeGuard([prevTestMode]() { QStandardPaths::setTestModeEnabled(prevTestMode); });
+    // Verify default extraction targets test-isolated AppLocalDataLocation/models/bd.rnnn cleanly
+    QVERIFY(QStandardPaths::isTestModeEnabled());
     const QString expectedLocalBase = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     const QString defaultExtracted = LibreConnect::ensureBundledRnnoiseModel();
+    auto removeDefaultExtracted = qScopeGuard([&defaultExtracted]() {
+        if (!defaultExtracted.isEmpty()) {
+            const QFileInfo fi(defaultExtracted);
+            QDir(fi.absolutePath()).remove(fi.fileName());
+        }
+    });
     QVERIFY(!defaultExtracted.isEmpty());
     QCOMPARE(QFileInfo(defaultExtracted).absolutePath(), QDir(expectedLocalBase).filePath(QStringLiteral("models")));
     QVERIFY(LibreConnect::isValidRnnoiseModelFile(defaultExtracted));
@@ -1168,7 +1228,14 @@ void LiveTests::testAppSettingsVoiceEnhanceMigration()
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfgDir.path());
     QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
     QCoreApplication::setApplicationName(QStringLiteral("SettingsMigrationTest"));
-    auto restore = qScopeGuard([&]() {
+    auto restore = qScopeGuard([this, prevOrg, prevApp]() {
+        {
+            QSettings cleanup;
+            cleanup.clear();
+            cleanup.sync();
+        }
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_testConfigDir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_testConfigDir.path());
         QCoreApplication::setOrganizationName(prevOrg);
         QCoreApplication::setApplicationName(prevApp);
     });
