@@ -78,6 +78,8 @@ public:
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
 
     Q_INVOKABLE void attachProfile(QObject *profileObj);
+    Q_INVOKABLE void refreshCookiesFromProfile();
+    Q_INVOKABLE QString liveObserverScriptSource() const;
     Q_INVOKABLE void handleWebDownload(QObject *downloadObj);
     Q_INVOKABLE void noteVisitedUrl(const QUrl &url);
     Q_INVOKABLE void downloadPdfFromServer(const QString &serverBaseUrl,

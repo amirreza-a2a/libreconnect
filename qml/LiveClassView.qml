@@ -326,129 +326,61 @@ Item {
 
     onTabActiveChanged: root.maybeNavigateInitial()
 
-    function installLiveBootstrapObserver() {
-        const observerJs = `
-            (function() {
-                if (window.__lcObserverInstalled) return;
-                window.__lcObserverInstalled = true;
-                function getStore() {
-                    try {
-                        if (window.top && window.top.location && window.top.location.origin === window.location.origin) {
-                            window.top.__lcLiveBootstrap = window.top.__lcLiveBootstrap || {};
-                            return window.top.__lcLiveBootstrap;
-                        }
-                    } catch (e) {}
-                    window.__lcLiveBootstrap = window.__lcLiveBootstrap || {};
-                    return window.__lcLiveBootstrap;
-                }
-                function record(patch) {
-                    if (!patch) return;
-                    var s = getStore();
-                    for (var k in patch) {
-                        if (patch[k]) s[k] = patch[k];
-                    }
-                    s.originUrl = s.originUrl || (window.location.origin || "");
-                    s.host = s.host || (window.location.hostname || "");
-                    if (document && document.title) s.roomName = document.title;
-                }
-                function inspectObj(obj, depth) {
-                    if (!obj || depth > 4) return;
-                    if (typeof obj === "string") {
-                        if (obj.indexOf("meetingas3app") !== -1 || obj.indexOf("ticket") !== -1 || obj.indexOf("wss://") !== -1) {
-                            try {
-                                var parsed = JSON.parse(obj);
-                                inspectObj(parsed, depth + 1);
-                            } catch (e) {
-                                var mRtmp = obj.match(/rtmps?:\/\/[^"'\s]+meetingas3app[^"'\s]*/i);
-                                if (mRtmp) record({ rtmpUrl: mRtmp[0] });
-                                var mWs = obj.match(/wss?:\/\/[^"'\s]+/i);
-                                if (mWs) record({ wsUrl: mWs[0] });
-                            }
-                        }
-                        return;
-                    }
-                    if (typeof obj !== "object") return;
-                    if (typeof obj.url === "string" && obj.url.indexOf("meetingas3app") !== -1) {
-                        record({ rtmpUrl: obj.url });
-                    }
-                    if (typeof obj.wsUrl === "string" && obj.wsUrl.indexOf("ws") === 0) {
-                        record({ wsUrl: obj.wsUrl });
-                    }
-                    if (typeof obj.ticket === "string" && obj.ticket.length >= 12) {
-                        record({ ticket: obj.ticket });
-                    }
-                    if (typeof obj.swfUrl === "string" && obj.swfUrl.indexOf("http") === 0) {
-                        record({ swfUrl: obj.swfUrl });
-                    }
-                    var keys = Object.keys(obj);
-                    var limit = Math.min(keys.length, 20);
-                    for (var i = 0; i < limit; i++) {
-                        var v = obj[keys[i]];
-                        if (v && (typeof v === "object" || typeof v === "string")) {
-                            if (typeof ArrayBuffer !== "undefined" && (v instanceof ArrayBuffer || ArrayBuffer.isView(v))) {
-                                continue;
-                            }
-                            inspectObj(v, depth + 1);
-                        }
-                    }
-                }
-                if (typeof Worker !== "undefined" && Worker.prototype && Worker.prototype.postMessage) {
-                    var origPost = Worker.prototype.postMessage;
-                    Worker.prototype.postMessage = function(msg) {
-                        try { inspectObj(msg, 0); } catch (e) {}
-                        return origPost.apply(this, arguments);
-                    };
-                }
-                if (typeof WebSocket !== "undefined") {
-                    var OrigWS = WebSocket;
-                    var origSend = OrigWS.prototype.send;
-                    OrigWS.prototype.send = function(data) {
-                        try { inspectObj(data, 0); } catch (e) {}
-                        return origSend.apply(this, arguments);
-                    };
-                    var WrappedWS = function(url, protocols) {
-                        try {
-                            if (typeof url === "string" && url.indexOf("ws") === 0) {
-                                record({ wsUrl: url });
-                            }
-                        } catch (e) {}
-                        return arguments.length > 1 ? new OrigWS(url, protocols) : new OrigWS(url);
-                    };
-                    WrappedWS.prototype = OrigWS.prototype;
-                    WrappedWS.CONNECTING = OrigWS.CONNECTING;
-                    WrappedWS.OPEN = OrigWS.OPEN;
-                    WrappedWS.CLOSING = OrigWS.CLOSING;
-                    WrappedWS.CLOSED = OrigWS.CLOSED;
-                    window.WebSocket = WrappedWS;
-                }
-            })();
-        `
-        webView.userScripts.collection = [{
-            name: "LibreConnectLiveBootstrapObserver",
-            sourceCode: observerJs,
-            injectionPoint: WebEngineScript.DocumentCreation,
-            worldId: WebEngineScript.MainWorld,
-            runsOnSubFrames: true
-        }]
-    }
-
     function queryCapturedLiveBootstrapAndConnect() {
         const js = `
             (function() {
                 var s = window.__lcLiveBootstrap || {};
-                var out = {
+                var rawSwf = s.rawSwfParam || "";
+                var roomName = s.roomName || "";
+                if (!rawSwf && typeof window.swfParam === "string" && window.swfParam.indexOf("swfUrl=") !== -1) {
+                    rawSwf = window.swfParam;
+                }
+                if (!rawSwf && window.location && window.location.search && window.location.search.indexOf("swfUrl=") !== -1) {
+                    rawSwf = window.location.search.replace(/^\\?/, "");
+                }
+                if (!roomName && typeof window.roomNameForMobile === "string" && window.roomNameForMobile) {
+                    roomName = window.roomNameForMobile;
+                }
+                try {
+                    var frames = document.querySelectorAll("iframe");
+                    for (var i = 0; i < frames.length; i++) {
+                        var fr = frames[i];
+                        if (!rawSwf && fr.src && fr.src.indexOf("swfUrl=") !== -1) {
+                            var q = fr.src.indexOf("?");
+                            if (q !== -1) rawSwf = fr.src.slice(q + 1);
+                        }
+                        try {
+                            var cw = fr.contentWindow;
+                            if (cw) {
+                                if (!rawSwf && typeof cw.swfParam === "string" && cw.swfParam.indexOf("swfUrl=") !== -1) {
+                                    rawSwf = cw.swfParam;
+                                }
+                                var fs = cw.__lcLiveBootstrap;
+                                if (fs) {
+                                    if (!s.ticket && fs.ticket) s.ticket = fs.ticket;
+                                    if (!s.rtmpUrl && fs.rtmpUrl) s.rtmpUrl = fs.rtmpUrl;
+                                    if (!s.wsUrl && fs.wsUrl) s.wsUrl = fs.wsUrl;
+                                    if (!s.swfUrl && fs.swfUrl) s.swfUrl = fs.swfUrl;
+                                    if (!rawSwf && fs.rawSwfParam) rawSwf = fs.rawSwfParam;
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                } catch (e) {}
+                return {
                     wsUrl: s.wsUrl || "",
                     rtmpUrl: s.rtmpUrl || "",
                     ticket: s.ticket || "",
                     swfUrl: s.swfUrl || "",
+                    rawSwfParam: rawSwf,
                     originUrl: s.originUrl || (window.location.origin || ""),
                     host: s.host || (window.location.hostname || ""),
-                    roomName: s.roomName || (document.title || "")
+                    roomName: roomName || (document.title || "")
                 };
-                return out;
             })();
         `
-        const expectedHost = root.extractHost(urlInput.text)
+        const pageUrl = webView.url.toString()
+        const expectedHost = root.extractHost(pageUrl !== "" ? pageUrl : urlInput.text)
         webView.runJavaScript(js, function(res) {
             if (res && expectedHost !== "" && res.host && res.host.toLowerCase() !== expectedHost) {
                 nativeLivePanel.connectWithCapturedOrFallback(null)
@@ -459,7 +391,6 @@ Item {
     }
 
     Component.onCompleted: {
-        root.installLiveBootstrapObserver()
         root.componentReady = true
         root.maybeNavigateInitial()
     }
@@ -830,6 +761,7 @@ Item {
 
                 onLoadingChanged: (loadRequest) => {
                     if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                        root.webSession.refreshCookiesFromProfile()
                         root.scanPageForRecordings(true)
                     }
                 }

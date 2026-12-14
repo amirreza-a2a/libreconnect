@@ -47,7 +47,7 @@ Rectangle {
     }
 
     function connectWithCapturedOrFallback(captured) {
-        if (captured && captured.ticket && captured.rtmpUrl) {
+        if (captured && (captured.rawSwfParam || (captured.ticket && (captured.rtmpUrl || captured.wsUrl)))) {
             liveClient.connectWithBootstrap(captured)
             return
         }

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkCookie>
 #include <QNetworkCookieJar>
 #include <QNetworkRequest>
 #include <QPair>
@@ -76,9 +77,13 @@ void LiveRoomClient::disconnectInternal(bool emitSignals)
     m_handRaised = false;
     m_nextResponderId = 1;
     m_nextNsCounter = 0;
+    m_activeChatPodId.clear();
     m_activeChatSoName.clear();
     m_attendeeMap.clear();
     m_streamsByNsId.clear();
+    m_pendingPlayByNsId.clear();
+    m_chatHistoryResponders.clear();
+    m_pendingLocalChatTexts.clear();
     m_subscribedStreamNames.clear();
     m_attendees.clear();
     m_activeStreams.clear();
@@ -128,24 +133,29 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
         targetUrl.setQuery(q);
     }
 
-    // Copy host cookies from WebSessionManager properly via setCookiesFromUrl + explicit Cookie header
+    // Copy host cookies from WebSessionManager via insertCookie (preserving HttpOnly/session cookies) + Cookie header
     auto *jar = new QNetworkCookieJar(&m_nam);
     QByteArray cookieHeader;
     if (auto *session = qobject_cast<WebSessionManager *>(webSessionObj)) {
-        QList<QNetworkCookie> hostCookies = session->cookiesForHost(parsed.host);
-        for (QNetworkCookie &c : hostCookies) {
+        const QList<QNetworkCookie> hostCookies = session->cookiesForHost(parsed.host);
+        for (QNetworkCookie c : hostCookies) {
             if (c.path().isEmpty()) {
                 c.setPath(QStringLiteral("/"));
             }
+            if (c.domain().isEmpty()) {
+                c.setDomain(parsed.host);
+            }
+            jar->insertCookie(c);
         }
-        jar->setCookiesFromUrl(hostCookies, targetUrl);
         cookieHeader = session->cookieHeaderForHost(parsed.host);
     }
     if (!parsed.sessionToken.isEmpty()) {
         QNetworkCookie tok(QByteArrayLiteral("BREEZESESSION"), parsed.sessionToken.toUtf8());
         tok.setDomain(parsed.host);
         tok.setPath(QStringLiteral("/"));
-        jar->setCookiesFromUrl({tok}, targetUrl);
+        tok.setSecure(parsed.useHttps);
+        tok.setHttpOnly(true);
+        jar->insertCookie(tok);
         if (!cookieHeader.contains("BREEZESESSION=")) {
             if (!cookieHeader.isEmpty()) {
                 cookieHeader.append("; ");
@@ -189,6 +199,7 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
 
         const auto netErr = replyPtr->error();
         const QString errStr = replyPtr->errorString();
+        const QString finalUrl = replyPtr->url().toString();
         const QByteArray bodyBytes = replyPtr->readAll();
         replyPtr->deleteLater();
 
@@ -201,7 +212,7 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
         }
 
         const auto info = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
-            QString::fromUtf8(bodyBytes), originUrl, host);
+            QString::fromUtf8(bodyBytes), originUrl, host, finalUrl);
         if (!info.valid) {
             m_connecting = false;
             m_lastError = info.errorMessage;
@@ -231,13 +242,41 @@ void LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap)
     emit stateChanged();
     return;
 #else
-    const QString ticket = bootstrapMap.value(QStringLiteral("ticket")).toString().trimmed();
-    const QString rtmpUrl = bootstrapMap.value(QStringLiteral("rtmpUrl")).toString().trimmed();
+    QString ticket = bootstrapMap.value(QStringLiteral("ticket")).toString().trimmed();
+    QString rtmpUrl = bootstrapMap.value(QStringLiteral("rtmpUrl")).toString().trimmed();
     QString wsUrl = bootstrapMap.value(QStringLiteral("wsUrl")).toString().trimmed();
     QString originUrl = bootstrapMap.value(QStringLiteral("originUrl")).toString().trimmed();
     QString host = bootstrapMap.value(QStringLiteral("host")).toString().trimmed().toLower();
     QString swfUrl = bootstrapMap.value(QStringLiteral("swfUrl")).toString().trimmed();
-    const QString roomName = bootstrapMap.value(QStringLiteral("roomName")).toString().trimmed();
+    QString roomName = bootstrapMap.value(QStringLiteral("roomName")).toString().trimmed();
+    const QString rawSwfParam = bootstrapMap.value(QStringLiteral("rawSwfParam")).toString().trimmed();
+
+    if (!rawSwfParam.isEmpty()) {
+        const auto swfInfo = LibreConnect::LiveRoomBootstrap::parseSwfParam(rawSwfParam, originUrl, host, roomName);
+        if (swfInfo.valid) {
+            if (ticket.isEmpty()) {
+                ticket = swfInfo.ticket;
+            }
+            if (rtmpUrl.isEmpty()) {
+                rtmpUrl = swfInfo.rtmpUrl;
+            }
+            if (wsUrl.isEmpty()) {
+                wsUrl = swfInfo.wsUrl;
+            }
+            if (originUrl.isEmpty()) {
+                originUrl = swfInfo.originUrl;
+            }
+            if (host.isEmpty()) {
+                host = swfInfo.host;
+            }
+            if (swfUrl.isEmpty()) {
+                swfUrl = swfInfo.swfUrl;
+            }
+            if (roomName.isEmpty()) {
+                roomName = swfInfo.roomName;
+            }
+        }
+    }
 
     if (host.isEmpty() && !originUrl.isEmpty()) {
         host = QUrl(originUrl).host().toLower();
@@ -254,6 +293,13 @@ void LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap)
                     .arg(isHttps ? QStringLiteral("wss") : QStringLiteral("ws"),
                          host,
                          isHttps ? QStringLiteral("1443") : QStringLiteral("1935"));
+    }
+    if (!wsUrl.isEmpty()) {
+        QUrl wsParsed(wsUrl);
+        if (wsParsed.isValid() && wsParsed.path().isEmpty()) {
+            wsParsed.setPath(QStringLiteral("/"));
+            wsUrl = wsParsed.toString();
+        }
     }
     if (swfUrl.isEmpty() && !originUrl.isEmpty()) {
         swfUrl = originUrl + QStringLiteral("/common/meetinghtml/index.html");
@@ -417,16 +463,77 @@ void LiveRoomClient::subscribeStream(const QString &streamName)
         stats.kind = QStringLiteral("video");
     }
     m_streamsByNsId.insert(nsId, stats);
+    m_pendingPlayByNsId.insert(nsId, streamName);
     rebuildStreamsVariant();
 
+    sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+              {QStringLiteral("method"), QStringLiteral("createNetStream")},
+              {QStringLiteral("nsId"), nsId},
+              {QStringLiteral("mediaAvailable"), true},
+              {QStringLiteral("streamName"), streamName}});
+}
+
+void LiveRoomClient::sendPlayForStream(const QString &nsId, const QString &streamName)
+{
     sendJson({{QStringLiteral("type"), QStringLiteral("NSFunc")},
               {QStringLiteral("method"), QStringLiteral("play")},
               {QStringLiteral("nsId"), nsId},
               {QStringLiteral("streamName"), streamName},
-              {QStringLiteral("start"), -1},
+              {QStringLiteral("start"), -2},
               {QStringLiteral("length"), -1},
               {QStringLiteral("reset"), 1},
               {QStringLiteral("mediaAvailable"), true}});
+}
+
+void LiveRoomClient::appendChatMessage(const QString &sender, const QString &text, bool fromServerEcho)
+{
+    const QString cleanText = text.trimmed();
+    if (cleanText.isEmpty()) {
+        return;
+    }
+    if (fromServerEcho) {
+        const qsizetype pendingIdx = m_pendingLocalChatTexts.indexOf(cleanText);
+        if (pendingIdx >= 0 && (m_userName.isEmpty() || sender == m_userName)) {
+            m_pendingLocalChatTexts.removeAt(pendingIdx);
+            return;
+        }
+    }
+    QVariantMap msg;
+    msg.insert(QStringLiteral("sender"), sender.isEmpty() ? tr("کاربر") : sender);
+    msg.insert(QStringLiteral("text"), cleanText);
+    msg.insert(QStringLiteral("time"), QTime::currentTime().toString(QStringLiteral("HH:mm")));
+    m_liveChatMessages.append(msg);
+    while (m_liveChatMessages.size() > kMaxLiveChatHistory) {
+        m_liveChatMessages.removeFirst();
+    }
+    emit chatChanged();
+}
+
+void LiveRoomClient::parseChatMessageObject(const QJsonObject &msgObj)
+{
+    const int typingStatus = msgObj.value(QStringLiteral("typingStatus")).toInt(-1);
+    if (typingStatus == 6 || typingStatus == 7) {
+        return;
+    }
+    QString text = msgObj.value(QStringLiteral("text")).toString().trimmed();
+    if (text.isEmpty()) {
+        text = msgObj.value(QStringLiteral("msg")).toString().trimmed();
+    }
+    if (text.isEmpty()) {
+        text = msgObj.value(QStringLiteral("message")).toString().trimmed();
+    }
+    if (text.isEmpty()) {
+        return;
+    }
+
+    QString sender = msgObj.value(QStringLiteral("fromName")).toString().trimmed();
+    if (sender.isEmpty()) {
+        sender = msgObj.value(QStringLiteral("userName")).toString().trimmed();
+    }
+    if (sender.isEmpty()) {
+        sender = msgObj.value(QStringLiteral("sender")).toString().trimmed();
+    }
+    appendChatMessage(sender, text, true);
 }
 
 void LiveRoomClient::handleTextMessage(const QString &message)
@@ -436,25 +543,104 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         return;
     }
     const QJsonObject obj = doc.object();
+    const QString msgType = obj.value(QStringLiteral("type")).toString();
     const QString method = obj.value(QStringLiteral("method")).toString();
     const QString command = obj.value(QStringLiteral("command")).toString();
 
-    // 1. Login accepted -> subscribe to core SharedObjects
-    if (method == QLatin1String("onCommand") && command == QLatin1String("loginHandler")) {
+    // 0. NetStream creation status -> send NSFunc play
+    if (msgType == QLatin1String("NsSync") && method == QLatin1String("onStatus")) {
+        const QString nsId = obj.value(QStringLiteral("nsId")).toString();
+        const QJsonObject status = obj.value(QStringLiteral("status")).toObject();
+        const QString code = status.value(QStringLiteral("code")).toString();
+        if (code == QLatin1String("Success") && m_pendingPlayByNsId.contains(nsId)) {
+            const QString streamName = m_pendingPlayByNsId.take(nsId);
+            sendPlayForStream(nsId, streamName);
+        }
+        return;
+    }
+
+    // 1. NetConnection status errors (e.g. rejected/failed ticket)
+    if (msgType == QLatin1String("NCSink") && method == QLatin1String("onStatus")) {
+        const QJsonObject status = obj.value(QStringLiteral("status")).toObject();
+        const QString code = status.value(QStringLiteral("code")).toString();
+        if (code == QLatin1String("NetConnection.Connect.Rejected")
+            || code == QLatin1String("NetConnection.Connect.Failed")
+            || (code == QLatin1String("NetConnection.Connect.Closed") && !m_connected)) {
+            m_connecting = false;
+            m_connected = false;
+            m_lastError = tr("سرور اتصال زنده را نپذیرفت (%1) — لطفاً صفحهٔ کلاس را در نمای وب باز یا رفرش کنید.").arg(code);
+            m_statusText = tr("اتصال رد شد");
+            emit stateChanged();
+        }
+        return;
+    }
+
+    // 2. Responder results (e.g. FtChat getHistory)
+    if (msgType == QLatin1String("NCSink") && method == QLatin1String("onResponder")) {
+        const int responderId = obj.value(QStringLiteral("responderId")).toInt(-1);
+        if (m_chatHistoryResponders.remove(responderId)
+            && obj.value(QStringLiteral("responseType")).toString() == QLatin1String("result")) {
+            const QJsonObject arg0 = obj.value(QStringLiteral("params")).toObject()
+                                         .value(QStringLiteral("arg_0")).toObject();
+            const QJsonValue histVal = arg0.contains(QStringLiteral("history"))
+                ? arg0.value(QStringLiteral("history"))
+                : QJsonValue(arg0);
+            if (histVal.isObject()) {
+                const QJsonObject histObj = histVal.toObject();
+                QList<int> numericKeys;
+                QStringList otherKeys;
+                for (auto it = histObj.constBegin(); it != histObj.constEnd(); ++it) {
+                    bool ok = false;
+                    const int idx = it.key().toInt(&ok);
+                    if (ok) {
+                        numericKeys.append(idx);
+                    } else {
+                        otherKeys.append(it.key());
+                    }
+                }
+                std::sort(numericKeys.begin(), numericKeys.end());
+                for (int idx : numericKeys) {
+                    const QJsonValue entry = histObj.value(QString::number(idx));
+                    if (entry.isObject()) {
+                        parseChatMessageObject(entry.toObject());
+                    }
+                }
+                for (const QString &k : otherKeys) {
+                    const QJsonValue entry = histObj.value(k);
+                    if (entry.isObject()) {
+                        parseChatMessageObject(entry.toObject());
+                    }
+                }
+            } else if (histVal.isArray()) {
+                const QJsonArray arr = histVal.toArray();
+                for (const QJsonValue &entry : arr) {
+                    if (entry.isObject()) {
+                        parseChatMessageObject(entry.toObject());
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    // 3. Login accepted -> subscribe to core SharedObjects
+    if (method == QLatin1String("onCommand")
+        && (command == QLatin1String("loginHandler") || command == QLatin1String("loginHandler2"))) {
         const QJsonObject arg0 = obj.value(QStringLiteral("params")).toObject()
-                                    .value(QStringLiteral("arg_0")).toObject();
+                                     .value(QStringLiteral("arg_0")).toObject();
         const QString cmdStatus = arg0.value(QStringLiteral("command")).toString();
+        const QJsonObject regVals = arg0.value(QStringLiteral("registerMeetingValues")).toObject();
+        const QString regName = regVals.value(QStringLiteral("name")).toString();
+        if (!regName.isEmpty()) {
+            m_roomName = regName;
+            emit roomInfoChanged();
+        }
         if (cmdStatus == QLatin1String("accepted")) {
             m_connecting = false;
             m_connected = true;
             m_userName = arg0.value(QStringLiteral("userName")).toString();
             m_userRole = arg0.value(QStringLiteral("role")).toString();
             m_userId = QString::number(static_cast<qint64>(arg0.value(QStringLiteral("userID")).toDouble()));
-            const QJsonObject regVals = arg0.value(QStringLiteral("registerMeetingValues")).toObject();
-            const QString regName = regVals.value(QStringLiteral("name")).toString();
-            if (!regName.isEmpty()) {
-                m_roomName = regName;
-            }
             m_statusText = tr("متصل به کلاس زنده (%1)").arg(m_serverHost);
             m_telemetryTimer.start();
             emit stateChanged();
@@ -463,16 +649,44 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         } else {
             m_connecting = false;
             m_connected = false;
-            m_lastError = tr("ورود به اتاق پذیرفته نشد (%1)").arg(cmdStatus);
-            m_statusText = tr("دسترسی رد شد");
+            if (cmdStatus == QLatin1String("namedOrganizerViewer") || cmdStatus == QLatin1String("wait")) {
+                m_lastError = tr("میزبان (استاد) هنوز وارد این اتاق نشده است یا کلاس در انتظار شروع است (%1).").arg(cmdStatus);
+                m_statusText = tr("در انتظار ورود میزبان");
+            } else if (cmdStatus == QLatin1String("onHold")) {
+                m_lastError = tr("در صف انتظار ورود به اتاق قرار دارید (%1).").arg(cmdStatus);
+                m_statusText = tr("در صف انتظار");
+            } else if (cmdStatus == QLatin1String("ended")) {
+                m_lastError = tr("این کلاس به پایان رسیده است (%1).").arg(cmdStatus);
+                m_statusText = tr("کلاس پایان یافته");
+            } else {
+                m_lastError = tr("ورود به اتاق پذیرفته نشد (%1)").arg(cmdStatus);
+                m_statusText = tr("دسترسی رد شد");
+            }
             emit stateChanged();
         }
         return;
     }
 
-    // 2. SharedObject changeList sync (attendees, streams, chat pods)
+    // 4. FtChatClass<podID>.onReceiveMessage server command
+    if (method == QLatin1String("onCommand")
+        && (command.endsWith(QLatin1String("onReceiveMessage"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("receiveMessage"), Qt::CaseInsensitive))) {
+        const QJsonObject params = obj.value(QStringLiteral("params")).toObject();
+        const QJsonValue arg0 = params.value(QStringLiteral("arg_0"));
+        if (arg0.isObject()) {
+            parseChatMessageObject(arg0.toObject());
+        } else if (arg0.isArray() && !arg0.toArray().isEmpty() && arg0.toArray().at(0).isObject()) {
+            parseChatMessageObject(arg0.toArray().at(0).toObject());
+        }
+        return;
+    }
+
+    // 5. SharedObject changeList sync (attendees, streams, chat pods)
     if (obj.contains(QStringLiteral("changeList"))) {
-        const QString soName = obj.value(QStringLiteral("soName")).toString();
+        QString soName = obj.value(QStringLiteral("name")).toString();
+        if (soName.isEmpty()) {
+            soName = obj.value(QStringLiteral("soName")).toString();
+        }
         const QJsonArray changes = obj.value(QStringLiteral("changeList")).toArray();
 
         bool attendeesUpdated = false;
@@ -502,33 +716,51 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             }
 
             // Active media streams (streamList)
+            const QJsonObject newObj = newVal.toObject();
+            const QString descStreamName = newObj.value(QStringLiteral("streamName")).toString().trimmed();
+            const QString descStreamType = newObj.value(QStringLiteral("streamType")).toString().trimmed();
             if (soName.contains(QLatin1String("streamList"))
                 || key.contains(QLatin1String("cameraVoip_"))
-                || key.contains(QLatin1String("screenshare_"))) {
+                || key.contains(QLatin1String("screenshare_"))
+                || descStreamType == QLatin1String("cameraVoip")
+                || descStreamType == QLatin1String("screenshare")) {
                 if (code != QLatin1String("delete")) {
-                    QString sName = key;
+                    QString sName = !descStreamName.isEmpty() ? descStreamName : key;
                     if (!sName.startsWith(QLatin1String("public/")) && !sName.startsWith(QLatin1String("presenters/"))) {
-                        if (sName.contains(QLatin1String("cameraVoip_")) || sName.contains(QLatin1String("screenshare_"))) {
+                        if (sName.contains(QLatin1String("cameraVoip_"))
+                            || sName.contains(QLatin1String("screenshare_"))
+                            || descStreamType == QLatin1String("cameraVoip")
+                            || descStreamType == QLatin1String("screenshare")) {
                             sName = QStringLiteral("public/all/") + sName;
                         }
                     }
-                    if (sName.contains(QLatin1String("cameraVoip_")) || sName.contains(QLatin1String("screenshare_"))) {
+                    if (!sName.isEmpty()) {
                         subscribeStream(sName);
                     }
                 }
             }
 
-            // Discover Chat SharedObject names from gShell_objects
+            // Discover Chat SharedObject names from gShell_objects (FtChat -> public/all/<podID>_message)
             if (soName.contains(QLatin1String("gShell_objects")) && newVal.isObject()) {
                 const QJsonObject pod = newVal.toObject();
                 const QString podType = pod.value(QStringLiteral("type")).toString();
-                if (podType.contains(QLatin1String("Chat"), Qt::CaseInsensitive) && m_activeChatSoName.isEmpty()) {
-                    const QString chatSo = QStringLiteral("public/all/%1_chat").arg(key);
-                    m_activeChatSoName = chatSo;
+                if ((podType.compare(QLatin1String("FtChat"), Qt::CaseInsensitive) == 0
+                     || podType.contains(QLatin1String("Chat"), Qt::CaseInsensitive))
+                    && m_activeChatPodId.isEmpty() && !key.isEmpty()) {
+                    m_activeChatPodId = key;
+                    m_activeChatSoName = QStringLiteral("public/all/%1_message").arg(key);
                     sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
                               {QStringLiteral("method"), QStringLiteral("createAndConnectSharedObject")},
-                              {QStringLiteral("soName"), chatSo},
+                              {QStringLiteral("soName"), m_activeChatSoName},
                               {QStringLiteral("persistence"), false}});
+
+                    const int histRespId = m_nextResponderId++;
+                    m_chatHistoryResponders.insert(histRespId);
+                    sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+                              {QStringLiteral("method"), QStringLiteral("call")},
+                              {QStringLiteral("method-name"), QStringLiteral("clientToServerCall")},
+                              {QStringLiteral("params"), QJsonArray{key, QStringLiteral("getHistory"), QJsonArray{}}},
+                              {QStringLiteral("responderId"), histRespId}});
                 }
             }
         }
@@ -539,28 +771,14 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         return;
     }
 
-    // 3. Incoming chat messages (onData / sendChatMessage / receiveMessage)
+    // 6. Incoming chat messages via SharedObject onData (cmdString: "message" / "receiveMessage")
     const QString cmdString = obj.value(QStringLiteral("cmdString")).toString();
-    if (cmdString.contains(QLatin1String("Chat"), Qt::CaseInsensitive)
+    if (cmdString.compare(QLatin1String("message"), Qt::CaseInsensitive) == 0
+        || cmdString.contains(QLatin1String("Chat"), Qt::CaseInsensitive)
         || cmdString.contains(QLatin1String("Message"), Qt::CaseInsensitive)) {
         const QJsonObject params = obj.value(QStringLiteral("params")).toObject();
         const QJsonObject arg0 = params.value(QStringLiteral("arg_0")).toObject();
-        const QString text = arg0.value(QStringLiteral("msg")).toString().trimmed().isEmpty()
-            ? arg0.value(QStringLiteral("text")).toString().trimmed()
-            : arg0.value(QStringLiteral("msg")).toString().trimmed();
-        if (!text.isEmpty()) {
-            QVariantMap msg;
-            msg.insert(QStringLiteral("sender"),
-                       arg0.value(QStringLiteral("userName")).toString(
-                           arg0.value(QStringLiteral("sender")).toString(tr("کاربر"))));
-            msg.insert(QStringLiteral("text"), text);
-            msg.insert(QStringLiteral("time"), QTime::currentTime().toString(QStringLiteral("HH:mm")));
-            m_liveChatMessages.append(msg);
-            while (m_liveChatMessages.size() > kMaxLiveChatHistory) {
-                m_liveChatMessages.removeFirst();
-            }
-            emit chatChanged();
-        }
+        parseChatMessageObject(arg0);
     }
 }
 
@@ -587,25 +805,26 @@ void LiveRoomClient::sendChatMessage(const QString &text)
         return;
     }
 
-    QJsonObject payload;
-    payload.insert(QStringLiteral("msg"), clean);
-    payload.insert(QStringLiteral("userName"), m_userName);
-
-    sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
-              {QStringLiteral("method"), QStringLiteral("call")},
-              {QStringLiteral("method-name"), QStringLiteral("sendChatMessage")},
-              {QStringLiteral("params"), QJsonArray{payload}},
-              {QStringLiteral("responderId"), m_nextResponderId++}});
-
-    QVariantMap localMsg;
-    localMsg.insert(QStringLiteral("sender"), m_userName.isEmpty() ? tr("شما") : m_userName);
-    localMsg.insert(QStringLiteral("text"), clean);
-    localMsg.insert(QStringLiteral("time"), QTime::currentTime().toString(QStringLiteral("HH:mm")));
-    m_liveChatMessages.append(localMsg);
-    while (m_liveChatMessages.size() > kMaxLiveChatHistory) {
-        m_liveChatMessages.removeFirst();
+    if (!m_activeChatPodId.isEmpty()) {
+        const QJsonArray chatArgs{0, clean, -1, QStringLiteral("Default"), -1};
+        sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+                  {QStringLiteral("method"), QStringLiteral("call")},
+                  {QStringLiteral("method-name"), QStringLiteral("clientToServerCall")},
+                  {QStringLiteral("params"), QJsonArray{m_activeChatPodId, QStringLiteral("sendMessage"), chatArgs}},
+                  {QStringLiteral("responderId"), m_nextResponderId++}});
+        m_pendingLocalChatTexts.append(clean);
+    } else {
+        QJsonObject payload;
+        payload.insert(QStringLiteral("msg"), clean);
+        payload.insert(QStringLiteral("userName"), m_userName);
+        sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+                  {QStringLiteral("method"), QStringLiteral("call")},
+                  {QStringLiteral("method-name"), QStringLiteral("sendChatMessage")},
+                  {QStringLiteral("params"), QJsonArray{payload}},
+                  {QStringLiteral("responderId"), m_nextResponderId++}});
     }
-    emit chatChanged();
+
+    appendChatMessage(m_userName.isEmpty() ? tr("شما") : m_userName, clean, false);
 }
 
 void LiveRoomClient::toggleRaiseHand()
@@ -614,10 +833,11 @@ void LiveRoomClient::toggleRaiseHand()
         return;
     }
     m_handRaised = !m_handRaised;
+    const QJsonArray reqArgs{m_userId.toLongLong(), m_handRaised, m_userName};
     sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
               {QStringLiteral("method"), QStringLiteral("call")},
-              {QStringLiteral("method-name"), QStringLiteral("setUserStatus")},
-              {QStringLiteral("params"), QJsonArray{m_handRaised ? QStringLiteral("raiseHand") : QStringLiteral("clearStatus")}},
+              {QStringLiteral("method-name"), QStringLiteral("userMgrCall")},
+              {QStringLiteral("params"), QJsonArray{QStringLiteral("raiseHandQueueRequest"), reqArgs}},
               {QStringLiteral("responderId"), m_nextResponderId++}});
     emit roomInfoChanged();
 }

@@ -90,6 +90,9 @@ private:
     void sendJson(const QJsonObject &obj);
     void subscribeCoreSharedObjects();
     void subscribeStream(const QString &streamName);
+    void sendPlayForStream(const QString &nsId, const QString &streamName);
+    void appendChatMessage(const QString &sender, const QString &text, bool fromServerEcho = false);
+    void parseChatMessageObject(const QJsonObject &msgObj);
     void handleTextMessage(const QString &message);
     void handleBinaryMessage(const QByteArray &data);
     void rebuildAttendeesVariant();
@@ -115,10 +118,14 @@ private:
     QString m_userName;
     QString m_userRole;
     QString m_userId;
+    QString m_activeChatPodId;
     QString m_activeChatSoName;
 
     QHash<QString, QVariantMap> m_attendeeMap;
     QHash<QString, StreamStats> m_streamsByNsId;
+    QHash<QString, QString> m_pendingPlayByNsId;
+    QSet<int> m_chatHistoryResponders;
+    QStringList m_pendingLocalChatTexts;
     QSet<QString> m_subscribedStreamNames;
     QVariantList m_attendees;
     QVariantList m_activeStreams;

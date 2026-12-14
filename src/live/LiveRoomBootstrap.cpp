@@ -1,7 +1,9 @@
 #include "LiveRoomBootstrap.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QRegularExpression>
+#include <QStringList>
 #include <QUrl>
 
 namespace LibreConnect {
@@ -20,8 +22,105 @@ QString unescapeJsString(QString s)
     s.replace(QStringLiteral("\\/"), QStringLiteral("/"));
     s.replace(QStringLiteral("\\u002F"), QStringLiteral("/"));
     s.replace(QStringLiteral("\\u002f"), QStringLiteral("/"));
+    s.replace(QStringLiteral("\\u0026"), QStringLiteral("&"));
+    s.replace(QStringLiteral("\\x26"), QStringLiteral("&"));
+    s.replace(QStringLiteral("\\u003d"), QStringLiteral("="));
+    s.replace(QStringLiteral("\\u003D"), QStringLiteral("="));
+    s.replace(QStringLiteral("\\x3d"), QStringLiteral("="));
+    s.replace(QStringLiteral("\\x3D"), QStringLiteral("="));
     s.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
     return s;
+}
+
+QString defaultWsUrl(const QString &originUrl, const QString &host)
+{
+    const QUrl origin(originUrl);
+    const bool isHttps = origin.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) != 0;
+    return QStringLiteral("%1://%2:%3/")
+        .arg(isHttps ? QStringLiteral("wss") : QStringLiteral("ws"),
+             host,
+             isHttps ? QStringLiteral("1443") : QStringLiteral("1935"));
+}
+
+QHash<QString, QString> parseKeyValuePairs(const QString &query)
+{
+    QHash<QString, QString> map;
+    const QStringList parts = query.split(QRegularExpression(QStringLiteral("[&;]")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const qsizetype eq = part.indexOf(QLatin1Char('='));
+        if (eq <= 0) {
+            continue;
+        }
+        const QString key = QUrl::fromPercentEncoding(part.left(eq).toUtf8()).trimmed();
+        QString val = part.mid(eq + 1);
+        val.replace(QLatin1Char('+'), QLatin1Char(' '));
+        val = QUrl::fromPercentEncoding(val.toUtf8()).trimmed();
+        if (!key.isEmpty() && !val.isEmpty()) {
+            map.insert(key, val);
+        }
+    }
+    return map;
+}
+
+void pickProtoPort(const QString &rawList,
+                   const QStringList &preferredProtos,
+                   QString &outProto,
+                   QString &outPort)
+{
+    const QStringList entries = rawList.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (const QString &pref : preferredProtos) {
+        for (const QString &entry : entries) {
+            const QStringList pp = entry.trimmed().split(QLatin1Char(':'));
+            if (!pp.isEmpty() && pp.at(0).compare(pref, Qt::CaseInsensitive) == 0) {
+                outProto = pp.at(0).toLower();
+                outPort = pp.size() > 1 ? pp.at(1).trimmed() : QString();
+                return;
+            }
+        }
+    }
+    if (!entries.isEmpty()) {
+        const QStringList pp = entries.constFirst().trimmed().split(QLatin1Char(':'));
+        if (!pp.isEmpty()) {
+            outProto = pp.at(0).toLower();
+            outPort = pp.size() > 1 ? pp.at(1).trimmed() : QString();
+        }
+    }
+}
+
+QString firstCommaItem(const QString &rawList)
+{
+    const QStringList items = rawList.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    return items.isEmpty() ? QString() : items.constFirst().trimmed();
+}
+
+void extractAccountAndSco(const QString &appInstance, QString &accountId, QString &roomScoId)
+{
+    const QStringList parts = appInstance.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.size() >= 2) {
+        if (accountId.isEmpty()) {
+            accountId = parts.at(0).trimmed();
+        }
+        if (roomScoId.isEmpty()) {
+            roomScoId = parts.at(1).trimmed();
+        }
+    }
+}
+
+bool looksLikeLoginPage(const QString &htmlBody, const QString &finalUrl)
+{
+    if (finalUrl.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)) {
+        return true;
+    }
+    if (htmlBody.contains(QStringLiteral("<title>Adobe Connect Login</title>"), Qt::CaseInsensitive)) {
+        return true;
+    }
+    if (htmlBody.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
+        && !htmlBody.contains(QStringLiteral("swfParam"), Qt::CaseInsensitive)
+        && !htmlBody.contains(QStringLiteral("shell.swf"), Qt::CaseInsensitive)
+        && !htmlBody.contains(QStringLiteral("meetinghtml"), Qt::CaseInsensitive)) {
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -33,9 +132,308 @@ QString LiveRoomBootstrap::defaultChromeUserAgent()
         "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
 }
 
+QString LiveRoomBootstrap::observerScriptSource()
+{
+    return QString::fromUtf8(R"LC_JS(
+(function() {
+    if (window.__lcObserverInstalled) return;
+    window.__lcObserverInstalled = true;
+
+    function getStore() {
+        try {
+            if (window.top && window.top.location && window.top.location.origin === window.location.origin) {
+                window.top.__lcLiveBootstrap = window.top.__lcLiveBootstrap || {};
+                return window.top.__lcLiveBootstrap;
+            }
+        } catch (e) {}
+        window.__lcLiveBootstrap = window.__lcLiveBootstrap || {};
+        return window.__lcLiveBootstrap;
+    }
+
+    function record(patch) {
+        if (!patch) return;
+        var s = getStore();
+        for (var k in patch) {
+            if (Object.prototype.hasOwnProperty.call(patch, k) && patch[k]) {
+                s[k] = patch[k];
+            }
+        }
+        s.originUrl = s.originUrl || (window.location.origin || "");
+        s.host = s.host || (window.location.hostname || "");
+        if (window.roomNameForMobile && typeof window.roomNameForMobile === "string") {
+            s.roomName = window.roomNameForMobile;
+        } else if (document && document.title && !s.roomName) {
+            s.roomName = document.title;
+        }
+        try {
+            if (window.top && window.top !== window && window.top.postMessage) {
+                window.top.postMessage({ __lcLiveBootstrapPatch: patch, __lcOrigin: window.location.origin }, "*");
+            }
+        } catch (e) {}
+    }
+
+    if (window.top === window && window.addEventListener) {
+        window.addEventListener("message", function(ev) {
+            try {
+                if (ev && ev.data && ev.data.__lcLiveBootstrapPatch) {
+                    if (!ev.data.__lcOrigin || ev.data.__lcOrigin === window.location.origin) {
+                        record(ev.data.__lcLiveBootstrapPatch);
+                    }
+                }
+            } catch (e) {}
+        });
+    }
+
+    function scanSwfGlobals() {
+        try {
+            var sp = "";
+            if (typeof window.swfParam === "string" && window.swfParam.indexOf("swfUrl=") !== -1) {
+                sp = window.swfParam;
+            } else if (window.location && window.location.search && window.location.search.indexOf("swfUrl=") !== -1) {
+                sp = window.location.search.replace(/^\?/, "");
+            } else {
+                try {
+                    if (window.parent && typeof window.parent.swfParam === "string" && window.parent.swfParam.indexOf("swfUrl=") !== -1) {
+                        sp = window.parent.swfParam;
+                    }
+                } catch (e) {}
+            }
+            if (sp) {
+                record({ rawSwfParam: sp });
+            }
+            if (typeof window.roomNameForMobile === "string" && window.roomNameForMobile) {
+                record({ roomName: window.roomNameForMobile });
+            }
+        } catch (e) {}
+    }
+
+    function inspectObj(obj, depth) {
+        if (!obj || depth > 4) return;
+        if (typeof obj === "string") {
+            if (obj.indexOf("meetingas3app") !== -1 || obj.indexOf("ticket") !== -1 || obj.indexOf("wss://") !== -1 || obj.indexOf("ws://") !== -1) {
+                try {
+                    var parsed = JSON.parse(obj);
+                    inspectObj(parsed, depth + 1);
+                } catch (e) {
+                    var mRtmp = obj.match(/rtmps?:\/\/[^"'\s]+meetingas3app[^"'\s]*/i);
+                    if (mRtmp) record({ rtmpUrl: mRtmp[0] });
+                    var mWs = obj.match(/wss?:\/\/[^"'\s]+/i);
+                    if (mWs) record({ wsUrl: mWs[0] });
+                }
+            }
+            return;
+        }
+        if (typeof obj !== "object") return;
+        if (typeof obj.url === "string" && obj.url.indexOf("meetingas3app") !== -1) {
+            record({ rtmpUrl: obj.url });
+        }
+        if (typeof obj.wsConnectionURI === "string" && obj.wsConnectionURI.indexOf("ws") === 0) {
+            record({ wsUrl: obj.wsConnectionURI });
+        }
+        if (typeof obj.wsUrl === "string" && obj.wsUrl.indexOf("ws") === 0) {
+            record({ wsUrl: obj.wsUrl });
+        }
+        if (typeof obj.ticket === "string" && obj.ticket.length >= 12) {
+            record({ ticket: obj.ticket });
+        }
+        if (typeof obj.swfUrl === "string" && obj.swfUrl.indexOf("http") === 0) {
+            record({ swfUrl: obj.swfUrl });
+        }
+        var keys = Object.keys(obj);
+        var limit = Math.min(keys.length, 20);
+        for (var i = 0; i < limit; i++) {
+            var v = obj[keys[i]];
+            if (v && (typeof v === "object" || typeof v === "string")) {
+                if (typeof ArrayBuffer !== "undefined" && (v instanceof ArrayBuffer || ArrayBuffer.isView(v))) {
+                    continue;
+                }
+                inspectObj(v, depth + 1);
+            }
+        }
+    }
+
+    if (typeof Worker !== "undefined" && Worker.prototype && Worker.prototype.postMessage) {
+        var origPost = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(msg) {
+            try { inspectObj(msg, 0); } catch (e) {}
+            return origPost.apply(this, arguments);
+        };
+    }
+
+    if (typeof WebSocket !== "undefined") {
+        var OrigWS = WebSocket;
+        var origSend = OrigWS.prototype.send;
+        OrigWS.prototype.send = function(data) {
+            try { inspectObj(data, 0); } catch (e) {}
+            return origSend.apply(this, arguments);
+        };
+        var WrappedWS = function(url, protocols) {
+            try {
+                if (typeof url === "string" && url.indexOf("ws") === 0) {
+                    record({ wsUrl: url });
+                }
+            } catch (e) {}
+            return arguments.length > 1 ? new OrigWS(url, protocols) : new OrigWS(url);
+        };
+        WrappedWS.prototype = OrigWS.prototype;
+        WrappedWS.CONNECTING = OrigWS.CONNECTING;
+        WrappedWS.OPEN = OrigWS.OPEN;
+        WrappedWS.CLOSING = OrigWS.CLOSING;
+        WrappedWS.CLOSED = OrigWS.CLOSED;
+        window.WebSocket = WrappedWS;
+    }
+
+    scanSwfGlobals();
+    if (document && document.addEventListener) {
+        document.addEventListener("DOMContentLoaded", scanSwfGlobals);
+    }
+})();
+)LC_JS");
+}
+
+LiveRoomBootstrapInfo LiveRoomBootstrap::parseSwfParam(const QString &swfParamOrUrl,
+                                                       const QString &originUrl,
+                                                       const QString &host,
+                                                       const QString &roomName)
+{
+    LiveRoomBootstrapInfo info;
+    info.originUrl = originUrl;
+    info.host = host.toLower();
+    info.swfUrl = originUrl + QStringLiteral("/common/meetinghtml/index.html");
+    info.roomName = roomName.trimmed();
+
+    QString raw = unescapeJsString(swfParamOrUrl.trimmed());
+    if (raw.isEmpty()) {
+        return info;
+    }
+
+    // Outer layer may be "swfUrl=<percent-encoded-shell.swf?...>&pacProxyFlag=..."
+    QHash<QString, QString> outerParams;
+    if (raw.contains(QLatin1String("swfUrl="), Qt::CaseInsensitive)) {
+        QString queryPart = raw;
+        const qsizetype qIdx = queryPart.indexOf(QLatin1Char('?'));
+        if (qIdx >= 0 && !queryPart.left(qIdx).contains(QLatin1Char('='))) {
+            queryPart = queryPart.mid(qIdx + 1);
+        }
+        outerParams = parseKeyValuePairs(queryPart);
+        if (outerParams.contains(QStringLiteral("swfUrl"))) {
+            raw = outerParams.value(QStringLiteral("swfUrl"));
+        }
+    }
+
+    if (raw.contains(QLatin1String("%3F"), Qt::CaseInsensitive)
+        || raw.contains(QLatin1String("%26"), Qt::CaseInsensitive)
+        || raw.contains(QLatin1String("%3D"), Qt::CaseInsensitive)) {
+        raw = QUrl::fromPercentEncoding(raw.toUtf8());
+    }
+
+    const qsizetype innerQ = raw.indexOf(QLatin1Char('?'));
+    const QString innerQuery = innerQ >= 0 ? raw.mid(innerQ + 1) : raw;
+    const QHash<QString, QString> params = parseKeyValuePairs(innerQuery);
+
+    if (info.host.isEmpty()) {
+        info.host = params.value(QStringLiteral("host")).trimmed().toLower();
+        if (info.host.isEmpty() && !originUrl.isEmpty()) {
+            info.host = QUrl(originUrl).host().toLower();
+        }
+    }
+    if (info.originUrl.isEmpty() && !info.host.isEmpty()) {
+        info.originUrl = QStringLiteral("https://") + info.host;
+        info.swfUrl = info.originUrl + QStringLiteral("/common/meetinghtml/index.html");
+    }
+
+    const QString ticket = params.value(QStringLiteral("ticket"));
+    QString appInstance = params.value(QStringLiteral("appInstance"));
+    QString accountId = params.value(QStringLiteral("account_id"));
+    QString roomScoId = params.value(QStringLiteral("sco-id"));
+    if (roomScoId.isEmpty()) {
+        roomScoId = params.value(QStringLiteral("roomScoID"));
+    }
+
+    if (!appInstance.isEmpty()) {
+        while (appInstance.startsWith(QLatin1Char('/'))) {
+            appInstance.remove(0, 1);
+        }
+        extractAccountAndSco(appInstance, accountId, roomScoId);
+    } else if (!accountId.isEmpty() && !roomScoId.isEmpty()) {
+        appInstance = QStringLiteral("%1/%2/").arg(accountId, roomScoId);
+    }
+
+    if (!appInstance.isEmpty() && !appInstance.endsWith(QLatin1Char('/'))) {
+        appInstance.append(QLatin1Char('/'));
+    }
+
+    QString rtmpProto;
+    QString rtmpPort;
+    pickProtoPort(params.value(QStringLiteral("protos")),
+                  {QStringLiteral("rtmp"), QStringLiteral("rtmps"), QStringLiteral("rtmpt")},
+                  rtmpProto,
+                  rtmpPort);
+    if (rtmpProto.isEmpty()) {
+        rtmpProto = QStringLiteral("rtmp");
+    }
+    if (rtmpPort.isEmpty()) {
+        rtmpPort = (rtmpProto == QLatin1String("rtmps") || rtmpProto == QLatin1String("rtmpt"))
+            ? QStringLiteral("443")
+            : QStringLiteral("1935");
+    }
+
+    const QString edge = firstCommaItem(params.value(QStringLiteral("edges")));
+    QString origin = firstCommaItem(params.value(QStringLiteral("origins")));
+    if (origin.isEmpty()) {
+        origin = QStringLiteral("localhost:8506");
+    }
+
+    QString rtmpUrl;
+    if (!appInstance.isEmpty()) {
+        if (!edge.isEmpty()) {
+            rtmpUrl = QStringLiteral("%1://%2:%3/?rtmp://%4/meetingas3app/%5")
+                          .arg(rtmpProto, edge, rtmpPort, origin, appInstance);
+        } else if (!info.host.isEmpty() && origin.startsWith(QLatin1String("localhost"), Qt::CaseInsensitive)) {
+            rtmpUrl = QStringLiteral("%1://%2:%3/?rtmp://%4/meetingas3app/%5")
+                          .arg(rtmpProto, info.host, rtmpPort, origin, appInstance);
+        } else {
+            rtmpUrl = QStringLiteral("%1://%2/meetingas3app/%3")
+                          .arg(rtmpProto, origin, appInstance);
+        }
+    }
+
+    QString wsProto;
+    QString wsPort;
+    const bool isHttps = QUrl(info.originUrl).scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) != 0;
+    pickProtoPort(params.value(QStringLiteral("connector_proto")),
+                  isHttps ? QStringList{QStringLiteral("wss"), QStringLiteral("ws")}
+                          : QStringList{QStringLiteral("ws"), QStringLiteral("wss")},
+                  wsProto,
+                  wsPort);
+    QString connector = firstCommaItem(params.value(QStringLiteral("connectors")));
+    if (connector.isEmpty()) {
+        connector = !edge.isEmpty() ? edge : info.host;
+    }
+    QString wsUrl;
+    if (!connector.isEmpty() && !wsProto.isEmpty()) {
+        wsUrl = wsPort.isEmpty()
+            ? QStringLiteral("%1://%2/").arg(wsProto, connector)
+            : QStringLiteral("%1://%2:%3/").arg(wsProto, connector, wsPort);
+    } else if (!info.host.isEmpty()) {
+        wsUrl = defaultWsUrl(info.originUrl, info.host);
+    }
+
+    if (!ticket.isEmpty() && !rtmpUrl.isEmpty() && !wsUrl.isEmpty()) {
+        info.valid = true;
+        info.ticket = ticket;
+        info.rtmpUrl = rtmpUrl;
+        info.wsUrl = wsUrl;
+        info.accountId = accountId;
+        info.roomScoId = roomScoId;
+    }
+    return info;
+}
+
 LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlBody,
                                                             const QString &originUrl,
-                                                            const QString &host)
+                                                            const QString &host,
+                                                            const QString &finalUrl)
 {
     LiveRoomBootstrapInfo info;
     info.originUrl = originUrl;
@@ -49,45 +447,74 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
         return info;
     }
 
-    // Check for login redirect / access denied indicators
-    if (htmlBody.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
-        && !htmlBody.contains(QStringLiteral("meetingas3app"), Qt::CaseInsensitive)
-        && !htmlBody.contains(QStringLiteral("ticket"), Qt::CaseInsensitive)) {
-        info.errorMessage = QCoreApplication::translate(
-            "LiveRoomBootstrap",
-            "برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.");
-        return info;
+    // Optional room title from HTML or roomNameForMobile JS global
+    QString title = firstCapture(htmlBody, QStringLiteral(R"(roomNameForMobile\s*=\s*["']([^"']{1,200})["'])"));
+    if (title.isEmpty()) {
+        title = firstCapture(htmlBody, QStringLiteral(R"(<title[^>]*>([^<]{1,200})</title>)"));
     }
 
-    // 1. Extract ticket (JSON property or query string)
-    QString ticket = firstCapture(htmlBody, QStringLiteral(R"(["']?ticket["']?\s*[:=]\s*["']([A-Za-z0-9_\-]{12,128})["'])"));
+    // 1. Check final redirected URL (e.g. /common/meetinghtml/index.html?swfUrl=...)
+    if (finalUrl.contains(QLatin1String("swfUrl="), Qt::CaseInsensitive)) {
+        const auto parsedFinal = parseSwfParam(finalUrl, originUrl, info.host, title);
+        if (parsedFinal.valid) {
+            return parsedFinal;
+        }
+    }
+
+    // 2. Check swfParam / swfUrl / shell.swf?... inside HTML/JS
+    const QStringList swfCandidates = {
+        firstCapture(htmlBody, QStringLiteral(R"(swfParam\s*=\s*["']([^"']{20,8192})["'])")),
+        firstCapture(htmlBody, QStringLiteral(R"(["'](swfUrl=[^"']{20,8192})["'])")),
+        firstCapture(htmlBody, QStringLiteral(R"((https?(?:://|:\\/\\/|%3A%2F%2F)[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))"))
+    };
+    for (const QString &candidate : swfCandidates) {
+        if (candidate.isEmpty()) {
+            continue;
+        }
+        const auto parsedSwf = parseSwfParam(candidate, originUrl, info.host, title);
+        if (parsedSwf.valid) {
+            return parsedSwf;
+        }
+    }
+
+    // 3. Generic regex fallback on unescaped + percent-decoded HTML body
+    QString normalizedBody = unescapeJsString(htmlBody);
+    if (normalizedBody.contains(QLatin1String("%3F"), Qt::CaseInsensitive)
+        && normalizedBody.contains(QLatin1String("%26ticket%3D"), Qt::CaseInsensitive)) {
+        normalizedBody.replace(QStringLiteral("%26"), QStringLiteral("&"), Qt::CaseInsensitive);
+        normalizedBody.replace(QStringLiteral("%3D"), QStringLiteral("="), Qt::CaseInsensitive);
+        normalizedBody.replace(QStringLiteral("%2F"), QStringLiteral("/"), Qt::CaseInsensitive);
+        normalizedBody.replace(QStringLiteral("%3A"), QStringLiteral(":"), Qt::CaseInsensitive);
+        normalizedBody.replace(QStringLiteral("%3F"), QStringLiteral("?"), Qt::CaseInsensitive);
+    }
+
+    QString ticket = firstCapture(normalizedBody, QStringLiteral(R"(["']?ticket["']?\s*[:=]\s*["']([A-Za-z0-9_\-]{12,128})["'])"));
     if (ticket.isEmpty()) {
-        ticket = firstCapture(htmlBody, QStringLiteral(R"([?&]ticket=([A-Za-z0-9_\-]{12,128}))"));
+        ticket = firstCapture(normalizedBody, QStringLiteral(R"([?&;]ticket=([A-Za-z0-9_\-]{12,128}))"));
     }
 
-    // 2. Extract RTMP / meetingas3app URL
-    QString rtmpUrl = firstCapture(htmlBody, QStringLiteral(R"((rtmps?:\\/\\/[^"'\s<>]+meetingas3app[^"'\s<>]*))"));
-    if (rtmpUrl.isEmpty()) {
-        rtmpUrl = firstCapture(htmlBody, QStringLiteral(R"((rtmps?://[^"'\s<>]+meetingas3app[^"'\s<>]*))"));
-    }
-    rtmpUrl = unescapeJsString(rtmpUrl);
-
-    // Extract accountId & roomScoId from rtmpUrl or inline JSON
+    QString rtmpUrl = firstCapture(normalizedBody, QStringLiteral(R"((rtmps?://[^"'\s<>]+meetingas3app[^"'\s<>]*))"));
     QString accountId;
     QString roomScoId;
-    {
+    if (!rtmpUrl.isEmpty()) {
         const QRegularExpression re(QStringLiteral(R"(meetingas3app/(\d+)/(\d+))"));
         const QRegularExpressionMatch m = re.match(rtmpUrl);
         if (m.hasMatch()) {
             accountId = m.captured(1);
             roomScoId = m.captured(2);
         }
+    } else {
+        const QString appInst = firstCapture(normalizedBody, QStringLiteral(R"([?&;]appInstance=([0-9]+/[0-9]+/?))"));
+        if (!appInst.isEmpty()) {
+            extractAccountAndSco(appInst, accountId, roomScoId);
+        }
     }
+
     if (accountId.isEmpty()) {
-        accountId = firstCapture(htmlBody, QStringLiteral(R"(["']?account[_-]?id["']?\s*[:=]\s*["']?(\d+)["']?)"));
+        accountId = firstCapture(normalizedBody, QStringLiteral(R"(["']?account[_-]?id["']?\s*[:=]\s*["']?(\d+)["']?)"));
     }
     if (roomScoId.isEmpty()) {
-        roomScoId = firstCapture(htmlBody, QStringLiteral(R"(["']?(?:roomScoID|sco[_-]?id)["']?\s*[:=]\s*["']?(\d+)["']?)"));
+        roomScoId = firstCapture(normalizedBody, QStringLiteral(R"(["']?(?:roomScoID|sco[_-]?id)["']?\s*[:=]\s*["']?(\d+)["']?)"));
     }
 
     if (rtmpUrl.isEmpty() && !accountId.isEmpty() && !roomScoId.isEmpty()) {
@@ -95,28 +522,21 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
                       .arg(info.host, accountId, roomScoId);
     }
 
-    // 3. Extract explicit WSS endpoint or default to standard Adobe Connect HTML5 port 1443
-    QString wsUrl = firstCapture(htmlBody, QStringLiteral(R"((wss?:\\/\\/[^"'\s<>]+))"));
+    QString wsUrl = firstCapture(normalizedBody, QStringLiteral(R"((wss?://[^"'\s<>]+))"));
     if (wsUrl.isEmpty()) {
-        wsUrl = firstCapture(htmlBody, QStringLiteral(R"((wss?://[^"'\s<>]+))"));
+        wsUrl = defaultWsUrl(originUrl, info.host);
     }
-    wsUrl = unescapeJsString(wsUrl);
-    if (wsUrl.isEmpty()) {
-        const QUrl origin(originUrl);
-        const bool isHttps = origin.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) != 0;
-        wsUrl = QStringLiteral("%1://%2:%3/")
-                    .arg(isHttps ? QStringLiteral("wss") : QStringLiteral("ws"),
-                         info.host,
-                         isHttps ? QStringLiteral("1443") : QStringLiteral("1935"));
-    }
-
-    // 4. Optional room title
-    QString title = firstCapture(htmlBody, QStringLiteral(R"(<title[^>]*>([^<]{1,200})</title>)"));
 
     if (ticket.isEmpty() || rtmpUrl.isEmpty()) {
-        info.errorMessage = QCoreApplication::translate(
-            "LiveRoomBootstrap",
-            "توکن ورود زنده (ticket) در HTML اولیه نبود — یک‌بار صفحهٔ کلاس را در «نمای وب» باز یا رفرش (↻) کنید تا بلیط زنده به‌طور خودکار ثبت شود.");
+        if (looksLikeLoginPage(htmlBody, finalUrl)) {
+            info.errorMessage = QCoreApplication::translate(
+                "LiveRoomBootstrap",
+                "برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.");
+        } else {
+            info.errorMessage = QCoreApplication::translate(
+                "LiveRoomBootstrap",
+                "توکن ورود زنده (ticket) در HTML اولیه نبود — یک‌بار صفحهٔ کلاس را در «نمای وب» باز یا رفرش (↻) کنید تا بلیط زنده به‌طور خودکار ثبت شود.");
+        }
         return info;
     }
 

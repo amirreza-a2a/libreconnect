@@ -1,6 +1,7 @@
 #include "WebSessionManager.h"
 #include "DeepLinkParser.h"
 #include "FormatUtils.h"
+#include "LiveRoomBootstrap.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -425,10 +426,16 @@ QList<QNetworkCookie> WebSessionManager::cookiesForHost(const QString &hostOrUrl
     if (target.isEmpty()) {
         return out;
     }
+    const QDateTime now = QDateTime::currentDateTimeUtc();
     for (auto it = m_cookiesByHost.cbegin(); it != m_cookiesByHost.cend(); ++it) {
         const QString &cookieHost = it.key();
         if (target == cookieHost || target.endsWith(QLatin1Char('.') + cookieHost)) {
-            out.append(it.value());
+            for (const QNetworkCookie &c : it.value()) {
+                if (c.expirationDate().isValid() && c.expirationDate() <= now) {
+                    continue;
+                }
+                out.append(c);
+            }
         }
     }
     return out;
@@ -550,6 +557,20 @@ void WebSessionManager::attachProfile(QObject *profileObj)
         m_pendingInjectedCookies.clear();
         store->loadAllCookies();
     }
+}
+
+void WebSessionManager::refreshCookiesFromProfile()
+{
+    if (m_profile) {
+        if (auto *store = m_profile->cookieStore()) {
+            store->loadAllCookies();
+        }
+    }
+}
+
+QString WebSessionManager::liveObserverScriptSource() const
+{
+    return LibreConnect::LiveRoomBootstrap::observerScriptSource();
 }
 
 void WebSessionManager::noteVisitedUrl(const QUrl &url)

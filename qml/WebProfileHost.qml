@@ -31,6 +31,13 @@ Item {
 
         Component.onCompleted: {
             root.webSession.attachProfile(persistentProfile)
+            persistentProfile.userScripts.collection = [{
+                name: "LibreConnectLiveBootstrapObserver",
+                sourceCode: root.webSession.liveObserverScriptSource(),
+                injectionPoint: WebEngineScript.DocumentCreation,
+                worldId: WebEngineScript.MainWorld,
+                runsOnSubFrames: true
+            }]
         }
     }
 }

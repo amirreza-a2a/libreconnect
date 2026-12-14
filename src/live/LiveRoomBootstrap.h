@@ -27,9 +27,17 @@ public:
     // Pure parser: extracts ticket, rtmpUrl, wsUrl, accountId, roomScoId from Adobe Connect HTML5 page
     static LiveRoomBootstrapInfo parseHtmlBootstrap(const QString &htmlBody,
                                                     const QString &originUrl,
-                                                    const QString &host);
+                                                    const QString &host,
+                                                    const QString &finalUrl = QString());
+
+    // Parses Adobe Connect swfParam / swfUrl query string (used by client.min.js parseSWFURL)
+    static LiveRoomBootstrapInfo parseSwfParam(const QString &swfParamOrUrl,
+                                               const QString &originUrl,
+                                               const QString &host,
+                                               const QString &roomName = QString());
 
     static QString defaultChromeUserAgent();
+    static QString observerScriptSource();
 };
 
 } // namespace LibreConnect
