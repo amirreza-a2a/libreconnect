@@ -8,6 +8,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include <QVariantList>
 #include <QVector>
@@ -98,6 +99,8 @@ struct WhiteboardExportSnapshot {
     QHash<int, ContentInfo> catalog;
     QVector<ContentEvent> events;
     QVector<int> pdfCtIds;
+    QHash<int, QString> pdfSourcePaths;
+    QHash<int, int> pdfPageCounts;
     QHash<int, QStringList> pdfPageFiles;
     QHash<int, QHash<int, QImage>> pdfCachedImages;
 };
@@ -106,12 +109,15 @@ struct PdfDocSlot {
     int ctId = -1;
     QString expectedName;
     QString downloadUrl;
+    QString sourcePdfPath;
     QString loadedFileName;
+    int totalPageCount = 0;
     bool loading = false;
     QString statusMessage;
     QStringList pageFiles;
     QHash<int, QImage> imageCache;
     QVector<int> imageCacheOrder;
+    QSet<int> pendingPages;
     quint64 jobGen = 0;
     std::shared_ptr<std::atomic<bool>> cancelFlag;
     QPointer<QProcess> process;
@@ -217,6 +223,8 @@ private:
     void loadRememberedPdfsOnly();
     void cancelAllPdfProcesses();
     void cancelPdfProcessFor(int ctId);
+    void requestPdfPageAsync(int ctId, int pageIdx) const;
+    void cacheRenderedPage(LibreConnect::PdfDocSlot &slot, int pageIdx, const QImage &img) const;
     int resolveTargetPdfCtId(int requestedCtId = -1) const;
     static QString findPdftoppmExecutable();
 
@@ -253,4 +261,5 @@ private:
     QHash<QPair<int, int>, QHash<QString, LibreConnect::WbShape>> m_pages;
     QHash<int, int> m_lastWbPagePerCt;
     QVector<LibreConnect::WbShape> m_activeShapes;
+    bool m_synchronousPdfRender = false;
 };

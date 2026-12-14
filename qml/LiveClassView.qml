@@ -19,6 +19,8 @@ Item {
     property bool componentReady: false
     property bool initializedOnce: false
     property string currentRecordingUrl: ""
+    property bool nativeLiveMode: false
+    property string lastAutoHtmlRetryUrl: ""
 
     // Hidden Chromium downloader + SESS -> vc2 SSO bridge state
     // dlMode: "idle" | "download" | "sso"
@@ -68,11 +70,36 @@ Item {
         return m ? m[1].toLowerCase() : ""
     }
 
+    function extractHtmlViewRedirectUrl(rawUrl) {
+        const s = String(rawUrl || "").trim()
+        const m = s.match(/^(https?:\/\/[^\/]+)\/system\/get-player\?[^#]*\burlPath=([^&#]+)/i)
+        if (!m) {
+            return ""
+        }
+        let origin = m[1]
+        let roomPath = ""
+        try {
+            roomPath = decodeURIComponent(m[2])
+        } catch (e) {
+            roomPath = m[2]
+        }
+        roomPath = roomPath.trim()
+        if (roomPath === "") {
+            return ""
+        }
+        if (!roomPath.startsWith("/")) {
+            roomPath = "/" + roomPath
+        }
+        const sep = roomPath.indexOf("?") >= 0 ? "&" : "?"
+        return origin + roomPath + sep + "html-view=true"
+    }
+
     function navigateTo(rawUrl) {
         const target = String(rawUrl || "").trim()
         if (target === "") {
             return
         }
+        root.lastAutoHtmlRetryUrl = ""
         const res = root.webSession.resolveAndPrepareUrl(target)
         if (!res || !res.valid) {
             root.toastRequested(res && res.error ? res.error : qsTr("آدرس واردشده معتبر نیست."), true)
@@ -299,7 +326,140 @@ Item {
 
     onTabActiveChanged: root.maybeNavigateInitial()
 
+    function installLiveBootstrapObserver() {
+        const observerJs = `
+            (function() {
+                if (window.__lcObserverInstalled) return;
+                window.__lcObserverInstalled = true;
+                function getStore() {
+                    try {
+                        if (window.top && window.top.location && window.top.location.origin === window.location.origin) {
+                            window.top.__lcLiveBootstrap = window.top.__lcLiveBootstrap || {};
+                            return window.top.__lcLiveBootstrap;
+                        }
+                    } catch (e) {}
+                    window.__lcLiveBootstrap = window.__lcLiveBootstrap || {};
+                    return window.__lcLiveBootstrap;
+                }
+                function record(patch) {
+                    if (!patch) return;
+                    var s = getStore();
+                    for (var k in patch) {
+                        if (patch[k]) s[k] = patch[k];
+                    }
+                    s.originUrl = s.originUrl || (window.location.origin || "");
+                    s.host = s.host || (window.location.hostname || "");
+                    if (document && document.title) s.roomName = document.title;
+                }
+                function inspectObj(obj, depth) {
+                    if (!obj || depth > 4) return;
+                    if (typeof obj === "string") {
+                        if (obj.indexOf("meetingas3app") !== -1 || obj.indexOf("ticket") !== -1 || obj.indexOf("wss://") !== -1) {
+                            try {
+                                var parsed = JSON.parse(obj);
+                                inspectObj(parsed, depth + 1);
+                            } catch (e) {
+                                var mRtmp = obj.match(/rtmps?:\/\/[^"'\s]+meetingas3app[^"'\s]*/i);
+                                if (mRtmp) record({ rtmpUrl: mRtmp[0] });
+                                var mWs = obj.match(/wss?:\/\/[^"'\s]+/i);
+                                if (mWs) record({ wsUrl: mWs[0] });
+                            }
+                        }
+                        return;
+                    }
+                    if (typeof obj !== "object") return;
+                    if (typeof obj.url === "string" && obj.url.indexOf("meetingas3app") !== -1) {
+                        record({ rtmpUrl: obj.url });
+                    }
+                    if (typeof obj.wsUrl === "string" && obj.wsUrl.indexOf("ws") === 0) {
+                        record({ wsUrl: obj.wsUrl });
+                    }
+                    if (typeof obj.ticket === "string" && obj.ticket.length >= 12) {
+                        record({ ticket: obj.ticket });
+                    }
+                    if (typeof obj.swfUrl === "string" && obj.swfUrl.indexOf("http") === 0) {
+                        record({ swfUrl: obj.swfUrl });
+                    }
+                    var keys = Object.keys(obj);
+                    var limit = Math.min(keys.length, 20);
+                    for (var i = 0; i < limit; i++) {
+                        var v = obj[keys[i]];
+                        if (v && (typeof v === "object" || typeof v === "string")) {
+                            if (typeof ArrayBuffer !== "undefined" && (v instanceof ArrayBuffer || ArrayBuffer.isView(v))) {
+                                continue;
+                            }
+                            inspectObj(v, depth + 1);
+                        }
+                    }
+                }
+                if (typeof Worker !== "undefined" && Worker.prototype && Worker.prototype.postMessage) {
+                    var origPost = Worker.prototype.postMessage;
+                    Worker.prototype.postMessage = function(msg) {
+                        try { inspectObj(msg, 0); } catch (e) {}
+                        return origPost.apply(this, arguments);
+                    };
+                }
+                if (typeof WebSocket !== "undefined") {
+                    var OrigWS = WebSocket;
+                    var origSend = OrigWS.prototype.send;
+                    OrigWS.prototype.send = function(data) {
+                        try { inspectObj(data, 0); } catch (e) {}
+                        return origSend.apply(this, arguments);
+                    };
+                    var WrappedWS = function(url, protocols) {
+                        try {
+                            if (typeof url === "string" && url.indexOf("ws") === 0) {
+                                record({ wsUrl: url });
+                            }
+                        } catch (e) {}
+                        return arguments.length > 1 ? new OrigWS(url, protocols) : new OrigWS(url);
+                    };
+                    WrappedWS.prototype = OrigWS.prototype;
+                    WrappedWS.CONNECTING = OrigWS.CONNECTING;
+                    WrappedWS.OPEN = OrigWS.OPEN;
+                    WrappedWS.CLOSING = OrigWS.CLOSING;
+                    WrappedWS.CLOSED = OrigWS.CLOSED;
+                    window.WebSocket = WrappedWS;
+                }
+            })();
+        `
+        webView.userScripts.collection = [{
+            name: "LibreConnectLiveBootstrapObserver",
+            sourceCode: observerJs,
+            injectionPoint: WebEngineScript.DocumentCreation,
+            worldId: WebEngineScript.MainWorld,
+            runsOnSubFrames: true
+        }]
+    }
+
+    function queryCapturedLiveBootstrapAndConnect() {
+        const js = `
+            (function() {
+                var s = window.__lcLiveBootstrap || {};
+                var out = {
+                    wsUrl: s.wsUrl || "",
+                    rtmpUrl: s.rtmpUrl || "",
+                    ticket: s.ticket || "",
+                    swfUrl: s.swfUrl || "",
+                    originUrl: s.originUrl || (window.location.origin || ""),
+                    host: s.host || (window.location.hostname || ""),
+                    roomName: s.roomName || (document.title || "")
+                };
+                return out;
+            })();
+        `
+        const expectedHost = root.extractHost(urlInput.text)
+        webView.runJavaScript(js, function(res) {
+            if (res && expectedHost !== "" && res.host && res.host.toLowerCase() !== expectedHost) {
+                nativeLivePanel.connectWithCapturedOrFallback(null)
+            } else {
+                nativeLivePanel.connectWithCapturedOrFallback(res)
+            }
+        })
+    }
+
     Component.onCompleted: {
+        root.installLiveBootstrapObserver()
         root.componentReady = true
         root.maybeNavigateInitial()
     }
@@ -570,6 +730,36 @@ Item {
                     onClicked: root.openBatchDialogRequested()
                 }
 
+                // Dual-Mode switch: Web view | Native Live (Beta)
+                Rectangle {
+                    radius: 8
+                    color: "#0b0e14"
+                    border.width: 1
+                    border.color: "#243045"
+                    implicitWidth: modeSwitchRow.implicitWidth + 6
+                    implicitHeight: 32
+
+                    RowLayout {
+                        id: modeSwitchRow
+                        anchors.centerIn: parent
+                        spacing: 3
+
+                        AppButton {
+                            compact: true
+                            primary: !root.nativeLiveMode
+                            text: qsTr("نمای وب")
+                            onClicked: root.nativeLiveMode = false
+                        }
+
+                        AppButton {
+                            compact: true
+                            primary: root.nativeLiveMode
+                            text: qsTr("نمای نیتیو (بتا)")
+                            onClicked: root.nativeLiveMode = true
+                        }
+                    }
+                }
+
                 // Session status pill
                 Rectangle {
                     radius: 6
@@ -610,50 +800,81 @@ Item {
             }
         }
 
-        // Chromium WebEngineView
-        WebEngineView {
-            id: webView
+        // Dual-Mode viewport: WebEngineView + NativeLivePanel side-by-side (never replacing Web mode)
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            profile: root.webProfile
-            backgroundColor: "#0b0e14"
 
-            onUrlChanged: {
-                const urlStr = url.toString()
-                if (urlStr !== "" && !urlInput.activeFocus) {
-                    urlInput.text = urlStr
+            WebEngineView {
+                id: webView
+                anchors.fill: parent
+                visible: !root.nativeLiveMode
+                profile: root.webProfile
+                backgroundColor: "#0b0e14"
+
+                onUrlChanged: {
+                    const urlStr = url.toString()
+                    const htmlRetry = root.extractHtmlViewRedirectUrl(urlStr)
+                    if (htmlRetry !== "" && htmlRetry !== root.lastAutoHtmlRetryUrl) {
+                        root.lastAutoHtmlRetryUrl = htmlRetry
+                        root.toastRequested(qsTr("صفحهٔ Flash شناسایی شد — انتقال خودکار به نسخهٔ HTML5..."), false)
+                        Qt.callLater(() => { webView.url = htmlRetry })
+                        return
+                    }
+                    if (urlStr !== "" && !urlInput.activeFocus) {
+                        urlInput.text = urlStr
+                    }
+                    root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(urlStr) ? urlStr : ""
+                    root.webSession.noteVisitedUrl(url)
                 }
-                root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(urlStr) ? urlStr : ""
-                root.webSession.noteVisitedUrl(url)
-            }
 
-            onLoadingChanged: (loadRequest) => {
-                if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                    root.scanPageForRecordings(true)
+                onLoadingChanged: (loadRequest) => {
+                    if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                        root.scanPageForRecordings(true)
+                    }
+                }
+
+                onFeaturePermissionRequested: (securityOrigin, feature) => {
+                    const isClassroomMedia =
+                        feature === WebEngineView.MediaAudioCapture ||
+                        feature === WebEngineView.MediaVideoCapture ||
+                        feature === WebEngineView.MediaAudioVideoCapture ||
+                        feature === WebEngineView.DesktopVideoCapture ||
+                        feature === WebEngineView.DesktopAudioVideoCapture
+                    webView.grantFeaturePermission(securityOrigin, feature, isClassroomMedia)
+                }
+
+                onNavigationRequested: (request) => {
+                    const targetUrl = request.url.toString()
+                    const lowerTarget = targetUrl.toLowerCase()
+                    if (lowerTarget.startsWith("connectpro://") || lowerTarget.startsWith("adobeconnect://")) {
+                        request.reject()
+                        Qt.callLater(() => root.navigateTo(targetUrl))
+                        return
+                    }
+                    const htmlRetry = root.extractHtmlViewRedirectUrl(targetUrl)
+                    if (htmlRetry !== "" && htmlRetry !== root.lastAutoHtmlRetryUrl) {
+                        root.lastAutoHtmlRetryUrl = htmlRetry
+                        request.reject()
+                        root.toastRequested(qsTr("صفحهٔ Flash شناسایی شد — انتقال خودکار به نسخهٔ HTML5..."), false)
+                        Qt.callLater(() => { webView.url = htmlRetry })
+                    }
+                }
+
+                onNewWindowRequested: (request) => {
+                    request.openIn(webView)
                 }
             }
 
-            onFeaturePermissionRequested: (securityOrigin, feature) => {
-                const isClassroomMedia =
-                    feature === WebEngineView.MediaAudioCapture ||
-                    feature === WebEngineView.MediaVideoCapture ||
-                    feature === WebEngineView.MediaAudioVideoCapture ||
-                    feature === WebEngineView.DesktopVideoCapture ||
-                    feature === WebEngineView.DesktopAudioVideoCapture
-                webView.grantFeaturePermission(securityOrigin, feature, isClassroomMedia)
-            }
-
-            onNavigationRequested: (request) => {
-                const targetUrl = request.url.toString()
-                const lowerTarget = targetUrl.toLowerCase()
-                if (lowerTarget.startsWith("connectpro://") || lowerTarget.startsWith("adobeconnect://")) {
-                    request.reject()
-                    Qt.callLater(() => root.navigateTo(targetUrl))
-                }
-            }
-
-            onNewWindowRequested: (request) => {
-                request.openIn(webView)
+            NativeLivePanel {
+                id: nativeLivePanel
+                anchors.fill: parent
+                visible: root.nativeLiveMode
+                webSession: root.webSession
+                currentRoomUrl: urlInput.text
+                onSwitchToWebModeRequested: root.nativeLiveMode = false
+                onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
+                onToastRequested: (message, isError) => root.toastRequested(message, isError)
             }
         }
     }

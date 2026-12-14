@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.7.0
+    VERSION 0.8.1
     DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )
@@ -28,6 +28,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS
 # Optional native PDFium backend via Qt6::Pdf (included on Windows Qt & optional on Linux via qt6-pdf-dev).
 # Falls back automatically to async pdftoppm (poppler-utils) when Qt6::Pdf is not installed.
 find_package(Qt6 6.4 QUIET COMPONENTS Pdf)
+# Optional native WebSocket backend for Adobe Connect HTML5 Live Mode (wss://<host>:1443).
+find_package(Qt6 6.4 QUIET COMPONENTS WebSockets)
 
 if(Qt6_VERSION VERSION_GREATER_EQUAL "6.5.0")
     qt_standard_project_setup(REQUIRES 6.5)
@@ -134,6 +136,12 @@ qt_add_qml_module(libreconnect
         src/web/RecordingQueueModel.cpp
         src/web/WebSessionManager.h
         src/web/WebSessionManager.cpp
+        src/live/LiveFrameDemuxer.h
+        src/live/LiveFrameDemuxer.cpp
+        src/live/LiveRoomBootstrap.h
+        src/live/LiveRoomBootstrap.cpp
+        src/live/LiveRoomClient.h
+        src/live/LiveRoomClient.cpp
         src/export/SrtSubtitleWriter.h
         src/export/SrtSubtitleWriter.cpp
         src/export/FfmpegPlanBuilder.h
@@ -157,6 +165,7 @@ qt_add_qml_module(libreconnect
         qml/ChatPanel.qml
         qml/WebProfileHost.qml
         qml/LiveClassView.qml
+        qml/NativeLivePanel.qml
         qml/MissingPdfDialog.qml
         qml/DownloadBanner.qml
         qml/SettingsDialog.qml
@@ -170,6 +179,7 @@ target_include_directories(libreconnect
         ${CMAKE_CURRENT_SOURCE_DIR}/src/core
         ${CMAKE_CURRENT_SOURCE_DIR}/src/player
         ${CMAKE_CURRENT_SOURCE_DIR}/src/web
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/live
         ${CMAKE_CURRENT_SOURCE_DIR}/src/export
 )
 
@@ -199,6 +209,14 @@ if(Qt6Pdf_FOUND)
     target_compile_definitions(libreconnect PRIVATE LIBRECONNECT_HAS_QTPDF=1)
 else()
     message(STATUS "LibreConnect: Qt6::Pdf not found — using async pdftoppm fallback renderer")
+endif()
+
+if(Qt6WebSockets_FOUND)
+    message(STATUS "LibreConnect: Qt6::WebSockets found — enabling Native Live Mode (wss://:1443)")
+    target_link_libraries(libreconnect PRIVATE Qt6::WebSockets)
+    target_compile_definitions(libreconnect PRIVATE LIBRECONNECT_HAS_WEBSOCKETS=1)
+else()
+    message(STATUS "LibreConnect: Qt6::WebSockets not found — Native Live Mode will run in Web-only fallback")
 endif()
 
 if(WIN32)

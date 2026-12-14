@@ -4,6 +4,7 @@
 
 #include <QPointer>
 #include <QQuickPaintedItem>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 class WhiteboardCanvas : public QQuickPaintedItem
@@ -35,7 +36,11 @@ signals:
     void followPdfZoomChanged();
 
 private:
+    void scheduleRepaint(bool immediate = false);
+
     QPointer<WhiteboardEngine> m_engine;
+    QTimer m_repaintTimer;
+    bool m_pendingRepaint = false;
     bool m_darkBoard = false;
     bool m_followPdfZoom = true;
 };

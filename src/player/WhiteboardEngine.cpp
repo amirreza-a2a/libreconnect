@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QLocale>
 #include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -23,7 +25,30 @@
 #include <cmath>
 
 namespace {
-constexpr int kMaxCachedPdfPages = 24;
+constexpr int kMaxCachedPdfPages = 12;
+constexpr int kMaxPdfPageDimensionPx = 1920;
+constexpr int kMaxPendingPdfPages = 3;
+
+// Qt 6.4.2 PDFium is not safe for concurrent multi-threaded QPdfDocument calls
+QMutex &pdfiumMutex()
+{
+    static QMutex m;
+    return m;
+}
+
+QSize computeBoundedPageSize(const QSizeF &ptSize)
+{
+    double w = std::max(1.0, ptSize.width() * 144.0 / 72.0);
+    double h = std::max(1.0, ptSize.height() * 144.0 / 72.0);
+    const double maxSide = std::max(w, h);
+    if (maxSide > static_cast<double>(kMaxPdfPageDimensionPx)) {
+        const double scale = static_cast<double>(kMaxPdfPageDimensionPx) / maxSide;
+        w *= scale;
+        h *= scale;
+    }
+    return QSize(std::max(1, static_cast<int>(std::lround(w))),
+                 std::max(1, static_cast<int>(std::lround(h))));
+}
 } // namespace
 
 WhiteboardEngine::WhiteboardEngine(QObject *parent)
@@ -66,6 +91,7 @@ void WhiteboardEngine::cancelPdfProcessFor(int ctId)
         it->process->deleteLater();
         it->process = nullptr;
     }
+    it->pendingPages.clear();
     it->loading = false;
 }
 
@@ -266,7 +292,7 @@ int WhiteboardEngine::firstMissingPdfCtId() const
 {
     for (int ctId : m_pdfCtIds) {
         const auto *slot = findSlot(ctId);
-        if (slot && slot->pageFiles.isEmpty() && !slot->loading) {
+        if (slot && (slot->totalPageCount <= 0 && slot->pageFiles.isEmpty()) && !slot->loading) {
             return ctId;
         }
     }
@@ -276,7 +302,7 @@ int WhiteboardEngine::firstMissingPdfCtId() const
 int WhiteboardEngine::promptTargetPdfCtId() const
 {
     if (const auto *slot = findSlot(m_currentCtId)) {
-        if (slot->pageFiles.isEmpty() && !slot->loading) {
+        if ((slot->totalPageCount <= 0 && slot->pageFiles.isEmpty()) && !slot->loading) {
             return m_currentCtId;
         }
     }
@@ -903,13 +929,16 @@ bool WhiteboardEngine::pdfLoading() const
 bool WhiteboardEngine::pdfLoaded() const
 {
     const auto *slot = findSlot(resolveTargetPdfCtId());
-    return slot && !slot->pageFiles.isEmpty();
+    return slot && (slot->totalPageCount > 0 || !slot->pageFiles.isEmpty());
 }
 
 int WhiteboardEngine::pdfPageCount() const
 {
     const auto *slot = findSlot(resolveTargetPdfCtId());
-    return slot ? static_cast<int>(slot->pageFiles.size()) : 0;
+    if (!slot) {
+        return 0;
+    }
+    return slot->totalPageCount > 0 ? slot->totalPageCount : static_cast<int>(slot->pageFiles.size());
 }
 
 QString WhiteboardEngine::pdfStatusMessage() const
@@ -923,7 +952,7 @@ int WhiteboardEngine::loadedPdfCount() const
     int count = 0;
     for (int ctId : m_pdfCtIds) {
         const auto *slot = findSlot(ctId);
-        if (slot && !slot->pageFiles.isEmpty()) {
+        if (slot && (slot->totalPageCount > 0 || !slot->pageFiles.isEmpty())) {
             ++count;
         }
     }
@@ -941,7 +970,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     if (localPath.startsWith(QStringLiteral("file://"))) {
         localPath = QUrl(localPath).toLocalFile();
     }
-    QFileInfo info(localPath);
+    const QFileInfo info(localPath);
     if (!info.exists() || !info.isFile()) {
         m_pdfSlots[ctId].statusMessage = tr("فایل PDF پیدا نشد.");
         emit pdfStateChanged();
@@ -957,21 +986,24 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
 
     auto &slot = m_pdfSlots[ctId];
     const quint64 gen = ++slot.jobGen;
+    const QString absPath = info.absoluteFilePath();
     const QString fileName = info.fileName();
-    const QString outDirPath = m_extractedDir + QStringLiteral("/pdf_pages_ct%1_g%2").arg(ctId).arg(gen);
 
     // Remember user's chosen PDF path for this expected PDF filename
     if (!slot.expectedName.isEmpty()) {
         QSettings settings;
-        settings.setValue(QStringLiteral("pdfMappings/%1").arg(slot.expectedName), info.absoluteFilePath());
+        settings.setValue(QStringLiteral("pdfMappings/%1").arg(slot.expectedName), absPath);
         settings.sync();
     }
 
-    QDir outDir(outDirPath);
-    outDir.mkpath(QStringLiteral("."));
-
+    slot.sourcePdfPath = absPath;
+    slot.totalPageCount = 0;
+    slot.pageFiles.clear();
+    slot.imageCache.clear();
+    slot.imageCacheOrder.clear();
+    slot.pendingPages.clear();
     slot.loading = true;
-    slot.statusMessage = tr("در حال تبدیل صفحات %1...").arg(fileName);
+    slot.statusMessage = tr("در حال باز کردن %1...").arg(fileName);
     emit pdfStateChanged();
 
 #ifdef LIBRECONNECT_HAS_QTPDF
@@ -980,32 +1012,29 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
 
     const QPointer<WhiteboardEngine> self(this);
     const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    const int initialPage = std::max(0, m_currentPdfState.pageNum);
 
-    // Native cross-platform PDFium renderer (works out-of-the-box on Windows & Linux without external binaries!)
-    QThread *worker = QThread::create([self, alive, cancelFlag, ctId, gen, localPath, outDirPath, fileName]() {
-        QStringList renderedFiles;
+    // Lightweight metadata probe + render ONLY the currently visible page (zero full-book PNG dump!)
+    QThread *worker = QThread::create([self, alive, cancelFlag, ctId, gen, absPath, fileName, initialPage]() {
+        int pageCount = 0;
+        QImage firstPageImg;
+        int renderedPageIdx = -1;
         QString errMsg;
 
-        QPdfDocument doc;
-        if (doc.load(localPath) != QPdfDocument::Error::None) {
-            errMsg = WhiteboardEngine::tr("باز کردن فایل PDF ناموفق بود.");
-        } else {
-            const int count = doc.pageCount();
-            QDir dir(outDirPath);
-            for (int i = 0; i < count; ++i) {
-                if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
-                    return;
-                }
-                const QSizeF ptSize = doc.pagePointSize(i);
-                const QSize pxSize(
-                    std::max(1, static_cast<int>(std::lround(ptSize.width() * 150.0 / 72.0))),
-                    std::max(1, static_cast<int>(std::lround(ptSize.height() * 150.0 / 72.0))));
-                const QImage img = doc.render(i, pxSize);
-                if (!img.isNull()) {
-                    const QString outFile = dir.filePath(QStringLiteral("page-%1.png").arg(i + 1, 3, 10, QLatin1Char('0')));
-                    if (img.save(outFile, "PNG")) {
-                        renderedFiles.push_back(outFile);
-                    }
+        {
+            QMutexLocker lock(&pdfiumMutex());
+            if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire)) {
+                return;
+            }
+            QPdfDocument doc;
+            if (doc.load(absPath) != QPdfDocument::Error::None) {
+                errMsg = WhiteboardEngine::tr("باز کردن فایل PDF ناموفق بود.");
+            } else {
+                pageCount = doc.pageCount();
+                if (pageCount > 0) {
+                    renderedPageIdx = std::clamp(initialPage, 0, pageCount - 1);
+                    const QSize pxSize = computeBoundedPageSize(doc.pagePointSize(renderedPageIdx));
+                    firstPageImg = doc.render(renderedPageIdx, pxSize);
                 }
             }
         }
@@ -1016,29 +1045,30 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
         if (QCoreApplication *app = QCoreApplication::instance()) {
             QMetaObject::invokeMethod(
                 app,
-                [self, alive, cancelFlag, ctId, gen, renderedFiles, errMsg, fileName]() {
-                if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire) || !self) {
-                    return;
-                }
-                auto it = self->m_pdfSlots.find(ctId);
-                if (it == self->m_pdfSlots.end() || it->jobGen != gen) {
-                    return;
-                }
-                it->loading = false;
-                it->cancelFlag.reset();
-                if (!errMsg.isEmpty()) {
-                    it->statusMessage = errMsg;
-                } else if (renderedFiles.isEmpty()) {
-                    it->statusMessage = WhiteboardEngine::tr("هیچ صفحه‌ای از فایل PDF استخراج نشد.");
-                } else {
-                    it->pageFiles = renderedFiles;
-                    it->imageCache.clear();
-                    it->imageCacheOrder.clear();
-                    it->loadedFileName = fileName;
-                    it->statusMessage = WhiteboardEngine::tr("%1 (%2 صفحه بارگذاری شد)").arg(fileName).arg(renderedFiles.size());
-                }
-                emit self->pdfStateChanged();
-                emit self->frameChanged();
+                [self, alive, cancelFlag, ctId, gen, pageCount, renderedPageIdx, firstPageImg, errMsg, fileName]() {
+                    if (!alive->load(std::memory_order_acquire) || cancelFlag->load(std::memory_order_acquire) || !self) {
+                        return;
+                    }
+                    auto it = self->m_pdfSlots.find(ctId);
+                    if (it == self->m_pdfSlots.end() || it->jobGen != gen) {
+                        return;
+                    }
+                    it->loading = false;
+                    it->cancelFlag.reset();
+                    if (!errMsg.isEmpty()) {
+                        it->statusMessage = errMsg;
+                    } else if (pageCount <= 0) {
+                        it->statusMessage = WhiteboardEngine::tr("هیچ صفحه‌ای در فایل PDF یافت نشد.");
+                    } else {
+                        it->totalPageCount = pageCount;
+                        it->loadedFileName = fileName;
+                        if (renderedPageIdx >= 0 && !firstPageImg.isNull()) {
+                            self->cacheRenderedPage(*it, renderedPageIdx, firstPageImg);
+                        }
+                        it->statusMessage = WhiteboardEngine::tr("%1 (%2 صفحه — بارگذاری هوشمند)").arg(fileName).arg(pageCount);
+                    }
+                    emit self->pdfStateChanged();
+                    emit self->frameChanged();
                 },
                 Qt::QueuedConnection);
         }
@@ -1046,7 +1076,11 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
 #else
-    // Async pdftoppm fallback (poppler-utils on Linux or bundled pdftoppm.exe on Windows)
+    // Async pdftoppm fallback — bounded resolution (-scale-to 1920)
+    const QString outDirPath = m_extractedDir + QStringLiteral("/pdf_pages_ct%1_g%2").arg(ctId).arg(gen);
+    QDir outDir(outDirPath);
+    outDir.mkpath(QStringLiteral("."));
+
     auto *proc = new QProcess(this);
     slot.process = proc;
     const QString prefix = outDir.filePath(QStringLiteral("page"));
@@ -1088,6 +1122,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
         for (const QString &f : pngs) {
             it->pageFiles.push_back(dir.filePath(f));
         }
+        it->totalPageCount = static_cast<int>(it->pageFiles.size());
 
         if (it->pageFiles.isEmpty()) {
             it->statusMessage = tr("هیچ صفحه‌ای از فایل PDF استخراج نشد.");
@@ -1101,7 +1136,84 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     });
 
     proc->start(findPdftoppmExecutable(),
-                {QStringLiteral("-png"), QStringLiteral("-r"), QStringLiteral("150"), localPath, prefix});
+                {QStringLiteral("-png"), QStringLiteral("-scale-to"), QStringLiteral("1920"), absPath, prefix});
+#endif
+}
+
+void WhiteboardEngine::cacheRenderedPage(LibreConnect::PdfDocSlot &slot, int pageIdx, const QImage &img) const
+{
+    if (img.isNull()) {
+        return;
+    }
+    slot.imageCache.insert(pageIdx, img);
+    slot.imageCacheOrder.removeAll(pageIdx);
+    slot.imageCacheOrder.push_back(pageIdx);
+    while (slot.imageCache.size() > kMaxCachedPdfPages && !slot.imageCacheOrder.isEmpty()) {
+        const int oldest = slot.imageCacheOrder.takeFirst();
+        slot.imageCache.remove(oldest);
+    }
+}
+
+void WhiteboardEngine::requestPdfPageAsync(int ctId, int pageIdx) const
+{
+#ifdef LIBRECONNECT_HAS_QTPDF
+    auto it = m_pdfSlots.find(ctId);
+    if (it == m_pdfSlots.end() || it->sourcePdfPath.isEmpty()
+        || pageIdx < 0 || pageIdx >= it->totalPageCount
+        || it->imageCache.contains(pageIdx) || it->pendingPages.contains(pageIdx)
+        || it->pendingPages.size() >= kMaxPendingPdfPages) {
+        return;
+    }
+
+    it->pendingPages.insert(pageIdx);
+    const quint64 gen = it->jobGen;
+    const QString pdfPath = it->sourcePdfPath;
+    auto *mutableThis = const_cast<WhiteboardEngine *>(this);
+    const QPointer<WhiteboardEngine> self(mutableThis);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    QThread *worker = QThread::create([self, alive, ctId, gen, pageIdx, pdfPath]() {
+        QImage rendered;
+        {
+            QMutexLocker lock(&pdfiumMutex());
+            if (!alive->load(std::memory_order_acquire)) {
+                return;
+            }
+            QPdfDocument doc;
+            if (doc.load(pdfPath) == QPdfDocument::Error::None && pageIdx < doc.pageCount()) {
+                const QSize pxSize = computeBoundedPageSize(doc.pagePointSize(pageIdx));
+                rendered = doc.render(pageIdx, pxSize);
+            }
+        }
+
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, ctId, gen, pageIdx, rendered]() {
+                    if (!alive->load(std::memory_order_acquire) || !self) {
+                        return;
+                    }
+                    auto slotIt = self->m_pdfSlots.find(ctId);
+                    if (slotIt == self->m_pdfSlots.end() || slotIt->jobGen != gen) {
+                        return;
+                    }
+                    slotIt->pendingPages.remove(pageIdx);
+                    if (!rendered.isNull()) {
+                        self->cacheRenderedPage(*slotIt, pageIdx, rendered);
+                        emit self->frameChanged();
+                    }
+                },
+                Qt::QueuedConnection);
+        }
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+#else
+    Q_UNUSED(ctId);
+    Q_UNUSED(pageIdx);
 #endif
 }
 
@@ -1116,27 +1228,65 @@ QImage WhiteboardEngine::currentPdfPageImage() const
 QImage WhiteboardEngine::pdfPageImage(int pageIdx) const
 {
     const int ctId = resolveTargetPdfCtId();
-    if (ctId <= 0) {
+    if (ctId <= 0 || pageIdx < 0) {
         return {};
     }
     auto it = m_pdfSlots.find(ctId);
-    if (it == m_pdfSlots.end() || it->pageFiles.isEmpty() || pageIdx < 0 || pageIdx >= it->pageFiles.size()) {
+    if (it == m_pdfSlots.end()) {
         return {};
     }
+    const int count = it->totalPageCount > 0 ? it->totalPageCount : static_cast<int>(it->pageFiles.size());
+    if (count <= 0 || pageIdx >= count) {
+        return {};
+    }
+
     const auto cacheIt = it->imageCache.constFind(pageIdx);
     if (cacheIt != it->imageCache.cend()) {
+        // Touch LRU order and prefetch immediate next page lazily during playback
+        it->imageCacheOrder.removeAll(pageIdx);
+        it->imageCacheOrder.push_back(pageIdx);
+        if (!m_synchronousPdfRender && pageIdx + 1 < count
+            && !it->imageCache.contains(pageIdx + 1) && !it->pendingPages.contains(pageIdx + 1)) {
+            requestPdfPageAsync(ctId, pageIdx + 1);
+        }
         return cacheIt.value();
     }
-    QImage img(it->pageFiles.at(pageIdx));
-    if (!img.isNull()) {
-        it->imageCache.insert(pageIdx, img);
-        it->imageCacheOrder.push_back(pageIdx);
-        while (it->imageCache.size() > kMaxCachedPdfPages && !it->imageCacheOrder.isEmpty()) {
-            const int oldest = it->imageCacheOrder.takeFirst();
-            it->imageCache.remove(oldest);
+
+    // Legacy file-backed page (pdftoppm fallback)
+    if (pageIdx < it->pageFiles.size()) {
+        QImage img(it->pageFiles.at(pageIdx));
+        if (!img.isNull()) {
+            cacheRenderedPage(*it, pageIdx, img);
+        }
+        return img;
+    }
+
+#ifdef LIBRECONNECT_HAS_QTPDF
+    if (!it->sourcePdfPath.isEmpty()) {
+        if (m_synchronousPdfRender) {
+            // Synchronous single-page render strictly for VideoExporter background worker
+            QImage rendered;
+            {
+                QMutexLocker lock(&pdfiumMutex());
+                QPdfDocument doc;
+                if (doc.load(it->sourcePdfPath) == QPdfDocument::Error::None && pageIdx < doc.pageCount()) {
+                    const QSize pxSize = computeBoundedPageSize(doc.pagePointSize(pageIdx));
+                    rendered = doc.render(pageIdx, pxSize);
+                }
+            }
+            if (!rendered.isNull()) {
+                cacheRenderedPage(*it, pageIdx, rendered);
+            }
+            return rendered;
+        }
+        // Non-blocking on-demand async render for interactive GUI playback
+        requestPdfPageAsync(ctId, pageIdx);
+        if (pageIdx + 1 < count) {
+            requestPdfPageAsync(ctId, pageIdx + 1);
         }
     }
-    return img;
+#endif
+    return {};
 }
 
 LibreConnect::WhiteboardExportSnapshot WhiteboardEngine::createExportSnapshot() const
@@ -1146,6 +1296,12 @@ LibreConnect::WhiteboardExportSnapshot WhiteboardEngine::createExportSnapshot() 
     snap.events = m_events;
     snap.pdfCtIds = m_pdfCtIds;
     for (auto it = m_pdfSlots.constBegin(); it != m_pdfSlots.constEnd(); ++it) {
+        if (!it.value().sourcePdfPath.isEmpty()) {
+            snap.pdfSourcePaths.insert(it.key(), it.value().sourcePdfPath);
+        }
+        if (it.value().totalPageCount > 0) {
+            snap.pdfPageCounts.insert(it.key(), it.value().totalPageCount);
+        }
         if (!it.value().pageFiles.isEmpty()) {
             snap.pdfPageFiles.insert(it.key(), it.value().pageFiles);
         }
@@ -1159,12 +1315,15 @@ LibreConnect::WhiteboardExportSnapshot WhiteboardEngine::createExportSnapshot() 
 void WhiteboardEngine::loadFromExportSnapshot(const LibreConnect::WhiteboardExportSnapshot &snap)
 {
     reset();
+    m_synchronousPdfRender = true;
     m_catalog = snap.catalog;
     m_events = snap.events;
     m_pdfCtIds = snap.pdfCtIds;
     for (int ctId : m_pdfCtIds) {
         LibreConnect::PdfDocSlot slot;
         slot.ctId = ctId;
+        slot.sourcePdfPath = snap.pdfSourcePaths.value(ctId);
+        slot.totalPageCount = snap.pdfPageCounts.value(ctId);
         slot.pageFiles = snap.pdfPageFiles.value(ctId);
         slot.imageCache = snap.pdfCachedImages.value(ctId);
         slot.imageCacheOrder = slot.imageCache.keys();

@@ -18,7 +18,7 @@
 #include "SingleInstanceGuard.h"
 
 #ifndef LIBRECONNECT_VERSION
-#define LIBRECONNECT_VERSION "0.7.0"
+#define LIBRECONNECT_VERSION "0.8.1"
 #endif
 
 int main(int argc, char *argv[])

@@ -418,6 +418,53 @@ int WebSessionManager::cookieCountForHost(const QString &hostOrUrl) const
     return count;
 }
 
+QList<QNetworkCookie> WebSessionManager::cookiesForHost(const QString &hostOrUrl) const
+{
+    QList<QNetworkCookie> out;
+    const QString target = normalizeHostKey(hostOrUrl);
+    if (target.isEmpty()) {
+        return out;
+    }
+    for (auto it = m_cookiesByHost.cbegin(); it != m_cookiesByHost.cend(); ++it) {
+        const QString &cookieHost = it.key();
+        if (target == cookieHost || target.endsWith(QLatin1Char('.') + cookieHost)) {
+            out.append(it.value());
+        }
+    }
+    return out;
+}
+
+QByteArray WebSessionManager::cookieHeaderForHost(const QString &hostOrUrl) const
+{
+    const QList<QNetworkCookie> cookies = cookiesForHost(hostOrUrl);
+    if (cookies.isEmpty()) {
+        return {};
+    }
+    const QString exactHost = normalizeHostKey(hostOrUrl);
+    QHash<QByteArray, QByteArray> merged;
+    // First add parent-domain cookies, then let exact-host cookies win on duplicate names
+    for (const QNetworkCookie &c : cookies) {
+        if (!c.name().isEmpty() && normalizeHostKey(c.domain()) != exactHost) {
+            merged.insert(c.name(), c.value());
+        }
+    }
+    for (const QNetworkCookie &c : cookies) {
+        if (!c.name().isEmpty() && normalizeHostKey(c.domain()) == exactHost) {
+            merged.insert(c.name(), c.value());
+        }
+    }
+    QByteArray header;
+    for (auto it = merged.cbegin(); it != merged.cend(); ++it) {
+        if (!header.isEmpty()) {
+            header.append("; ");
+        }
+        header.append(it.key());
+        header.append('=');
+        header.append(it.value());
+    }
+    return header;
+}
+
 void WebSessionManager::clearCookiesForHost(const QString &hostOrUrl)
 {
     const QString target = normalizeHostKey(hostOrUrl);

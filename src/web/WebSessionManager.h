@@ -73,6 +73,8 @@ public:
     Q_INVOKABLE bool selectServerProfile(int index);
     Q_INVOKABLE QVariantMap resolveAndPrepareUrl(const QString &rawUrl);
     Q_INVOKABLE int cookieCountForHost(const QString &hostOrUrl) const;
+    QList<QNetworkCookie> cookiesForHost(const QString &hostOrUrl) const;
+    QByteArray cookieHeaderForHost(const QString &hostOrUrl) const;
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
 
     Q_INVOKABLE void attachProfile(QObject *profileObj);

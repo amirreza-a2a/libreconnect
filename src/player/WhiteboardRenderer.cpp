@@ -59,11 +59,19 @@ void WhiteboardRenderer::drawShapes(QPainter *painter,
                 QPainterPath path;
                 const QPointF first(s.x + s.points[0].x() * s.width, s.y + s.points[0].y() * s.height);
                 path.moveTo(first);
+                double minX = first.x();
+                double maxX = first.x();
+                double minY = first.y();
+                double maxY = first.y();
                 for (qsizetype i = 1; i < s.points.size(); ++i) {
                     const QPointF pt(s.x + s.points[i].x() * s.width, s.y + s.points[i].y() * s.height);
                     path.lineTo(pt);
+                    if (pt.x() < minX) minX = pt.x();
+                    if (pt.x() > maxX) maxX = pt.x();
+                    if (pt.y() < minY) minY = pt.y();
+                    if (pt.y() > maxY) maxY = pt.y();
                 }
-                if (path.length() < 0.5) {
+                if ((maxX - minX) + (maxY - minY) < 0.5) {
                     painter->setBrush(strokeCol);
                     painter->drawEllipse(first, std::max(1.5, s.strokeWeight * 0.65), std::max(1.5, s.strokeWeight * 0.65));
                 } else {
