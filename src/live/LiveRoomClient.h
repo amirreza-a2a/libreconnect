@@ -24,6 +24,7 @@
 
 namespace LibreConnect {
 class LiveFlvMuxer;
+class LiveMediaPublisher;
 }
 
 class WebSessionManager;
@@ -54,6 +55,17 @@ class LiveRoomClient : public QObject
     Q_PROPERTY(QVariantList liveWebcamStreams READ liveWebcamStreams NOTIFY liveMediaUrlsChanged)
     Q_PROPERTY(QString unsupportedVideoNotice READ unsupportedVideoNotice NOTIFY liveMediaUrlsChanged)
     Q_PROPERTY(QString unsupportedWebcamNotice READ unsupportedWebcamNotice NOTIFY liveMediaUrlsChanged)
+    Q_PROPERTY(bool canPublishAudio READ canPublishAudio NOTIFY publishRightsChanged)
+    Q_PROPERTY(bool canPublishVideo READ canPublishVideo NOTIFY publishRightsChanged)
+    Q_PROPERTY(bool publishingAudio READ publishingAudio NOTIFY publishStateChanged)
+    Q_PROPERTY(bool publishingVideo READ publishingVideo NOTIFY publishStateChanged)
+    Q_PROPERTY(bool micMuted READ micMuted NOTIFY publishStateChanged)
+    Q_PROPERTY(QString publishStreamName READ publishStreamName NOTIFY publishStateChanged)
+    Q_PROPERTY(QString publishError READ publishError NOTIFY publishStateChanged)
+    Q_PROPERTY(QVariantList audioInputDevices READ audioInputDevices NOTIFY mediaDevicesChanged)
+    Q_PROPERTY(QVariantList videoInputDevices READ videoInputDevices NOTIFY mediaDevicesChanged)
+    Q_PROPERTY(QString selectedAudioDeviceId READ selectedAudioDeviceId WRITE setSelectedAudioDeviceId NOTIFY mediaDevicesChanged)
+    Q_PROPERTY(QString selectedVideoDeviceId READ selectedVideoDeviceId WRITE setSelectedVideoDeviceId NOTIFY mediaDevicesChanged)
 
 public:
     explicit LiveRoomClient(QObject *parent = nullptr);
@@ -80,6 +92,19 @@ public:
     QVariantList liveWebcamStreams() const { return m_liveWebcamStreams; }
     QString unsupportedVideoNotice() const { return m_unsupportedVideoNotice; }
     QString unsupportedWebcamNotice() const { return m_unsupportedWebcamNotice; }
+    bool canPublishAudio() const { return m_canPublishAudio; }
+    bool canPublishVideo() const { return m_canPublishVideo; }
+    bool publishingAudio() const { return m_publishingAudio; }
+    bool publishingVideo() const { return m_publishingVideo; }
+    bool micMuted() const { return m_micMuted; }
+    QString publishStreamName() const { return m_publishStreamName; }
+    QString publishError() const { return m_publishError; }
+    QVariantList audioInputDevices() const { return m_audioInputDevices; }
+    QVariantList videoInputDevices() const { return m_videoInputDevices; }
+    QString selectedAudioDeviceId() const { return m_selectedAudioDeviceId; }
+    void setSelectedAudioDeviceId(const QString &deviceId);
+    QString selectedVideoDeviceId() const { return m_selectedVideoDeviceId; }
+    void setSelectedVideoDeviceId(const QString &deviceId);
 
     Q_INVOKABLE void connectToRoom(const QString &roomUrl, QObject *webSessionObj);
     Q_INVOKABLE bool connectWithBootstrap(const QVariantMap &bootstrapMap,
@@ -88,14 +113,29 @@ public:
     Q_INVOKABLE void disconnectFromRoom();
     Q_INVOKABLE void sendChatMessage(const QString &text);
     Q_INVOKABLE void toggleRaiseHand();
+    Q_INVOKABLE void togglePublishAudio();
+    Q_INVOKABLE void setPublishAudioEnabled(bool enabled);
+    Q_INVOKABLE void toggleMicMute();
+    Q_INVOKABLE void setMicMuted(bool muted);
+    Q_INVOKABLE void togglePublishVideo();
+    Q_INVOKABLE void setPublishVideoEnabled(bool enabled);
+    Q_INVOKABLE void refreshMediaDevices();
+    Q_INVOKABLE void stopPublishing();
 
     // Unit-test helpers
     void ingestTextMessageForTest(const QString &message) { handleTextMessage(message); }
     void ingestBinaryMessageForTest(const QByteArray &data) { handleBinaryMessage(data); }
     void setTestOutgoingHook(std::function<void(const QJsonObject &)> hook) { m_testOutgoingHook = std::move(hook); }
+    void setTestOutgoingBinaryHook(std::function<void(const QByteArray &)> hook) { m_testOutgoingBinaryHook = std::move(hook); }
+    void setTestSocketBytesToWrite(qint64 bytes) { m_testSocketBytesToWrite = bytes; }
+    void sendOutboundAudioTagForTest(quint32 timestampMs, const QByteArray &payload) { onPublisherAudioTag(timestampMs, payload); }
+    void sendOutboundVideoTagForTest(quint32 timestampMs, const QByteArray &payload) { onPublisherVideoTag(timestampMs, payload); }
+    LibreConnect::LiveMediaPublisher *mediaPublisherForTest() const { return m_mediaPublisher; }
     QSet<QString> subscribedSharedObjectsForTest() const { return m_subscribedSoNames; }
     QSet<QString> subscribedChatPodsForTest() const { return m_subscribedChatPods; }
     void pruneStaleWebcamStreamsForTest(qint64 nowMs) { checkStaleWebcamStreams(nowMs); }
+    static QList<QByteArray> buildOutboundVideoPayloads(const QByteArray &flvVideoPayload,
+                                                        qsizetype maxChunkPayloadBytes = 16384);
 
 signals:
     void stateChanged();
@@ -105,6 +145,9 @@ signals:
     void chatChanged();
     void telemetryChanged();
     void liveMediaUrlsChanged();
+    void publishRightsChanged();
+    void publishStateChanged();
+    void mediaDevicesChanged();
 
 private:
     struct StreamStats
@@ -124,6 +167,13 @@ private:
         LibreConnect::LiveFlvMuxer *videoMuxer = nullptr;
     };
 
+    enum class PublishStreamState
+    {
+        Idle,
+        Creating,
+        Active
+    };
+
     static bool isValidFlvVideoPayload(const QByteArray &payload);
     static bool isValidFlvAudioPayload(const QByteArray &payload);
     bool tryFallbackFreshBootstrap();
@@ -140,7 +190,7 @@ private:
     void subscribeSharedObject(const QString &soName, bool persistence);
     void subscribeCoreSharedObjects();
     void subscribeChatPod(const QString &podId, const QString &explicitSoName = QString());
-    void discoverChatPodsFromValue(const QString &key, const QJsonValue &val);
+    void discoverPodsFromValue(const QString &key, const QJsonValue &val);
     void subscribeStream(const QString &streamName,
                          const QString &speakerId = QString(),
                          const QString &speakerName = QString());
@@ -149,6 +199,20 @@ private:
     void checkStaleWebcamStreams(qint64 nowMs = 0);
     QString resolveSpeakerName(const StreamStats &st) const;
     QString resolveSpeakerRole(const StreamStats &st) const;
+    void sendBinaryFrame(const QByteArray &frame);
+    qint64 currentSocketBytesToWrite() const;
+    void updatePublishRightsFromUserObj(const QJsonObject &userObj,
+                                        const QString &slotKey = QString(),
+                                        const QString &soName = QString());
+    void updatePublishRightsFromRoomOrStage(const QJsonObject &obj, const QString &soName);
+    void recomputePublishRights();
+    void ensurePublishNetStream();
+    void sendPublishOnStream(const QString &nsId, const QString &streamName);
+    void teardownPublishNetStream(bool sendCloseDelete);
+    void syncPublisherPipelines();
+    void onPublisherAudioTag(quint32 timestampMs, const QByteArray &payload);
+    void onPublisherVideoTag(quint32 timestampMs, const QByteArray &payload);
+    void loadMediaDevicesInternal(bool refresh);
     void sendPlayForStream(const QString &nsId, const QString &streamName);
     void appendChatMessage(const QString &sender,
                            const QString &text,
@@ -231,5 +295,33 @@ private:
     QVariantList m_liveWebcamStreams;
     QString m_unsupportedVideoNotice;
     QString m_unsupportedWebcamNotice;
+    LibreConnect::LiveMediaPublisher *m_mediaPublisher = nullptr;
+    PublishStreamState m_publishStreamState = PublishStreamState::Idle;
+    QString m_publishNsId;
+    QString m_publishStreamName;
+    QString m_publishError;
+    bool m_canPublishAudio = false;
+    bool m_canPublishVideo = false;
+    bool m_roomAllowsAudio = false;
+    bool m_roomAllowsVideo = false;
+    bool m_hasUserAudioOverride = false;
+    bool m_userAudioAllowed = false;
+    bool m_hasUserVideoOverride = false;
+    bool m_userVideoAllowed = false;
+    bool m_wantPublishAudio = false;
+    bool m_wantPublishVideo = false;
+    bool m_publishingAudio = false;
+    bool m_publishingVideo = false;
+    bool m_micMuted = false;
+    QVariantList m_audioInputDevices;
+    QVariantList m_videoInputDevices;
+    QString m_selectedAudioDeviceId;
+    QString m_selectedVideoDeviceId;
+    QString m_selectedAudioInputFormat;
+    QString m_selectedVideoInputFormat;
+    bool m_selectedVideoSupportsMjpeg = true;
+    bool m_mediaDevicesLoaded = false;
+    qint64 m_testSocketBytesToWrite = -1;
     std::function<void(const QJsonObject &)> m_testOutgoingHook;
+    std::function<void(const QByteArray &)> m_testOutgoingBinaryHook;
 };

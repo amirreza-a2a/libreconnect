@@ -134,7 +134,8 @@ QString LiveRoomBootstrap::defaultChromeUserAgent()
 
 QString LiveRoomBootstrap::observerScriptSource()
 {
-    return QString::fromUtf8(R"LC_JS(
+    const bool liveDebug = qEnvironmentVariableIntValue("LIBRECONNECT_LIVE_DEBUG") > 0;
+    QString script = QString::fromUtf8(R"LC_JS(
 (function() {
     if (window.__lcObserverInstalled) return;
     window.__lcObserverInstalled = true;
@@ -289,10 +290,41 @@ QString LiveRoomBootstrap::observerScriptSource()
     }
 
     if (typeof WebSocket !== "undefined") {
+        var lcWireDebug = __LC_WIRE_DEBUG__;
+        function lcRedactWireText(txt) {
+            return String(txt)
+                .replace(/("(?:ticket|session|BREEZESESSION)"\s*:\s*")[^"]*"/gi, '$1<REDACTED>"')
+                .replace(/([?&;](?:ticket|session|BREEZESESSION)=)[^&\s"']*/gi, '$1<REDACTED>');
+        }
+        function lcBytesToHex(buf, maxBytes) {
+            var u8 = null;
+            if (buf instanceof ArrayBuffer) {
+                u8 = new Uint8Array(buf, 0, Math.min(buf.byteLength, maxBytes));
+            } else if (ArrayBuffer.isView(buf)) {
+                u8 = new Uint8Array(buf.buffer, buf.byteOffset, Math.min(buf.byteLength, maxBytes));
+            }
+            if (!u8) return "";
+            var hex = [];
+            for (var i = 0; i < u8.length; i++) {
+                var h = u8[i].toString(16);
+                hex.push(h.length < 2 ? ("0" + h) : h);
+            }
+            return hex.join(" ");
+        }
         var OrigWS = WebSocket;
         var origSend = OrigWS.prototype.send;
         OrigWS.prototype.send = function(data) {
             try { inspectObj(data, 0); } catch (e) {}
+            if (lcWireDebug) {
+                try {
+                    if (typeof data === "string") {
+                        console.info("[LiveDebug WSOut Text] " + lcRedactWireText(data).slice(0, 600));
+                    } else if (typeof ArrayBuffer !== "undefined" && (data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
+                        var len = data.byteLength || 0;
+                        console.info("[LiveDebug WSOut Bin] len=" + len + " hex=" + lcBytesToHex(data, 16));
+                    }
+                } catch (e) {}
+            }
             return origSend.apply(this, arguments);
         };
         var WrappedWS = function(url, protocols) {
@@ -317,6 +349,9 @@ QString LiveRoomBootstrap::observerScriptSource()
     }
 })();
 )LC_JS");
+    script.replace(QStringLiteral("__LC_WIRE_DEBUG__"),
+                   liveDebug ? QStringLiteral("true") : QStringLiteral("false"));
+    return script;
 }
 
 LiveRoomBootstrapInfo LiveRoomBootstrap::parseSwfParam(const QString &swfParamOrUrl,

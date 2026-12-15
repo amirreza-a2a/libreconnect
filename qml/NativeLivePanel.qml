@@ -80,6 +80,10 @@ Rectangle {
     onWebcamCollapsedChanged: root.syncWebcamPlayback()
 
     function disconnectRoom() {
+        if (deviceSettingsPopup.opened) {
+            deviceSettingsPopup.close()
+        }
+        liveClient.stopPublishing()
         liveMpv.stopLive()
         webcamMpv.stopLive()
         liveClient.disconnectFromRoom()
@@ -189,7 +193,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: errorLabel.implicitHeight + 18
-            visible: liveClient.lastError !== "" || !liveClient.webSocketsSupported
+            visible: liveClient.lastError !== "" || liveClient.publishError !== "" || !liveClient.webSocketsSupported
             color: "#3f1419"
 
             Label {
@@ -203,7 +207,7 @@ Rectangle {
                 font.pixelSize: 12
                 text: !liveClient.webSocketsSupported
                       ? qsTr("ماژول Qt6::WebSockets هنگام کامپایل نصب نبوده است. برای فعال‌سازی حالت نیتیو، بستهٔ qt6-websockets-dev را نصب کرده و برنامه را دوباره بیلد کنید.")
-                      : liveClient.lastError
+                      : (liveClient.lastError !== "" ? liveClient.lastError : liveClient.publishError)
             }
         }
 
@@ -545,6 +549,74 @@ Rectangle {
                                     onClicked: liveMpv.cycleVoiceEnhanceMode()
                                 }
 
+                                // Student / Presenter Mic & Webcam publish controls
+                                Rectangle {
+                                    Layout.preferredWidth: 1
+                                    Layout.preferredHeight: 22
+                                    color: "#243045"
+                                    visible: liveClient.connected
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    primary: liveClient.publishingAudio
+                                    visible: liveClient.connected && liveClient.canPublishAudio
+                                    text: liveClient.publishingAudio ? qsTr("🎙 قطع میکروفون") : qsTr("🎙 میکروفون")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: liveClient.publishingAudio
+                                                  ? qsTr("توقف ارسال صدای میکروفون")
+                                                  : qsTr("شروع ارسال صدای میکروفون به کلاس")
+                                    onClicked: liveClient.togglePublishAudio()
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    visible: liveClient.connected && liveClient.publishingAudio
+                                    text: liveClient.micMuted ? qsTr("🔇 بی‌صدا") : qsTr("🎤 فعال")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: liveClient.micMuted
+                                                  ? qsTr("وصل مجدد میکروفون")
+                                                  : qsTr("بی‌صدا کردن موقت میکروفون")
+                                    onClicked: liveClient.toggleMicMute()
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    primary: liveClient.publishingVideo
+                                    visible: liveClient.connected && liveClient.canPublishVideo
+                                    text: liveClient.publishingVideo ? qsTr("📷 قطع وب‌کم") : qsTr("📷 وب‌کم")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: liveClient.publishingVideo
+                                                  ? qsTr("توقف ارسال تصویر وب‌کم")
+                                                  : qsTr("شروع ارسال تصویر وب‌کم به کلاس")
+                                    onClicked: liveClient.togglePublishVideo()
+                                }
+
+                                Label {
+                                    visible: liveClient.connected && !liveClient.canPublishAudio && !liveClient.canPublishVideo
+                                    color: "#64748b"
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    text: qsTr("در انتظار مجوز میکروفون/وب‌کم از استاد")
+                                }
+
+                                AppButton {
+                                    id: deviceSettingsBtn
+                                    compact: true
+                                    visible: liveClient.connected && (liveClient.canPublishAudio || liveClient.canPublishVideo)
+                                    text: "⚙"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("انتخاب میکروفون و وب‌کم")
+                                    onClicked: {
+                                        liveClient.refreshMediaDevices()
+                                        if (deviceSettingsPopup.opened) {
+                                            deviceSettingsPopup.close()
+                                        } else {
+                                            deviceSettingsPopup.open()
+                                        }
+                                    }
+                                }
+
                                 Item { Layout.fillWidth: true }
 
                                 Rectangle {
@@ -884,6 +956,228 @@ Rectangle {
                             color: "#64748b"
                             font.pixelSize: 12
                             text: qsTr("لیست حاضران خالی است.")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: deviceSettingsPopup
+        parent: root
+        anchors.centerIn: parent
+        width: Math.min(parent ? parent.width - 48 : 380, 380)
+        modal: true
+        padding: 16
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            radius: 12
+            color: "#111622"
+            border.width: 1
+            border.color: "#243045"
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("تنظیمات میکروفون و وب‌کم")
+                    color: "#f1f5f9"
+                    font.pixelSize: 13
+                    font.bold: true
+                }
+
+                AppButton {
+                    compact: true
+                    text: "↻"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("تازه‌سازی لیست دستگاه‌ها")
+                    onClicked: liveClient.refreshMediaDevices()
+                }
+
+                AppButton {
+                    compact: true
+                    text: "✕"
+                    onClicked: deviceSettingsPopup.close()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: qsTr("میکروفون ورودی")
+                    color: "#94a3b8"
+                    font.pixelSize: 11
+                }
+
+                ComboBox {
+                    id: micDeviceCombo
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    model: liveClient.audioInputDevices
+                    textRole: "label"
+                    enabled: liveClient.audioInputDevices.length > 0
+                    currentIndex: {
+                        const devs = liveClient.audioInputDevices || []
+                        for (let i = 0; i < devs.length; ++i) {
+                            if (String(devs[i].id || "") === liveClient.selectedAudioDeviceId) return i
+                        }
+                        return devs.length > 0 ? 0 : -1
+                    }
+
+                    background: Rectangle {
+                        radius: 8
+                        color: micDeviceCombo.hovered ? "#1e293b" : "#151c2c"
+                        border.width: 1
+                        border.color: micDeviceCombo.activeFocus ? "#3b82f6" : "#243045"
+                    }
+
+                    contentItem: Label {
+                        leftPadding: 10
+                        rightPadding: 24
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        color: "#e2e8f0"
+                        font.pixelSize: 12
+                        text: (micDeviceCombo.currentIndex >= 0 && micDeviceCombo.currentIndex < liveClient.audioInputDevices.length)
+                              ? liveClient.audioInputDevices[micDeviceCombo.currentIndex].label
+                              : qsTr("میکروفونی یافت نشد")
+                    }
+
+                    popup: Popup {
+                        y: micDeviceCombo.height + 4
+                        width: micDeviceCombo.width
+                        padding: 4
+                        background: Rectangle {
+                            radius: 8
+                            color: "#111622"
+                            border.width: 1
+                            border.color: "#2563eb"
+                        }
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: Math.min(contentHeight, 200)
+                            model: micDeviceCombo.popup.visible ? micDeviceCombo.delegateModel : null
+                        }
+                    }
+
+                    delegate: ItemDelegate {
+                        id: micDelegate
+                        required property var modelData
+                        required property int index
+                        width: ListView.view ? ListView.view.width : 280
+                        highlighted: micDeviceCombo.highlightedIndex === micDelegate.index
+                        contentItem: Label {
+                            text: micDelegate.modelData.label
+                            color: "#f1f5f9"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: micDelegate.highlighted ? "#1e293b" : "transparent"
+                        }
+                    }
+
+                    onActivated: (idx) => {
+                        if (idx >= 0 && idx < liveClient.audioInputDevices.length) {
+                            liveClient.selectedAudioDeviceId = liveClient.audioInputDevices[idx].id
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+
+                Label {
+                    text: qsTr("دوربین (وب‌کم)")
+                    color: "#94a3b8"
+                    font.pixelSize: 11
+                }
+
+                ComboBox {
+                    id: camDeviceCombo
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    model: liveClient.videoInputDevices
+                    textRole: "label"
+                    enabled: liveClient.videoInputDevices.length > 0
+                    currentIndex: {
+                        const devs = liveClient.videoInputDevices || []
+                        for (let i = 0; i < devs.length; ++i) {
+                            if (String(devs[i].id || "") === liveClient.selectedVideoDeviceId) return i
+                        }
+                        return devs.length > 0 ? 0 : -1
+                    }
+
+                    background: Rectangle {
+                        radius: 8
+                        color: camDeviceCombo.hovered ? "#1e293b" : "#151c2c"
+                        border.width: 1
+                        border.color: camDeviceCombo.activeFocus ? "#3b82f6" : "#243045"
+                    }
+
+                    contentItem: Label {
+                        leftPadding: 10
+                        rightPadding: 24
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        color: "#e2e8f0"
+                        font.pixelSize: 12
+                        text: (camDeviceCombo.currentIndex >= 0 && camDeviceCombo.currentIndex < liveClient.videoInputDevices.length)
+                              ? liveClient.videoInputDevices[camDeviceCombo.currentIndex].label
+                              : qsTr("وب‌کمی یافت نشد")
+                    }
+
+                    popup: Popup {
+                        y: camDeviceCombo.height + 4
+                        width: camDeviceCombo.width
+                        padding: 4
+                        background: Rectangle {
+                            radius: 8
+                            color: "#111622"
+                            border.width: 1
+                            border.color: "#2563eb"
+                        }
+                        contentItem: ListView {
+                            clip: true
+                            implicitHeight: Math.min(contentHeight, 200)
+                            model: camDeviceCombo.popup.visible ? camDeviceCombo.delegateModel : null
+                        }
+                    }
+
+                    delegate: ItemDelegate {
+                        id: camDelegate
+                        required property var modelData
+                        required property int index
+                        width: ListView.view ? ListView.view.width : 280
+                        highlighted: camDeviceCombo.highlightedIndex === camDelegate.index
+                        contentItem: Label {
+                            text: camDelegate.modelData.label
+                            color: "#f1f5f9"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                        background: Rectangle {
+                            radius: 6
+                            color: camDelegate.highlighted ? "#1e293b" : "transparent"
+                        }
+                    }
+
+                    onActivated: (idx) => {
+                        if (idx >= 0 && idx < liveClient.videoInputDevices.length) {
+                            liveClient.selectedVideoDeviceId = liveClient.videoInputDevices[idx].id
                         }
                     }
                 }

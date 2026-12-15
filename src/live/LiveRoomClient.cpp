@@ -2,6 +2,7 @@
 #include "DeepLinkParser.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
+#include "LiveMediaPublisher.h"
 #include "WebSessionManager.h"
 
 #include <QDateTime>
@@ -18,6 +19,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <optional>
 
 namespace {
 
@@ -138,6 +140,97 @@ bool isUserListSoName(const QString &soName)
 bool isRoomInfoSoName(const QString &soName)
 {
     return soName.contains(QLatin1String("roomInfo"), Qt::CaseInsensitive);
+}
+
+std::optional<bool> jsonValueToOptionalBool(const QJsonValue &val)
+{
+    if (val.isBool()) {
+        return val.toBool();
+    }
+    if (val.isDouble()) {
+        return val.toDouble() != 0.0;
+    }
+    if (val.isString()) {
+        const QString s = val.toString().trimmed().toLower();
+        if (s == QLatin1String("true") || s == QLatin1String("1")
+            || s == QLatin1String("yes") || s == QLatin1String("allow")
+            || s == QLatin1String("allowed") || s == QLatin1String("grant")
+            || s == QLatin1String("granted") || s == QLatin1String("enabled")
+            || s == QLatin1String("on")) {
+            return true;
+        }
+        if (s == QLatin1String("false") || s == QLatin1String("0")
+            || s == QLatin1String("no") || s == QLatin1String("deny")
+            || s == QLatin1String("denied") || s == QLatin1String("revoke")
+            || s == QLatin1String("revoked") || s == QLatin1String("disabled")
+            || s == QLatin1String("off")) {
+            return false;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> firstOptionalBool(const QJsonObject &obj, const QStringList &keys)
+{
+    for (const QString &k : keys) {
+        if (!obj.contains(k)) {
+            continue;
+        }
+        const auto parsed = jsonValueToOptionalBool(obj.value(k));
+        if (parsed.has_value()) {
+            return parsed;
+        }
+    }
+    return std::nullopt;
+}
+
+void extractRightsFlags(const QJsonObject &obj,
+                        std::optional<bool> &audioOut,
+                        std::optional<bool> &videoOut,
+                        bool includeRoomKeys)
+{
+    QStringList audioKeys{
+        QStringLiteral("canPublishAudio"), QStringLiteral("audioRights"),
+        QStringLiteral("hasAudioRights"), QStringLiteral("micRights"),
+        QStringLiteral("allowAudio"), QStringLiteral("enableAudio"),
+        QStringLiteral("canSpeak"), QStringLiteral("microphone"),
+        QStringLiteral("audioEnabled"), QStringLiteral("micEnabled"),
+        QStringLiteral("audio")
+    };
+    QStringList videoKeys{
+        QStringLiteral("canPublishVideo"), QStringLiteral("videoRights"),
+        QStringLiteral("hasVideoRights"), QStringLiteral("camRights"),
+        QStringLiteral("cameraRights"), QStringLiteral("allowVideo"),
+        QStringLiteral("enableVideo"), QStringLiteral("canShareCamera"),
+        QStringLiteral("cameraEnabled"), QStringLiteral("videoEnabled"),
+        QStringLiteral("camera"), QStringLiteral("video")
+    };
+    if (includeRoomKeys) {
+        audioKeys << QStringLiteral("allParticipantsAudio")
+                  << QStringLiteral("participantsAudio")
+                  << QStringLiteral("allowParticipantAudio")
+                  << QStringLiteral("enableParticipantAudio")
+                  << QStringLiteral("allAudio");
+        videoKeys << QStringLiteral("allParticipantsVideo")
+                  << QStringLiteral("participantsVideo")
+                  << QStringLiteral("allowParticipantVideo")
+                  << QStringLiteral("enableParticipantVideo")
+                  << QStringLiteral("allVideo");
+    }
+
+    if (!audioOut.has_value()) {
+        audioOut = firstOptionalBool(obj, audioKeys);
+    }
+    if (!videoOut.has_value()) {
+        videoOut = firstOptionalBool(obj, videoKeys);
+    }
+
+    for (const QString &nestedKey : {QStringLiteral("rights"), QStringLiteral("permissions")}) {
+        const QJsonValue nested = obj.value(nestedKey);
+        if (nested.isObject()) {
+            extractRightsFlags(nested.toObject(), audioOut, videoOut, includeRoomKeys);
+        }
+    }
 }
 
 bool isStreamListSoName(const QString &soName)
@@ -324,6 +417,28 @@ LiveRoomClient::LiveRoomClient(QObject *parent)
             emit telemetryChanged();
         }
     });
+
+    m_mediaPublisher = new LibreConnect::LiveMediaPublisher(this);
+    connect(m_mediaPublisher, &LibreConnect::LiveMediaPublisher::audioTagReady,
+            this, &LiveRoomClient::onPublisherAudioTag);
+    connect(m_mediaPublisher, &LibreConnect::LiveMediaPublisher::videoTagReady,
+            this, &LiveRoomClient::onPublisherVideoTag);
+    connect(m_mediaPublisher, &LibreConnect::LiveMediaPublisher::audioError, this, [this](const QString &msg) {
+        m_publishError = msg;
+        if (m_wantPublishAudio || m_publishingAudio) {
+            setPublishAudioEnabled(false);
+        } else {
+            emit publishStateChanged();
+        }
+    });
+    connect(m_mediaPublisher, &LibreConnect::LiveMediaPublisher::videoError, this, [this](const QString &msg) {
+        m_publishError = msg;
+        if (m_wantPublishVideo || m_publishingVideo) {
+            setPublishVideoEnabled(false);
+        } else {
+            emit publishStateChanged();
+        }
+    });
 }
 
 LiveRoomClient::~LiveRoomClient()
@@ -350,6 +465,9 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
     ++m_connectAttemptId;
     m_telemetryTimer.stop();
     m_telemetryDirty = false;
+
+    // Unpublish & send closeStream/deleteStream while socket is still open
+    teardownPublishNetStream(true);
 
     if (m_bootstrapReply) {
         m_bootstrapReply->disconnect(this);
@@ -426,6 +544,18 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
     m_liveWebcamStreams.clear();
     m_unsupportedVideoNotice.clear();
     m_unsupportedWebcamNotice.clear();
+    m_userName.clear();
+    m_userRole.clear();
+    m_userId.clear();
+    m_canPublishAudio = false;
+    m_canPublishVideo = false;
+    m_roomAllowsAudio = false;
+    m_roomAllowsVideo = false;
+    m_hasUserAudioOverride = false;
+    m_userAudioAllowed = false;
+    m_hasUserVideoOverride = false;
+    m_userVideoAllowed = false;
+    m_publishError.clear();
     m_statusText = tr("اتصال نیتیو قطع است");
 
     if (emitSignals) {
@@ -436,6 +566,8 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
         emit chatChanged();
         emit telemetryChanged();
         emit liveMediaUrlsChanged();
+        emit publishRightsChanged();
+        emit publishStateChanged();
     }
 }
 
@@ -714,6 +846,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
 
     connect(m_socket, &QWebSocket::disconnected, this, [this]() {
         m_telemetryTimer.stop();
+        teardownPublishNetStream(false);
         m_connecting = false;
         m_connected = false;
         if (m_lastError.isEmpty()) {
@@ -735,6 +868,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
                 if (!m_socket) {
                     return;
                 }
+                teardownPublishNetStream(false);
                 m_connecting = false;
                 m_connected = false;
                 m_lastError = tr("خطای WebSocket: %1").arg(m_socket->errorString());
@@ -834,12 +968,12 @@ void LiveRoomClient::subscribeChatPod(const QString &podId, const QString &expli
               {QStringLiteral("responderId"), histRespId}});
 }
 
-void LiveRoomClient::discoverChatPodsFromValue(const QString &key, const QJsonValue &val)
+void LiveRoomClient::discoverPodsFromValue(const QString &key, const QJsonValue &val)
 {
     if (val.isArray()) {
         const QJsonArray arr = val.toArray();
         for (const QJsonValue &entry : arr) {
-            discoverChatPodsFromValue(key, entry);
+            discoverPodsFromValue(key, entry);
         }
         return;
     }
@@ -858,7 +992,8 @@ void LiveRoomClient::discoverChatPodsFromValue(const QString &key, const QJsonVa
     const QString explicitMsgSo = firstNonEmptyString(
         obj,
         {QStringLiteral("messageSoName"), QStringLiteral("soName"),
-         QStringLiteral("sharedObjectName"), QStringLiteral("messageSO")});
+         QStringLiteral("sharedObjectName"), QStringLiteral("messageSO"),
+         QStringLiteral("stageSoName")});
 
     if (isLiveDebugEnabled() && !podType.isEmpty()) {
         qInfo().noquote() << QStringLiteral("[LiveDebug Pod] key=%1 id=%2 type=%3 name=%4")
@@ -875,6 +1010,21 @@ void LiveRoomClient::discoverChatPodsFromValue(const QString &key, const QJsonVa
         subscribeChatPod(effectiveId, explicitMsgSo);
     }
 
+    const bool isVideoPodType = podType.compare(QLatin1String("FtStage"), Qt::CaseInsensitive) == 0
+        || podType.contains(QLatin1String("FtStage"), Qt::CaseInsensitive)
+        || podType.contains(QLatin1String("Video"), Qt::CaseInsensitive)
+        || podType.contains(QLatin1String("Camera"), Qt::CaseInsensitive)
+        || effectiveId.contains(QLatin1String("FtStage"), Qt::CaseInsensitive);
+
+    if (isVideoPodType && !effectiveId.isEmpty()) {
+        const QString stageSo = !explicitMsgSo.isEmpty()
+            ? explicitMsgSo
+            : QStringLiteral("public/all/%1").arg(effectiveId);
+        subscribeSharedObject(stageSo, false);
+        subscribeSharedObject(QStringLiteral("public/all/FtStage"), false);
+        updatePublishRightsFromRoomOrStage(obj, stageSo);
+    }
+
     // Layouts in layoutList often nest pod descriptors under "pods" or "podList"
     for (const QString &nestedKey : {QStringLiteral("pods"), QStringLiteral("podList"), QStringLiteral("objects")}) {
         if (!obj.contains(nestedKey)) {
@@ -884,10 +1034,10 @@ void LiveRoomClient::discoverChatPodsFromValue(const QString &key, const QJsonVa
         if (nested.isObject()) {
             const QJsonObject nestedObj = nested.toObject();
             for (auto it = nestedObj.constBegin(); it != nestedObj.constEnd(); ++it) {
-                discoverChatPodsFromValue(it.key(), it.value());
+                discoverPodsFromValue(it.key(), it.value());
             }
         } else if (nested.isArray()) {
-            discoverChatPodsFromValue(QString(), nested);
+            discoverPodsFromValue(QString(), nested);
         }
     }
 }
@@ -1508,14 +1658,23 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
         if (isRoomInfoSoName(soName)) {
             QString rName;
             if (newVal.isObject()) {
+                const QJsonObject roomObj = newVal.toObject();
                 rName = firstNonEmptyString(
-                    newVal.toObject(),
+                    roomObj,
                     {QStringLiteral("roomName"), QStringLiteral("name"), QStringLiteral("title")});
-            } else if (newVal.isString()
-                       && (key.compare(QLatin1String("name"), Qt::CaseInsensitive) == 0
-                           || key.compare(QLatin1String("roomName"), Qt::CaseInsensitive) == 0
-                           || key.compare(QLatin1String("title"), Qt::CaseInsensitive) == 0)) {
-                rName = newVal.toString().trimmed();
+                updatePublishRightsFromRoomOrStage(roomObj, soName);
+            } else {
+                if (newVal.isString()
+                    && (key.compare(QLatin1String("name"), Qt::CaseInsensitive) == 0
+                        || key.compare(QLatin1String("roomName"), Qt::CaseInsensitive) == 0
+                        || key.compare(QLatin1String("title"), Qt::CaseInsensitive) == 0)) {
+                    rName = newVal.toString().trimmed();
+                }
+                if (!key.isEmpty()) {
+                    QJsonObject synth;
+                    synth.insert(key, newVal);
+                    updatePublishRightsFromRoomOrStage(synth, soName);
+                }
             }
             if (!rName.isEmpty() && rName != m_roomName) {
                 m_roomName = rName;
@@ -1564,14 +1723,26 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
                     const QString rawRole = firstNonEmptyString(
                         userObj,
                         {QStringLiteral("role"), QStringLiteral("type"), QStringLiteral("userRole")});
+                    const QString normRole = normalizeRole(rawRole);
                     QVariantMap row;
                     row.insert(QStringLiteral("id"), canonicalId);
                     row.insert(QStringLiteral("name"), displayName);
-                    row.insert(QStringLiteral("role"), normalizeRole(rawRole));
+                    row.insert(QStringLiteral("role"), normRole);
                     row.insert(QStringLiteral("_rawKey"), key);
                     row.insert(QStringLiteral("_sourceSo"), soName);
                     m_attendeeMap.insert(canonicalId, row);
                     attendeesUpdated = true;
+
+                    const bool isSelf = (!m_userId.isEmpty()
+                                         && (canonicalId == m_userId || key == m_userId))
+                        || (!m_userName.isEmpty() && displayName == m_userName);
+                    if (isSelf) {
+                        if (!rawRole.isEmpty() && normRole != m_userRole) {
+                            m_userRole = normRole;
+                            roomInfoUpdated = true;
+                        }
+                        updatePublishRightsFromUserObj(userObj, key, soName);
+                    }
                 }
             }
         }
@@ -1605,9 +1776,20 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
                     sName = QStringLiteral("public/all/") + sName;
                 }
             }
+            const bool isOwnPublishStream = (m_publishingAudio || m_publishingVideo || !m_publishNsId.isEmpty())
+                && !sName.isEmpty()
+                && ((!m_publishStreamName.isEmpty()
+                     && (sName == m_publishStreamName
+                         || sName.endsWith(QLatin1Char('/') + m_publishStreamName)
+                         || m_publishStreamName.endsWith(QLatin1Char('/') + sName)))
+                    || (!m_userId.isEmpty()
+                        && sName.contains(QStringLiteral("cameraVoip_%1").arg(m_userId))));
+
             if (code == QLatin1String("delete") || code == QLatin1String("remove")) {
-                unsubscribeStream(sName.isEmpty() ? key : sName);
-            } else if (!sName.isEmpty()) {
+                if (!isOwnPublishStream) {
+                    unsubscribeStream(sName.isEmpty() ? key : sName);
+                }
+            } else if (!sName.isEmpty() && !isOwnPublishStream) {
                 subscribeStream(sName, speakerId, speakerName);
                 const bool explicitVideoOff =
                     (newObj.contains(QStringLiteral("hasVideo")) && !newObj.value(QStringLiteral("hasVideo")).toBool(true))
@@ -1631,9 +1813,18 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
             }
         }
 
-        // 3b. FtStage / Video pod video-stop updates
+        // 3b. FtStage / Video pod video-stop & publish-rights updates
         if (soName.contains(QLatin1String("FtStage"), Qt::CaseInsensitive)
             || soName.contains(QLatin1String("Video"), Qt::CaseInsensitive)) {
+            if (newVal.isObject() && code != QLatin1String("delete") && code != QLatin1String("remove")) {
+                const bool targetIsSelf = !m_userId.isEmpty()
+                    && (key == m_userId || speakerId == m_userId);
+                if (targetIsSelf) {
+                    updatePublishRightsFromUserObj(newObj, key, soName);
+                } else if (speakerId.isEmpty() && descStreamName.isEmpty()) {
+                    updatePublishRightsFromRoomOrStage(newObj, soName);
+                }
+            }
             const bool isStageStop = (code == QLatin1String("delete") || code == QLatin1String("remove"))
                 || (newObj.contains(QStringLiteral("hasVideo")) && !newObj.value(QStringLiteral("hasVideo")).toBool(true))
                 || (newObj.contains(QStringLiteral("video")) && newObj.value(QStringLiteral("video")).isBool() && !newObj.value(QStringLiteral("video")).toBool())
@@ -1666,9 +1857,9 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
             }
         }
 
-        // 4. Discover Chat Pods from podList / layoutList / gShell_objects
+        // 4. Discover Chat & FtStage Pods from podList / layoutList / gShell_objects
         if (isPodListSoName(soName) && code != QLatin1String("delete") && code != QLatin1String("remove")) {
-            discoverChatPodsFromValue(key, newVal);
+            discoverPodsFromValue(key, newVal);
         }
 
         // 5. Chat messages arriving via <podID>_message SharedObject or SO send/sendMessage
@@ -1723,11 +1914,28 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         }
     }
 
-    // 0. NetStream creation status -> send NSFunc play
+    // 0. NetStream creation/publish status -> send NSFunc play or start publishing
     if (msgType == QLatin1String("NsSync") && method == QLatin1String("onStatus")) {
         const QString nsId = obj.value(QStringLiteral("nsId")).toString();
         const QJsonObject status = obj.value(QStringLiteral("status")).toObject();
         const QString code = status.value(QStringLiteral("code")).toString();
+        if (!nsId.isEmpty() && nsId == m_publishNsId) {
+            const bool isFailure = code.contains(QLatin1String("Rejected"), Qt::CaseInsensitive)
+                || code.contains(QLatin1String("Denied"), Qt::CaseInsensitive)
+                || code.contains(QLatin1String("BadName"), Qt::CaseInsensitive)
+                || code.contains(QLatin1String("Failed"), Qt::CaseInsensitive);
+            if (isFailure) {
+                m_publishError = tr("امکان ارسال صدا یا تصویر در این اتاق رد شد (%1).").arg(code);
+                teardownPublishNetStream(false);
+                emit publishStateChanged();
+            } else if (code == QLatin1String("Success") && m_publishStreamState == PublishStreamState::Creating) {
+                m_publishStreamState = PublishStreamState::Active;
+                m_publishError.clear();
+                sendPublishOnStream(m_publishNsId, m_publishStreamName);
+                syncPublisherPipelines();
+            }
+            return;
+        }
         if (code == QLatin1String("Success") && m_pendingPlayByNsId.contains(nsId)) {
             const QString streamName = m_pendingPlayByNsId.take(nsId);
             sendPlayForStream(nsId, streamName);
@@ -1822,10 +2030,25 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             m_connecting = false;
             m_connected = true;
             m_userName = arg0.value(QStringLiteral("userName")).toString();
-            m_userRole = arg0.value(QStringLiteral("role")).toString();
+            const QString normLoginRole = normalizeRole(arg0.value(QStringLiteral("role")).toString());
+            m_userRole = normLoginRole;
             m_userId = QString::number(static_cast<qint64>(arg0.value(QStringLiteral("userID")).toDouble()));
             m_statusText = tr("متصل به کلاس زنده (%1)").arg(m_serverHost);
             m_telemetryTimer.start();
+            {
+                std::optional<bool> initAudio;
+                std::optional<bool> initVideo;
+                extractRightsFlags(arg0, initAudio, initVideo, false);
+                if (initAudio.has_value() && *initAudio) {
+                    m_hasUserAudioOverride = true;
+                    m_userAudioAllowed = true;
+                }
+                if (initVideo.has_value() && *initVideo) {
+                    m_hasUserVideoOverride = true;
+                    m_userVideoAllowed = true;
+                }
+            }
+            recomputePublishRights();
             emit stateChanged();
             emit roomInfoChanged();
             subscribeCoreSharedObjects();
@@ -1868,6 +2091,45 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             parseChatPayload(arg0);
         } else if (paramsVal.isArray()) {
             parseChatPayload(paramsVal);
+        }
+        return;
+    }
+
+    // 4b. Server onCommand rights / role updates
+    if (method == QLatin1String("onCommand")
+        && (command.contains(QLatin1String("right"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("permission"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("audio"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("video"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("role"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("microphone"), Qt::CaseInsensitive)
+            || command.contains(QLatin1String("camera"), Qt::CaseInsensitive))) {
+        const QJsonValue paramsVal = obj.value(QStringLiteral("params"));
+        QJsonObject targetObj;
+        if (paramsVal.isObject()) {
+            const QJsonObject pObj = paramsVal.toObject();
+            targetObj = pObj.value(QStringLiteral("arg_0")).isObject()
+                ? pObj.value(QStringLiteral("arg_0")).toObject()
+                : pObj;
+        } else if (paramsVal.isArray() && !paramsVal.toArray().isEmpty() && paramsVal.toArray().first().isObject()) {
+            targetObj = paramsVal.toArray().first().toObject();
+        }
+        if (!targetObj.isEmpty()) {
+            const QString targetUid = firstNonEmptyString(
+                targetObj, {QStringLiteral("userID"), QStringLiteral("userId"), QStringLiteral("id")});
+            if (targetUid.isEmpty() || targetUid == m_userId) {
+                const QString newRole = firstNonEmptyString(
+                    targetObj, {QStringLiteral("role"), QStringLiteral("userRole")});
+                if (!newRole.isEmpty()) {
+                    const QString normRole = normalizeRole(newRole);
+                    if (normRole != m_userRole) {
+                        m_userRole = normRole;
+                        emit roomInfoChanged();
+                    }
+                }
+                updatePublishRightsFromUserObj(targetObj, targetUid, command);
+                recomputePublishRights();
+            }
         }
         return;
     }
@@ -2273,5 +2535,502 @@ void LiveRoomClient::rebuildMediaUrls()
         m_liveWebcamUrl = nextWebcamUrl;
         m_liveWebcamStreams = nextWebcamStreams;
         emit liveMediaUrlsChanged();
+    }
+}
+
+void LiveRoomClient::sendBinaryFrame(const QByteArray &frame)
+{
+    if (frame.isEmpty()) {
+        return;
+    }
+    if (m_testOutgoingBinaryHook) {
+        m_testOutgoingBinaryHook(frame);
+    }
+#ifdef LIBRECONNECT_HAS_WEBSOCKETS
+    if (m_socket && m_socket->state() == QAbstractSocket::ConnectedState) {
+        m_socket->sendBinaryMessage(frame);
+    }
+#endif
+}
+
+qint64 LiveRoomClient::currentSocketBytesToWrite() const
+{
+    if (m_testSocketBytesToWrite >= 0) {
+        return m_testSocketBytesToWrite;
+    }
+#ifdef LIBRECONNECT_HAS_WEBSOCKETS
+    if (m_socket) {
+        return m_socket->bytesToWrite();
+    }
+#endif
+    return 0;
+}
+
+QList<QByteArray> LiveRoomClient::buildOutboundVideoPayloads(const QByteArray &flvVideoPayload,
+                                                             qsizetype maxChunkPayloadBytes)
+{
+    QList<QByteArray> chunks;
+    if (flvVideoPayload.isEmpty()) {
+        return chunks;
+    }
+    // Isolated 1-line toggle if server expects raw unchunked 0x04 video tags:
+    constexpr bool kWrapWithChunkHeader = true;
+    if (!kWrapWithChunkHeader || maxChunkPayloadBytes <= 0) {
+        chunks.append(flvVideoPayload);
+        return chunks;
+    }
+
+    const qsizetype totalSize = flvVideoPayload.size();
+    const qsizetype chunkCount = (totalSize + maxChunkPayloadBytes - 1) / maxChunkPayloadBytes;
+    chunks.reserve(chunkCount);
+    for (qsizetype i = 0; i < chunkCount; ++i) {
+        const quint16 remaining = static_cast<quint16>(
+            std::clamp<qsizetype>(chunkCount - 1 - i, 0, 0xFFFF));
+        const qsizetype offset = i * maxChunkPayloadBytes;
+        const qsizetype sliceLen = qMin(maxChunkPayloadBytes, totalSize - offset);
+        QByteArray pkt;
+        pkt.reserve(2 + sliceLen);
+        pkt.append(static_cast<char>((remaining >> 8) & 0xFFU));
+        pkt.append(static_cast<char>(remaining & 0xFFU));
+        pkt.append(flvVideoPayload.constData() + offset, sliceLen);
+        chunks.append(std::move(pkt));
+    }
+    return chunks;
+}
+
+void LiveRoomClient::updatePublishRightsFromUserObj(const QJsonObject &userObj,
+                                                   const QString &slotKey,
+                                                   const QString &soName)
+{
+    Q_UNUSED(slotKey);
+    Q_UNUSED(soName);
+    std::optional<bool> audioFlag;
+    std::optional<bool> videoFlag;
+    extractRightsFlags(userObj, audioFlag, videoFlag, false);
+    if (audioFlag.has_value()) {
+        m_hasUserAudioOverride = true;
+        m_userAudioAllowed = *audioFlag;
+    }
+    if (videoFlag.has_value()) {
+        m_hasUserVideoOverride = true;
+        m_userVideoAllowed = *videoFlag;
+    }
+    recomputePublishRights();
+}
+
+void LiveRoomClient::updatePublishRightsFromRoomOrStage(const QJsonObject &obj, const QString &soName)
+{
+    const bool isStage = soName.contains(QLatin1String("FtStage"), Qt::CaseInsensitive)
+        || soName.contains(QLatin1String("Video"), Qt::CaseInsensitive);
+    std::optional<bool> audioFlag;
+    std::optional<bool> videoFlag;
+    extractRightsFlags(obj, audioFlag, videoFlag, true);
+
+    if (audioFlag.has_value() && !isStage) {
+        m_roomAllowsAudio = *audioFlag;
+        if (!*audioFlag && m_hasUserAudioOverride && m_userAudioAllowed) {
+            // Room-wide revocation clears prior implicit/room grant only if not explicitly overridden?
+            // Keep explicit per-user override if granted, unless roomInfo explicitly disables all.
+        }
+    }
+    if (videoFlag.has_value()) {
+        m_roomAllowsVideo = *videoFlag;
+    }
+    recomputePublishRights();
+}
+
+void LiveRoomClient::recomputePublishRights()
+{
+    const bool privilegedRole = (m_userRole == QLatin1String("host") || m_userRole == QLatin1String("presenter"));
+    const bool nextAudio = privilegedRole
+        || (m_hasUserAudioOverride ? m_userAudioAllowed : m_roomAllowsAudio);
+    const bool nextVideo = privilegedRole
+        || (m_hasUserVideoOverride ? m_userVideoAllowed : m_roomAllowsVideo);
+
+    const bool changed = (nextAudio != m_canPublishAudio) || (nextVideo != m_canPublishVideo);
+    m_canPublishAudio = nextAudio;
+    m_canPublishVideo = nextVideo;
+
+    if (changed) {
+        emit publishRightsChanged();
+    }
+
+    if (!m_canPublishAudio && (m_wantPublishAudio || m_publishingAudio)) {
+        setPublishAudioEnabled(false);
+    }
+    if (!m_canPublishVideo && (m_wantPublishVideo || m_publishingVideo)) {
+        setPublishVideoEnabled(false);
+    }
+}
+
+void LiveRoomClient::loadMediaDevicesInternal(bool refresh)
+{
+    m_mediaDevicesLoaded = true;
+    const auto audioDevs = LibreConnect::LiveMediaPublisher::enumerateAudioDevices(QString(), refresh);
+    const auto videoDevs = LibreConnect::LiveMediaPublisher::enumerateVideoDevices(QString(), refresh);
+
+    QVariantList audioList;
+    audioList.reserve(audioDevs.size());
+    for (const auto &d : audioDevs) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), d.id);
+        m.insert(QStringLiteral("label"), d.label);
+        m.insert(QStringLiteral("format"), d.format);
+        m.insert(QStringLiteral("isDefault"), d.isDefault);
+        audioList.append(m);
+    }
+
+    QVariantList videoList;
+    videoList.reserve(videoDevs.size());
+    for (const auto &d : videoDevs) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), d.id);
+        m.insert(QStringLiteral("label"), d.label);
+        m.insert(QStringLiteral("format"), d.format);
+        m.insert(QStringLiteral("isDefault"), d.isDefault);
+        m.insert(QStringLiteral("supportsMjpeg"), d.supportsMjpeg);
+        videoList.append(m);
+    }
+
+    m_audioInputDevices = audioList;
+    m_videoInputDevices = videoList;
+
+    auto matchAudio = std::find_if(audioDevs.cbegin(), audioDevs.cend(),
+                                   [this](const LibreConnect::MediaDeviceInfo &d) {
+                                       return d.id == m_selectedAudioDeviceId;
+                                   });
+    if (matchAudio == audioDevs.cend()) {
+        if (!audioDevs.isEmpty()) {
+            m_selectedAudioDeviceId = audioDevs.constFirst().id;
+            m_selectedAudioInputFormat = audioDevs.constFirst().format;
+        } else {
+            m_selectedAudioDeviceId.clear();
+            m_selectedAudioInputFormat.clear();
+        }
+    } else {
+        m_selectedAudioInputFormat = matchAudio->format;
+    }
+
+    auto matchVideo = std::find_if(videoDevs.cbegin(), videoDevs.cend(),
+                                   [this](const LibreConnect::MediaDeviceInfo &d) {
+                                       return d.id == m_selectedVideoDeviceId;
+                                   });
+    if (matchVideo == videoDevs.cend()) {
+        if (!videoDevs.isEmpty()) {
+            m_selectedVideoDeviceId = videoDevs.constFirst().id;
+            m_selectedVideoInputFormat = videoDevs.constFirst().format;
+            m_selectedVideoSupportsMjpeg = videoDevs.constFirst().supportsMjpeg;
+        } else {
+            m_selectedVideoDeviceId.clear();
+            m_selectedVideoInputFormat.clear();
+            m_selectedVideoSupportsMjpeg = true;
+        }
+    } else {
+        m_selectedVideoInputFormat = matchVideo->format;
+        m_selectedVideoSupportsMjpeg = matchVideo->supportsMjpeg;
+    }
+
+    emit mediaDevicesChanged();
+}
+
+void LiveRoomClient::refreshMediaDevices()
+{
+    loadMediaDevicesInternal(true);
+}
+
+void LiveRoomClient::setSelectedAudioDeviceId(const QString &deviceId)
+{
+    const QString clean = deviceId.trimmed();
+    if (clean == m_selectedAudioDeviceId) {
+        return;
+    }
+    m_selectedAudioDeviceId = clean;
+    m_selectedAudioInputFormat.clear();
+    for (const QVariant &v : std::as_const(m_audioInputDevices)) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == clean) {
+            m_selectedAudioInputFormat = m.value(QStringLiteral("format")).toString();
+            break;
+        }
+    }
+    emit mediaDevicesChanged();
+
+    if (m_publishingAudio && !m_micMuted && m_publishStreamState == PublishStreamState::Active && m_mediaPublisher) {
+        m_mediaPublisher->startAudio(m_selectedAudioDeviceId, m_selectedAudioInputFormat, true);
+    }
+}
+
+void LiveRoomClient::setSelectedVideoDeviceId(const QString &deviceId)
+{
+    const QString clean = deviceId.trimmed();
+    if (clean == m_selectedVideoDeviceId) {
+        return;
+    }
+    m_selectedVideoDeviceId = clean;
+    m_selectedVideoInputFormat.clear();
+    m_selectedVideoSupportsMjpeg = true;
+    for (const QVariant &v : std::as_const(m_videoInputDevices)) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == clean) {
+            m_selectedVideoInputFormat = m.value(QStringLiteral("format")).toString();
+            m_selectedVideoSupportsMjpeg = m.value(QStringLiteral("supportsMjpeg")).toBool();
+            break;
+        }
+    }
+    emit mediaDevicesChanged();
+
+    if (m_publishingVideo && m_publishStreamState == PublishStreamState::Active && m_mediaPublisher) {
+        m_mediaPublisher->startVideo(m_selectedVideoDeviceId, m_selectedVideoInputFormat, m_selectedVideoSupportsMjpeg);
+    }
+}
+
+void LiveRoomClient::ensurePublishNetStream()
+{
+    if (m_publishStreamState == PublishStreamState::Active) {
+        syncPublisherPipelines();
+        return;
+    }
+    if (m_publishStreamState == PublishStreamState::Creating) {
+        return;
+    }
+
+    m_publishNsId = QStringLiteral("nsID_%1").arg(m_nextNsCounter++);
+    const QString uidPart = m_userId.isEmpty() ? QStringLiteral("0") : m_userId;
+    m_publishStreamName = QStringLiteral("public/v1/cameraVoip_%1").arg(uidPart);
+    m_publishStreamState = PublishStreamState::Creating;
+    emit publishStateChanged();
+
+    sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+              {QStringLiteral("method"), QStringLiteral("createNetStream")},
+              {QStringLiteral("nsId"), m_publishNsId},
+              {QStringLiteral("mediaAvailable"), true},
+              {QStringLiteral("streamName"), m_publishStreamName}});
+}
+
+void LiveRoomClient::sendPublishOnStream(const QString &nsId, const QString &streamName)
+{
+    sendJson({{QStringLiteral("type"), QStringLiteral("NSFunc")},
+              {QStringLiteral("method"), QStringLiteral("publish")},
+              {QStringLiteral("nsId"), nsId},
+              {QStringLiteral("streamName"), streamName},
+              {QStringLiteral("publishType"), QStringLiteral("live")},
+              {QStringLiteral("mediaAvailable"), true}});
+}
+
+void LiveRoomClient::teardownPublishNetStream(bool sendCloseDelete)
+{
+    const QString oldNsId = m_publishNsId;
+    const bool hadStream = !oldNsId.isEmpty() && m_publishStreamState != PublishStreamState::Idle;
+
+    if (m_mediaPublisher) {
+        m_mediaPublisher->stopAll(true);
+    }
+
+    m_wantPublishAudio = false;
+    m_wantPublishVideo = false;
+    m_publishingAudio = false;
+    m_publishingVideo = false;
+    m_micMuted = false;
+    m_publishStreamState = PublishStreamState::Idle;
+    m_publishNsId.clear();
+    m_publishStreamName.clear();
+
+    if (sendCloseDelete && hadStream) {
+        sendJson({{QStringLiteral("type"), QStringLiteral("NSFunc")},
+                  {QStringLiteral("method"), QStringLiteral("closeStream")},
+                  {QStringLiteral("nsId"), oldNsId}});
+        sendJson({{QStringLiteral("type"), QStringLiteral("NCFunc")},
+                  {QStringLiteral("method"), QStringLiteral("deleteStream")},
+                  {QStringLiteral("nsId"), oldNsId}});
+    }
+    emit publishStateChanged();
+}
+
+void LiveRoomClient::syncPublisherPipelines()
+{
+    if (m_publishStreamState != PublishStreamState::Active || !m_mediaPublisher) {
+        return;
+    }
+
+    if (m_wantPublishAudio) {
+        m_publishingAudio = true;
+        if (m_micMuted) {
+            m_mediaPublisher->stopAudio();
+        } else if (!m_mediaPublisher->isAudioRunning()) {
+            if (!m_mediaPublisher->startAudio(m_selectedAudioDeviceId, m_selectedAudioInputFormat, true)) {
+                m_wantPublishAudio = false;
+                m_publishingAudio = false;
+            }
+        }
+    } else {
+        m_publishingAudio = false;
+        m_micMuted = false;
+        m_mediaPublisher->stopAudio();
+    }
+
+    if (m_wantPublishVideo) {
+        m_publishingVideo = true;
+        if (!m_mediaPublisher->isVideoRunning()) {
+            if (!m_mediaPublisher->startVideo(m_selectedVideoDeviceId,
+                                              m_selectedVideoInputFormat,
+                                              m_selectedVideoSupportsMjpeg)) {
+                m_wantPublishVideo = false;
+                m_publishingVideo = false;
+            }
+        }
+    } else {
+        m_publishingVideo = false;
+        m_mediaPublisher->stopVideo();
+    }
+
+    if (!m_wantPublishAudio && !m_wantPublishVideo) {
+        teardownPublishNetStream(true);
+        return;
+    }
+    emit publishStateChanged();
+}
+
+void LiveRoomClient::togglePublishAudio()
+{
+    setPublishAudioEnabled(!m_wantPublishAudio);
+}
+
+void LiveRoomClient::setPublishAudioEnabled(bool enabled)
+{
+    if (enabled == m_wantPublishAudio && (!enabled || m_publishingAudio)) {
+        return;
+    }
+    if (enabled) {
+        if (!m_connected) {
+            return;
+        }
+        if (!m_canPublishAudio) {
+            m_publishError = tr("هنوز مجوز فعال‌سازی میکروفون توسط استاد صادر نشده است.");
+            emit publishStateChanged();
+            return;
+        }
+        if (!m_mediaDevicesLoaded) {
+            loadMediaDevicesInternal(false);
+        }
+        m_publishError.clear();
+        m_wantPublishAudio = true;
+        m_micMuted = false;
+        ensurePublishNetStream();
+        emit publishStateChanged();
+        return;
+    }
+
+    m_wantPublishAudio = false;
+    m_publishingAudio = false;
+    m_micMuted = false;
+    if (m_mediaPublisher) {
+        m_mediaPublisher->stopAudio();
+    }
+    if (!m_wantPublishVideo) {
+        teardownPublishNetStream(true);
+    } else {
+        emit publishStateChanged();
+    }
+}
+
+void LiveRoomClient::toggleMicMute()
+{
+    setMicMuted(!m_micMuted);
+}
+
+void LiveRoomClient::setMicMuted(bool muted)
+{
+    if (!m_wantPublishAudio || m_micMuted == muted) {
+        return;
+    }
+    m_micMuted = muted;
+    if (m_publishStreamState == PublishStreamState::Active) {
+        syncPublisherPipelines();
+    } else {
+        emit publishStateChanged();
+    }
+}
+
+void LiveRoomClient::togglePublishVideo()
+{
+    setPublishVideoEnabled(!m_wantPublishVideo);
+}
+
+void LiveRoomClient::setPublishVideoEnabled(bool enabled)
+{
+    if (enabled == m_wantPublishVideo && (!enabled || m_publishingVideo)) {
+        return;
+    }
+    if (enabled) {
+        if (!m_connected) {
+            return;
+        }
+        if (!m_canPublishVideo) {
+            m_publishError = tr("هنوز مجوز فعال‌سازی وب‌کم توسط استاد صادر نشده است.");
+            emit publishStateChanged();
+            return;
+        }
+        if (!m_mediaDevicesLoaded) {
+            loadMediaDevicesInternal(false);
+        }
+        m_publishError.clear();
+        m_wantPublishVideo = true;
+        ensurePublishNetStream();
+        emit publishStateChanged();
+        return;
+    }
+
+    m_wantPublishVideo = false;
+    m_publishingVideo = false;
+    if (m_mediaPublisher) {
+        m_mediaPublisher->stopVideo();
+    }
+    if (!m_wantPublishAudio) {
+        teardownPublishNetStream(true);
+    } else {
+        emit publishStateChanged();
+    }
+}
+
+void LiveRoomClient::stopPublishing()
+{
+    teardownPublishNetStream(true);
+}
+
+void LiveRoomClient::onPublisherAudioTag(quint32 timestampMs, const QByteArray &payload)
+{
+    if (!m_publishingAudio || m_micMuted || m_publishStreamState != PublishStreamState::Active
+        || m_publishNsId.isEmpty() || payload.isEmpty()) {
+        return;
+    }
+    const QByteArray frame = LibreConnect::LiveFrameDemuxer::mux(0x03, timestampMs, m_publishNsId, payload);
+    if (!frame.isEmpty()) {
+        sendBinaryFrame(frame);
+    }
+}
+
+void LiveRoomClient::onPublisherVideoTag(quint32 timestampMs, const QByteArray &payload)
+{
+    if (!m_publishingVideo || m_publishStreamState != PublishStreamState::Active
+        || m_publishNsId.isEmpty() || payload.isEmpty()) {
+        return;
+    }
+
+    const bool isAvcSeqHeader = payload.size() >= 2
+        && (static_cast<quint8>(payload.at(0)) & 0x0FU) == 0x07U
+        && static_cast<quint8>(payload.at(1)) == 0x00U;
+    const bool isKeyframe = ((static_cast<quint8>(payload.at(0)) >> 4) & 0x0FU) == 0x01U;
+
+    constexpr qint64 kMaxOutboundWsBacklogBytes = 524288;
+    if (currentSocketBytesToWrite() > kMaxOutboundWsBacklogBytes && !isAvcSeqHeader && !isKeyframe) {
+        return;
+    }
+
+    const QList<QByteArray> chunks = buildOutboundVideoPayloads(payload);
+    for (const QByteArray &chunk : chunks) {
+        const QByteArray frame = LibreConnect::LiveFrameDemuxer::mux(0x04, timestampMs, m_publishNsId, chunk);
+        if (!frame.isEmpty()) {
+            sendBinaryFrame(frame);
+        }
     }
 }
