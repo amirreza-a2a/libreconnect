@@ -135,10 +135,24 @@ download_file() {
 # Resolve target version tag
 if [ -z "$VERSION" ]; then
   info "Checking latest $APP_NAME release on GitHub..."
-  API_JSON="$(fetch_stdout "https://api.github.com/repos/${REPO}/releases/latest")" \
-    || err "Could not fetch latest release metadata from GitHub."
-  VERSION="$(printf '%s\n' "$API_JSON" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
-  [ -n "$VERSION" ] || err "Failed to parse latest release tag from GitHub API."
+  API_JSON="$(fetch_stdout "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)"
+  if [ -n "$API_JSON" ]; then
+    VERSION="$(printf '%s\n' "$API_JSON" | awk -F'"' '/"tag_name"/ && !found {print $4; found=1}')"
+  fi
+  if [ -z "$VERSION" ]; then
+    if command -v curl >/dev/null 2>&1; then
+      LATEST_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+    elif command -v wget >/dev/null 2>&1; then
+      LATEST_URL="$(wget -q --max-redirect=5 --server-response -O /dev/null "https://github.com/${REPO}/releases/latest" 2>&1 | awk '/^[[:space:]]*[Ll]ocation:/ {loc=$2} END {print loc}' | tr -d '\r' || true)"
+    else
+      LATEST_URL=""
+    fi
+    case "$LATEST_URL" in
+      */tag/*) VERSION="${LATEST_URL##*/tag/}" ;;
+    esac
+    VERSION="${VERSION%%[?#]*}"
+  fi
+  [ -n "$VERSION" ] || err "Could not resolve latest release tag from GitHub."
 else
   case "$VERSION" in
     v*) ;;
