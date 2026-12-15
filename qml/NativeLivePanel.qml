@@ -35,9 +35,11 @@ Rectangle {
 
     function formatBytes(bytes) {
         const b = Number(bytes || 0)
-        if (b < 1024) return b + " B"
-        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB"
-        return (b / (1024 * 1024)).toFixed(2) + " MB"
+        let raw = ""
+        if (b < 1024) raw = b + " B"
+        else if (b < 1024 * 1024) raw = (b / 1024).toFixed(1) + " KB"
+        else raw = (b / (1024 * 1024)).toFixed(2) + " MB"
+        return "\u2066" + raw + "\u2069"
     }
 
     function formatRecordingDuration(sec) {
@@ -138,201 +140,231 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Native live control bar
+        // Native live control bar (single row when wide, wraps cleanly on narrow split-screen windows)
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 54
+            Layout.preferredHeight: Math.max(54, liveHeaderGrid.implicitHeight + 16)
             color: "#111622"
+            clip: true
 
-            RowLayout {
+            GridLayout {
+                id: liveHeaderGrid
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                spacing: 10
+                anchors.topMargin: 8
+                anchors.bottomMargin: 8
+                columns: root.width < 980 ? 1 : 2
+                columnSpacing: 10
+                rowSpacing: 8
 
-                Rectangle {
-                    Layout.preferredWidth: 10
-                    Layout.preferredHeight: 10
-                    radius: 5
-                    color: liveClient.connected ? "#22c55e" : (liveClient.connecting ? "#f59e0b" : "#64748b")
-                }
-
-                ColumnLayout {
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 1
+                    Layout.minimumWidth: 180
+                    spacing: 10
 
-                    Label {
-                        text: liveClient.roomName !== "" ? liveClient.roomName : qsTr("کلاینت نیتیو کلاس زنده (بتا)")
-                        color: "#f1f5f9"
-                        font.pixelSize: 13
-                        font.bold: true
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
+                    Rectangle {
+                        Layout.preferredWidth: 10
+                        Layout.preferredHeight: 10
+                        radius: 5
+                        color: liveClient.connected ? "#22c55e" : (liveClient.connecting ? "#f59e0b" : "#64748b")
                     }
 
-                    Label {
-                        text: liveClient.statusText + (liveClient.userName !== "" ? ("  •  " + liveClient.userName) : "")
-                        color: "#94a3b8"
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
+                    ColumnLayout {
                         Layout.fillWidth: true
+                        spacing: 1
+
+                        Label {
+                            text: liveClient.roomName !== "" ? liveClient.roomName : qsTr("کلاینت نیتیو کلاس زنده (بتا)")
+                            color: "#f1f5f9"
+                            font.pixelSize: 13
+                            font.bold: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        Label {
+                            text: liveClient.statusText + (liveClient.userName !== "" ? ("  •  " + liveClient.userName) : "")
+                            color: "#94a3b8"
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
                     }
                 }
 
-                // Recording Status Light (چراغ وضعیت ضبط)
-                Rectangle {
-                    id: recStatusPill
-                    radius: 8
-                    implicitWidth: recStatusRow.implicitWidth + 16
-                    implicitHeight: 30
-                    color: {
-                        if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#2a1215"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#271b08"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#052e16"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#3f1419"
-                        return "#161b26"
-                    }
-                    border.width: 1
-                    border.color: {
-                        if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#15803d"
-                        if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#dc2626"
-                        return "#243045"
-                    }
+                Flow {
+                    Layout.fillWidth: root.width < 980
+                    Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                    spacing: 8
 
-                    RowLayout {
-                        id: recStatusRow
-                        anchors.centerIn: parent
-                        spacing: 7
+                    // Recording Status Light (چراغ وضعیت ضبط)
+                    Rectangle {
+                        id: recStatusPill
+                        radius: 8
+                        width: Math.min(240, recStatusRow.implicitWidth + 16)
+                        height: 30
+                        color: {
+                            if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#2a1215"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#271b08"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#052e16"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#3f1419"
+                            return "#161b26"
+                        }
+                        border.width: 1
+                        border.color: {
+                            if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#15803d"
+                            if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#dc2626"
+                            return "#243045"
+                        }
 
-                        Rectangle {
-                            id: recLightDot
-                            Layout.preferredWidth: 9
-                            Layout.preferredHeight: 9
-                            radius: 5
-                            color: {
-                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#22c55e"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#ef4444"
-                                return "#64748b"
-                            }
-                            opacity: 1.0
+                        MouseArea {
+                            id: recPillHover
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.NoButton
+                        }
 
-                            onVisibleChanged: if (!visible || !liveClient.isRecording) recLightDot.opacity = 1.0
+                        ToolTip.visible: recPillHover.containsMouse
+                                         && liveClient.recordingState === LiveRoomClient.RecordingError
+                                         && liveClient.recordingError !== ""
+                        ToolTip.text: liveClient.recordingError
 
-                            Connections {
-                                target: liveClient
-                                function onRecordingStateChanged() {
-                                    if (!liveClient.isRecording) {
-                                        recLightDot.opacity = 1.0
+                        RowLayout {
+                            id: recStatusRow
+                            anchors.centerIn: parent
+                            spacing: 7
+
+                            Rectangle {
+                                id: recLightDot
+                                Layout.preferredWidth: 9
+                                Layout.preferredHeight: 9
+                                radius: 5
+                                color: {
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#22c55e"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#ef4444"
+                                    return "#64748b"
+                                }
+                                opacity: 1.0
+
+                                onVisibleChanged: if (!visible || !liveClient.isRecording) recLightDot.opacity = 1.0
+
+                                Connections {
+                                    target: liveClient
+                                    function onRecordingStateChanged() {
+                                        if (!liveClient.isRecording) {
+                                            recLightDot.opacity = 1.0
+                                        }
+                                    }
+                                }
+
+                                SequentialAnimation {
+                                    running: recLightDot.visible && liveClient.isRecording
+                                    loops: Animation.Infinite
+                                    onStopped: recLightDot.opacity = 1.0
+
+                                    OpacityAnimator {
+                                        target: recLightDot
+                                        from: 1.0
+                                        to: 0.28
+                                        duration: 750
+                                        easing.type: Easing.InOutSine
+                                    }
+                                    OpacityAnimator {
+                                        target: recLightDot
+                                        from: 0.28
+                                        to: 1.0
+                                        duration: 750
+                                        easing.type: Easing.InOutSine
                                     }
                                 }
                             }
 
-                            SequentialAnimation {
-                                running: recLightDot.visible && liveClient.isRecording
-                                loops: Animation.Infinite
-                                onStopped: recLightDot.opacity = 1.0
-
-                                OpacityAnimator {
-                                    target: recLightDot
-                                    from: 1.0
-                                    to: 0.28
-                                    duration: 750
-                                    easing.type: Easing.InOutSine
+                            Label {
+                                Layout.maximumWidth: 204
+                                elide: Text.ElideRight
+                                font.pixelSize: 11
+                                color: {
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#fecaca"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#fde68a"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#86efac"
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#fca5a5"
+                                    return "#94a3b8"
                                 }
-                                OpacityAnimator {
-                                    target: recLightDot
-                                    from: 0.28
-                                    to: 1.0
-                                    duration: 750
-                                    easing.type: Easing.InOutSine
+                                text: {
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingActive) {
+                                        return qsTr("در حال ضبط · %1 · %2")
+                                            .arg(root.formatRecordingDuration(liveClient.recordingDurationSec))
+                                            .arg(root.formatBytes(liveClient.recordingBytesWritten))
+                                    }
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) {
+                                        return qsTr("در حال ذخیره...")
+                                    }
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingSaved) {
+                                        return qsTr("در کتابخانه ذخیره شد")
+                                    }
+                                    if (liveClient.recordingState === LiveRoomClient.RecordingError) {
+                                        return qsTr("خطا در ضبط کلاس")
+                                    }
+                                    return qsTr("آماده ضبط")
                                 }
-                            }
-                        }
-
-                        Label {
-                            font.pixelSize: 11
-                            color: {
-                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#fecaca"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#fde68a"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#86efac"
-                                if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#fca5a5"
-                                return "#94a3b8"
-                            }
-                            text: {
-                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) {
-                                    return qsTr("در حال ضبط · %1 · %2")
-                                        .arg(root.formatRecordingDuration(liveClient.recordingDurationSec))
-                                        .arg(root.formatBytes(liveClient.recordingBytesWritten))
-                                }
-                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) {
-                                    return qsTr("در حال ذخیره...")
-                                }
-                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) {
-                                    return qsTr("در کتابخانه ذخیره شد")
-                                }
-                                if (liveClient.recordingState === LiveRoomClient.RecordingError) {
-                                    return liveClient.recordingError !== ""
-                                        ? liveClient.recordingError
-                                        : qsTr("خطا در ضبط کلاس")
-                                }
-                                return qsTr("آماده ضبط")
                             }
                         }
                     }
-                }
 
-                AppButton {
-                    compact: true
-                    danger: liveClient.isRecording
-                    enabled: liveClient.connected && liveClient.recordingState !== LiveRoomClient.RecordingFinalizing
-                    text: liveClient.isRecording ? qsTr("توقف ضبط") : qsTr("ضبط کلاس")
-                    ToolTip.visible: hovered
-                    ToolTip.text: liveClient.isRecording
-                                  ? qsTr("توقف ضبط و ذخیرهٔ بستهٔ آفلاین ‎.zip در کتابخانه")
-                                  : qsTr("شروع ضبط مستقیم کلاس در قالب ‎.zip آفلاین")
-                    onClicked: {
-                        if (liveClient.isRecording) {
-                            liveClient.stopRecording()
-                        } else {
-                            liveClient.startRecording()
+                    AppButton {
+                        compact: true
+                        danger: liveClient.isRecording
+                        enabled: liveClient.connected && liveClient.recordingState !== LiveRoomClient.RecordingFinalizing
+                        text: liveClient.isRecording ? qsTr("توقف ضبط") : qsTr("ضبط کلاس")
+                        ToolTip.visible: hovered
+                        ToolTip.text: liveClient.isRecording
+                                      ? qsTr("توقف ضبط و ذخیرهٔ بستهٔ آفلاین ‎.zip در کتابخانه")
+                                      : qsTr("شروع ضبط مستقیم کلاس در قالب ‎.zip آفلاین")
+                        onClicked: {
+                            if (liveClient.isRecording) {
+                                liveClient.stopRecording()
+                            } else {
+                                liveClient.startRecording()
+                            }
                         }
                     }
-                }
 
-                AppButton {
-                    compact: true
-                    primary: !liveClient.connected && !liveClient.connecting
-                    enabled: liveClient.webSocketsSupported
-                    text: (liveClient.connected || liveClient.connecting)
-                          ? qsTr("قطع اتصال")
-                          : qsTr("اتصال زنده به کلاس")
-                    onClicked: {
-                        if (liveClient.connected || liveClient.connecting) {
+                    AppButton {
+                        compact: true
+                        primary: !liveClient.connected && !liveClient.connecting
+                        enabled: liveClient.webSocketsSupported
+                        text: (liveClient.connected || liveClient.connecting)
+                              ? qsTr("قطع اتصال")
+                              : qsTr("اتصال زنده به کلاس")
+                        onClicked: {
+                            if (liveClient.connected || liveClient.connecting) {
+                                root.disconnectRoom()
+                            } else {
+                                root.connectCurrentRoom()
+                            }
+                        }
+                    }
+
+                    AppButton {
+                        compact: true
+                        primary: liveClient.handRaised
+                        visible: liveClient.connected
+                        text: liveClient.handRaised ? qsTr("پایین آوردن دست") : qsTr("بالا بردن دست")
+                        onClicked: liveClient.toggleRaiseHand()
+                    }
+
+                    AppButton {
+                        compact: true
+                        text: qsTr("بازگشت به نمای وب")
+                        onClicked: {
                             root.disconnectRoom()
-                        } else {
-                            root.connectCurrentRoom()
+                            root.switchToWebModeRequested()
                         }
-                    }
-                }
-
-                AppButton {
-                    compact: true
-                    primary: liveClient.handRaised
-                    visible: liveClient.connected
-                    text: liveClient.handRaised ? qsTr("پایین آوردن دست") : qsTr("بالا بردن دست")
-                    onClicked: liveClient.toggleRaiseHand()
-                }
-
-                AppButton {
-                    compact: true
-                    text: qsTr("بازگشت به نمای وب")
-                    onClicked: {
-                        root.disconnectRoom()
-                        root.switchToWebModeRequested()
                     }
                 }
             }

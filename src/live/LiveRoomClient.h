@@ -378,5 +378,6 @@ private:
     QString m_lastRecordedZipPath;
     QString m_recordingError;
     bool m_autoRecordLiveSessions = false;
+    bool m_pendingAutoRecord = false;
     QString m_recordingOutputDir;
 };

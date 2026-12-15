@@ -100,6 +100,20 @@ bool isVideoKeyframe(const QByteArray &payload)
         && !isAvcSequenceHeader(payload);
 }
 
+QString sanitizeXmlText(const QString &input)
+{
+    QString out;
+    out.reserve(input.size());
+    for (const QChar ch : input) {
+        const ushort u = ch.unicode();
+        if (u == 0x09 || u == 0x0A || u == 0x0D
+            || (u >= 0x20 && u != 0xFFFE && u != 0xFFFF)) {
+            out.append(ch);
+        }
+    }
+    return out;
+}
+
 struct ZipCdEntry {
     QByteArray nameUtf8;
     quint32 crc32 = 0;
@@ -268,18 +282,14 @@ void LiveSessionRecorder::pushFlvTagInternal(const QString &streamKey,
     const QString mapKey = streamKey + (isVideo ? QStringLiteral("#v") : QStringLiteral("#a"));
     auto it = m_streams.find(mapKey);
     if (it == m_streams.end()) {
-        RecordedStream st;
-        st.isVideo = isVideo;
-        st.baseName = isVideo
-            ? QStringLiteral("screenshare_%1").arg(m_nextVideoIndex++)
-            : QStringLiteral("cameraVoip_%1").arg(m_nextAudioIndex++);
+        const int streamIdx = isVideo ? m_nextVideoIndex : m_nextAudioIndex;
+        const QString baseName = isVideo
+            ? QStringLiteral("screenshare_%1").arg(streamIdx)
+            : QStringLiteral("cameraVoip_%1").arg(streamIdx);
 
         const QDir stageDir(m_stagingDirPath);
-        const QString flvPath = stageDir.filePath(st.baseName + QStringLiteral(".flv"));
-        const QString xmlPath = stageDir.filePath(st.baseName + QStringLiteral(".xml"));
-
-        const QDateTime nowDt = QDateTime::currentDateTime();
-        writeStreamMetadataXml(xmlPath, nowDt);
+        const QString flvPath = stageDir.filePath(baseName + QStringLiteral(".flv"));
+        const QString xmlPath = stageDir.filePath(baseName + QStringLiteral(".xml"));
 
         auto file = std::make_shared<QFile>(flvPath);
         if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -290,8 +300,23 @@ void LiveSessionRecorder::pushFlvTagInternal(const QString &streamKey,
             ? LiveFlvMuxer::flvHeader(false, true)
             : LiveFlvMuxer::flvHeader(true, false);
         if (file->write(header) != header.size()) {
+            file->close();
+            QFile::remove(flvPath);
             return;
         }
+
+        if (isVideo) {
+            ++m_nextVideoIndex;
+        } else {
+            ++m_nextAudioIndex;
+        }
+
+        const QDateTime nowDt = QDateTime::currentDateTime();
+        writeStreamMetadataXml(xmlPath, nowDt);
+
+        RecordedStream st;
+        st.isVideo = isVideo;
+        st.baseName = baseName;
         m_bytesWritten += header.size();
 
         // If joining a live stream mid-session, prepend cached sequence header (and keyframe for video)
@@ -361,7 +386,7 @@ void LiveSessionRecorder::pushChatMessage(const QString &sender,
     if (m_state != State::Active || !m_chatWriter || !m_chatFile.isOpen()) {
         return;
     }
-    const QString cleanText = text.trimmed();
+    const QString cleanText = sanitizeXmlText(text).trimmed();
     if (cleanText.isEmpty()) {
         return;
     }
@@ -374,18 +399,22 @@ void LiveSessionRecorder::pushChatMessage(const QString &sender,
         }
     }
 
+    const QString safeSender = sanitizeXmlText(sender).trimmed();
+    const QString safePid = sanitizeXmlText(fromPid).trimmed();
+    const QString safeColor = sanitizeXmlText(color).trimmed();
+
     m_chatWriter->writeStartElement(QStringLiteral("Message"));
     m_chatWriter->writeAttribute(QStringLiteral("time"), QString::number(relMs));
     m_chatWriter->writeTextElement(QStringLiteral("String"),
                                    (relMs == 0 && hasWhen) ? QStringLiteral("setHistory6") : QStringLiteral("sendMessage6"));
     m_chatWriter->writeStartElement(QStringLiteral("Object"));
-    m_chatWriter->writeTextElement(QStringLiteral("fromName"), sender.isEmpty() ? tr("کاربر") : sender);
-    if (!fromPid.isEmpty()) {
-        m_chatWriter->writeTextElement(QStringLiteral("fromPID"), fromPid);
+    m_chatWriter->writeTextElement(QStringLiteral("fromName"), safeSender.isEmpty() ? tr("کاربر") : safeSender);
+    if (!safePid.isEmpty()) {
+        m_chatWriter->writeTextElement(QStringLiteral("fromPID"), safePid);
     }
     m_chatWriter->writeTextElement(QStringLiteral("text"), cleanText);
-    if (!color.isEmpty()) {
-        m_chatWriter->writeTextElement(QStringLiteral("color"), color);
+    if (!safeColor.isEmpty()) {
+        m_chatWriter->writeTextElement(QStringLiteral("color"), safeColor);
     }
     m_chatWriter->writeEndElement(); // Object
     m_chatWriter->writeEndElement(); // Message

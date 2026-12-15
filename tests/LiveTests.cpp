@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QNetworkCookie>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -3129,7 +3130,7 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
     client.ingestBinaryMessageForTest(buildWsFrame(0x04, 1000, "nsID_1", QByteArrayLiteral("\x00\x00") + avcSeqHdr));
     client.ingestBinaryMessageForTest(buildWsFrame(0x04, 2500, "nsID_1", QByteArrayLiteral("\x00\x00") + avcKeyframe));
 
-    // Feed chat messages (including XML special characters and Persian)
+    // Feed chat messages (including XML special characters, invalid XML 1.0 control chars, and Persian)
     const QJsonObject chatMsg1{
         {QStringLiteral("type"), QStringLiteral("SOSync")},
         {QStringLiteral("name"), QStringLiteral("public/all/2_message")},
@@ -3140,11 +3141,24 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
                 {QStringLiteral("fromName"), QStringLiteral("استاد کرمی")},
                 {QStringLiteral("fromPID"), QStringLiteral("4201")},
                 {QStringLiteral("color"), QStringLiteral("#ff0000")},
-                {QStringLiteral("text"), QStringLiteral("سلام بچه‌ها & خوش آمدید — \"نکته\" < ۳")}
+                {QStringLiteral("text"), QStringLiteral("سلام بچه‌ها & خوش آمدید — \"نکته\" < ۳\x07\x0B\x0C")}
+            }}
+        }}
+    };
+    const QJsonObject chatMsg2{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/2_message")},
+        {QStringLiteral("cmdString"), QStringLiteral("message")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("msgID"), QStringLiteral("rec_c2")},
+                {QStringLiteral("fromName"), QStringLiteral("دانشجو")},
+                {QStringLiteral("text"), QStringLiteral("پیام دوم بعد از کاراکتر کنترلی")}
             }}
         }}
     };
     client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(chatMsg1).toJson()));
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(chatMsg2).toJson()));
     QVERIFY(client.recordingBytesWritten() > 0);
 
     // Disconnect while recording -> must finalize cleanly into .zip
@@ -3227,11 +3241,21 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
 
     const QVector<LibreConnect::ChatEntry> parsedChats =
         TimelineEngine::parseChatXml(exDir.filePath(QStringLiteral("ftchat_live.xml")), chatDt);
-    QCOMPARE(parsedChats.size(), 1);
+    QCOMPARE(parsedChats.size(), 2);
     QCOMPARE(parsedChats.at(0).sender, QStringLiteral("استاد کرمی"));
     QCOMPARE(parsedChats.at(0).text, QStringLiteral("سلام بچه‌ها & خوش آمدید — \"نکته\" < ۳"));
     QCOMPARE(parsedChats.at(0).color, QStringLiteral("#ff0000"));
     QVERIFY(parsedChats.at(0).recordingTimeSec >= 0.0);
+    QCOMPARE(parsedChats.at(1).sender, QStringLiteral("دانشجو"));
+    QCOMPARE(parsedChats.at(1).text, QStringLiteral("پیام دوم بعد از کاراکتر کنترلی"));
+
+    if (!QStandardPaths::findExecutable(QStringLiteral("unzip")).isEmpty()) {
+        QProcess unzipTest;
+        unzipTest.start(QStringLiteral("unzip"), {QStringLiteral("-tq"), zip1});
+        QVERIFY(unzipTest.waitForFinished(10000));
+        QCOMPARE(unzipTest.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(unzipTest.exitCode(), 0);
+    }
 
     if (!QStandardPaths::findExecutable(QStringLiteral("ffprobe")).isEmpty()) {
         bool hasAudio = false;
@@ -3241,6 +3265,25 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
         QVERIFY(hasAudio);
         QVERIFY(!hasVideo);
         QVERIFY(audioDur > 0.5);
+
+        bool screenHasAudio = false;
+        bool screenHasVideo = false;
+        const double screenDur = TimelineEngine::probeDuration(
+            exDir.filePath(QStringLiteral("screenshare_0.flv")), screenHasAudio, screenHasVideo);
+        QVERIFY(!screenHasAudio);
+        QVERIFY(screenHasVideo);
+        QVERIFY(screenDur > 0.5);
+
+        // End-to-end TimelineEngine::openZip() load verification
+        TimelineEngine tl;
+        QSignalSpy readySpy(&tl, &TimelineEngine::timelineReady);
+        tl.openZip(zip1);
+        QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 15000);
+        QVERIFY(tl.loaded());
+        QVERIFY(tl.errorMessage().isEmpty());
+        QCOMPARE(tl.audioSegments().size(), 1);
+        QCOMPARE(tl.videoSegments().size(), 1);
+        QCOMPARE(tl.chatModel()->totalCount(), 2);
     }
 
     // 3) Filename deduplication + mid-stream manual recording (prepends cached AAC/AVC init headers)
@@ -3294,6 +3337,98 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
     lib.setDownloadsDir(dlDir.path());
     lib.refresh();
     QCOMPARE(lib.totalCount(), 2);
+
+    // 4) Error state when output directory cannot be created (path collides with regular file)
+    {
+        QTemporaryDir errDir;
+        QVERIFY(errDir.isValid());
+        const QString blockingFile = QDir(errDir.path()).filePath(QStringLiteral("not_a_dir"));
+        QFile f(blockingFile);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+        f.close();
+
+        LiveRoomClient errClient;
+        errClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginAuto).toJson()));
+        QVERIFY(!errClient.startRecording(blockingFile));
+        QCOMPARE(errClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingError));
+        QVERIFY(!errClient.recordingError().isEmpty());
+    }
+
+    // 5) Quick-reconnect pending auto-record while previous recording is finalizing + no stale roomName leak
+    {
+        QTemporaryDir reconnectDir;
+        QVERIFY(reconnectDir.isValid());
+        LiveRoomClient recClient;
+        recClient.setAutoRecordLiveSessions(true);
+        recClient.setRecordingOutputDir(reconnectDir.path());
+
+        recClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginAuto).toJson()));
+        QVERIFY(recClient.isRecording());
+        recClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+        recClient.ingestBinaryMessageForTest(buildWsFrame(0x08, 1000, "nsID_0", nellyPayload1));
+        recClient.ingestBinaryMessageForTest(buildWsFrame(0x08, 2000, "nsID_0", nellyPayload2));
+
+        QSignalSpy firstSavedSpy(&recClient, &LiveRoomClient::recordingSaved);
+        recClient.stopRecording();
+        QCOMPARE(recClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingFinalizing));
+
+        // Immediately reconnect to a different room (without registerMeetingValues.name) while finalizing
+        const QJsonObject loginRoomB{
+            {QStringLiteral("type"), QStringLiteral("NCSink")},
+            {QStringLiteral("method"), QStringLiteral("onCommand")},
+            {QStringLiteral("command"), QStringLiteral("loginHandler2")},
+            {QStringLiteral("params"), QJsonObject{
+                {QStringLiteral("arg_0"), QJsonObject{
+                    {QStringLiteral("command"), QStringLiteral("accepted")},
+                    {QStringLiteral("userName"), QStringLiteral("Ali")},
+                    {QStringLiteral("role"), QStringLiteral("viewer")},
+                    {QStringLiteral("userID"), 1002}
+                }}
+            }}
+        };
+        recClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginRoomB).toJson()));
+        QTRY_COMPARE_WITH_TIMEOUT(firstSavedSpy.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(recClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingActive), 5000);
+        QVERIFY(recClient.isRecording());
+
+        // Also verify stale roomName clears when connecting to another room without roomName in bootstrap
+        const QString noNameHtml = QStringLiteral(
+            "<html><body><script>"
+            "var swfParam = 'swfUrl=https%3A%2F%2Fvc2.example.edu%2Fcommon%2Fshell.swf%3Fticket%3Dtkt999999%26appInstance%3D7%2F53390544%2F%26connector_proto%3Dwss%3A1443';"
+            "</script></body></html>");
+        recClient.connectWithBootstrapHtml(noNameHtml,
+                                           QStringLiteral("https://vc2.example.edu/r999/?html-view=true"),
+                                           QStringLiteral("https://vc2.example.edu/r999/"));
+        QVERIFY(recClient.roomName().isEmpty());
+    }
+
+    // 6) Synchronous finalization on destructor (~LiveRoomClient while RecordingActive)
+    {
+        QTemporaryDir shutdownDir;
+        QVERIFY(shutdownDir.isValid());
+        {
+            LiveRoomClient shutdownClient;
+            shutdownClient.setAutoRecordLiveSessions(true);
+            shutdownClient.setRecordingOutputDir(shutdownDir.path());
+            shutdownClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginAuto).toJson()));
+            shutdownClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+            shutdownClient.ingestBinaryMessageForTest(buildWsFrame(0x08, 1000, "nsID_0", nellyPayload1));
+            shutdownClient.ingestBinaryMessageForTest(buildWsFrame(0x08, 2500, "nsID_0", nellyPayload2));
+            QVERIFY(shutdownClient.isRecording());
+        } // destroyed while RecordingActive
+
+        const QStringList zips = QDir(shutdownDir.path()).entryList({QStringLiteral("*.zip")}, QDir::Files);
+        QCOMPARE(zips.size(), 1);
+        QVERIFY(QDir(shutdownDir.path()).entryList({QStringLiteral(".lc_rec_*")}, QDir::Dirs | QDir::Hidden).isEmpty());
+
+        const QString shutdownZip = QDir(shutdownDir.path()).filePath(zips.first());
+        QTemporaryDir shutdownExtract;
+        QVERIFY(shutdownExtract.isValid());
+        QVERIFY2(TimelineEngine::extractZip(shutdownZip, shutdownExtract.path(), extractErr), qPrintable(extractErr));
+        QVERIFY(QDir(shutdownExtract.path()).exists(QStringLiteral("cameraVoip_0.flv")));
+        QVERIFY(QDir(shutdownExtract.path()).exists(QStringLiteral("cameraVoip_0.xml")));
+    }
 }
 
 QTEST_MAIN(LiveTests)
