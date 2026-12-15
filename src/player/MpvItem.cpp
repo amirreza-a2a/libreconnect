@@ -19,10 +19,26 @@ namespace {
 
 constexpr qint64 kSeekCooldownMs = 650;
 constexpr qint64 kFallbackCooldownMs = 300;
+constexpr qint64 kFilterPrimeGraceMs = 2500;
 
 bool isMpvLiveDebugEnabled()
 {
     return qEnvironmentVariableIntValue("LIBRECONNECT_LIVE_DEBUG") > 0;
+}
+
+const char *studioBackendName(LibreConnect::StudioBackend backend) noexcept
+{
+    switch (backend) {
+    case LibreConnect::StudioBackend::DeepFilterLadspa:
+        return "DeepFilterLadspa";
+    case LibreConnect::StudioBackend::NeuralArnndn:
+        return "NeuralArnndn";
+    case LibreConnect::StudioBackend::SpectralAfftdn:
+        return "SpectralAfftdn";
+    case LibreConnect::StudioBackend::None:
+        return "None";
+    }
+    return "None";
 }
 
 struct RenderCallbackContext {
@@ -405,7 +421,7 @@ void MpvItem::syncLiveAudioUrls(const QStringList &urls)
         }
         setHandleVolume(track.handle.get(), m_volume);
         setHandleMute(track.handle.get(), m_muted);
-        setHandleVoiceEnhanceMode(track.handle.get());
+        setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
 
         int pauseFlag = 0;
         mpv_set_property(track.handle.get(), "pause", MPV_FORMAT_FLAG, &pauseFlag);
@@ -733,13 +749,15 @@ void MpvItem::syncSingleHandle(mpv_handle *h,
                                bool forceSeek,
                                qint64 nowMs,
                                bool &pausedState,
-                               qint64 &lastSeekMs)
+                               qint64 &lastSeekMs,
+                               qint64 filterPrimeUntilMs)
 {
+    const bool primingFilter = (filterPrimeUntilMs > 0 && nowMs < filterPrimeUntilMs);
     const bool cooldownElapsed = (nowMs - lastSeekMs) >= kSeekCooldownMs;
     if (forceSeek) {
         seekHandle(h, targetLocal);
         lastSeekMs = nowMs;
-    } else if (cooldownElapsed) {
+    } else if (!primingFilter && cooldownElapsed) {
         double curPos = -1.0;
         const bool hasPos = (mpv_get_property(h, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
         if (hasPos && std::abs(curPos - targetLocal) > 0.5) {
@@ -785,7 +803,7 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 setHandleSpeed(track.handle.get(), m_speed);
                 setHandleVolume(track.handle.get(), m_volume);
                 setHandleMute(track.handle.get(), m_muted);
-                setHandleVoiceEnhanceMode(track.handle.get());
+                setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
             }
 
             if (!track.loaded) {
@@ -793,8 +811,17 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 track.loaded = true;
                 track.paused = !m_playing;
                 track.lastSeekMs = nowMs;
+                if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
+                    track.filterPrimeUntilMs = std::max(track.filterPrimeUntilMs, nowMs + kFilterPrimeGraceMs);
+                }
             } else {
-                syncSingleHandle(track.handle.get(), targetLocal, forceSeek, nowMs, track.paused, track.lastSeekMs);
+                syncSingleHandle(track.handle.get(),
+                                 targetLocal,
+                                 forceSeek,
+                                 nowMs,
+                                 track.paused,
+                                 track.lastSeekMs,
+                                 track.filterPrimeUntilMs);
             }
         } else {
             if (track.handle && !track.paused) {
@@ -883,7 +910,7 @@ void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
         if (!track.handle) {
             continue;
         }
-        setHandleVoiceEnhanceMode(track.handle.get());
+        setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
         if (reloadTracks && track.loaded) {
             if (m_liveMode || track.isLive) {
                 const QByteArray urlUtf8 = track.seg.filePath.toUtf8();
@@ -894,6 +921,9 @@ void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
                 loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
                 track.paused = !m_playing;
                 track.lastSeekMs = m_monotonic.elapsed();
+                if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
+                    track.filterPrimeUntilMs = std::max(track.filterPrimeUntilMs, track.lastSeekMs + kFilterPrimeGraceMs);
+                }
             }
         }
     }
@@ -925,7 +955,7 @@ void MpvItem::triggerRuntimeFallback(int failedBackend, const QString &reason)
     applyEnhanceModeToAllAudioTracks(true);
 }
 
-void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h)
+void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilMs)
 {
     if (!h) {
         return;
@@ -945,9 +975,17 @@ void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h)
         m_effectiveEnhanceBackend = newBackend;
         emit effectiveEnhanceBackendChanged();
     }
+    if (isMpvLiveDebugEnabled()) {
+        qInfo().noquote() << QStringLiteral("[AudioEnhance] mode=%1 activeBackend=%2")
+                                 .arg(static_cast<int>(opts.mode))
+                                 .arg(QLatin1String(studioBackendName(res.activeBackend)));
+    }
 
     if (res.filterExpression.isEmpty()) {
         mpv_set_property_string(h, "af", "");
+        if (filterPrimeUntilMs) {
+            *filterPrimeUntilMs = 0;
+        }
         return;
     }
 
@@ -959,13 +997,23 @@ void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h)
                                     .arg(rc);
         if (res.activeBackend == LibreConnect::StudioBackend::DeepFilterLadspa && !m_ladspaRuntimeFailed) {
             m_ladspaRuntimeFailed = true;
-            setHandleVoiceEnhanceMode(h);
+            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs);
         } else if (res.activeBackend == LibreConnect::StudioBackend::NeuralArnndn && !m_arnndnRuntimeFailed) {
             m_arnndnRuntimeFailed = true;
-            setHandleVoiceEnhanceMode(h);
+            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs);
         } else {
             mpv_set_property_string(h, "af", "");
+            if (filterPrimeUntilMs) {
+                *filterPrimeUntilMs = 0;
+            }
         }
+        return;
+    }
+
+    if (filterPrimeUntilMs) {
+        const bool needsPrime = (res.activeBackend == LibreConnect::StudioBackend::DeepFilterLadspa
+                                 || res.activeBackend == LibreConnect::StudioBackend::NeuralArnndn);
+        *filterPrimeUntilMs = needsPrime ? (m_monotonic.elapsed() + kFilterPrimeGraceMs) : 0;
     }
 }
 

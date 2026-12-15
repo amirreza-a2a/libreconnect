@@ -127,6 +127,7 @@ private:
         bool loaded = false;
         bool paused = true;
         qint64 lastSeekMs = 0;
+        qint64 filterPrimeUntilMs = 0;
     };
 
     static void onMpvRenderUpdate(void *ctx);
@@ -140,12 +141,13 @@ private:
                           bool forceSeek,
                           qint64 nowMs,
                           bool &pausedState,
-                          qint64 &lastSeekMs);
+                          qint64 &lastSeekMs,
+                          qint64 filterPrimeUntilMs = 0);
     void setHandlePause(mpv_handle *h, bool paused);
     void setHandleSpeed(mpv_handle *h, double rate);
     void setHandleVolume(mpv_handle *h, double percent);
     void setHandleMute(mpv_handle *h, bool muted);
-    void setHandleVoiceEnhanceMode(mpv_handle *h);
+    void setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilMs = nullptr);
     void triggerRuntimeFallback(int failedBackend, const QString &reason);
     void applyEnhanceModeToAllAudioTracks(bool reloadTracks);
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);

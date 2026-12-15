@@ -1162,6 +1162,7 @@ void LiveTests::testAudioFilterChainAndEscaping()
     const AudioFilterResult fb1 = buildVoiceFilterChain(studioMissing);
     QCOMPARE(fb1.activeBackend, StudioBackend::SpectralAfftdn);
     QVERIFY(fb1.filterExpression.startsWith(QStringLiteral("highpass=f=100,afftdn=nr=12:nf=-35:tn=1,lowpass=f=10000,")));
+    QVERIFY(fb1.filterExpression.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=4:r=0.5:p=0.92")));
     QVERIFY(!fb1.filterExpression.contains(QStringLiteral("lowpass=f=7500")));
 
     // Studio with real extracted bd.rnnn -> no lowpass=7500 before arnndn; gentle lowpass=10000 after arnndn
@@ -1177,6 +1178,7 @@ void LiveTests::testAudioFilterChainAndEscaping()
     QCOMPARE(stOk.activeBackend, StudioBackend::NeuralArnndn);
     QVERIFY(stOk.filterExpression.startsWith(QStringLiteral("highpass=f=100,aresample=48000,arnndn=m=")));
     QVERIFY(stOk.filterExpression.contains(QStringLiteral(":mix=0.82,lowpass=f=10000,")));
+    QVERIFY(stOk.filterExpression.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=4:r=0.5:p=0.92")));
     QVERIFY(!stOk.filterExpression.contains(QStringLiteral("lowpass=f=7500")));
 
     // allowArnndn=false forces fallback to afftdn
@@ -1199,7 +1201,8 @@ void LiveTests::testAudioFilterChainAndEscaping()
     QCOMPARE(ladRes.activeBackend, StudioBackend::DeepFilterLadspa);
     QVERIFY(ladRes.filterExpression.startsWith(
         QStringLiteral("highpass=f=100,aresample=48000,aformat=channel_layouts=mono,ladspa=f=")));
-    QVERIFY(ladRes.filterExpression.contains(QStringLiteral(":p=deep_filter_mono:c=c0=85,lowpass=f=10000,")));
+    QVERIFY(ladRes.filterExpression.contains(QStringLiteral(":p=deep_filter_mono:c=c0=100,lowpass=f=10000,")));
+    QVERIFY(ladRes.filterExpression.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=2.5:r=0.5:p=0.92")));
 }
 
 void LiveTests::testBundledModelExtraction()
