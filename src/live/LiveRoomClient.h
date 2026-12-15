@@ -134,8 +134,15 @@ private:
     void appendChatMessage(const QString &sender,
                            const QString &text,
                            bool fromServerEcho = false,
-                           const QString &dedupKey = QString());
+                           const QString &dedupKey = QString(),
+                           qint64 whenMs = 0,
+                           bool hasWhen = false,
+                           const QString &fromPid = QString(),
+                           const QString &toName = QString(),
+                           const QString &color = QString(),
+                           int msgType = -1);
     void parseChatMessageObject(const QJsonObject &msgObj, const QString &fallbackKey = QString());
+    void parseChatHistory(const QJsonValue &historyVal, const QString &keyPrefix = QString());
     void parseChatPayload(const QJsonValue &val, const QString &keyPrefix = QString());
     void handleSoSync(const QJsonObject &obj);
     void handleTextMessage(const QString &message);

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs as QtDialogs
 import QtQuick.Layouts
 import QtWebEngine
 import LibreConnect
@@ -33,6 +34,101 @@ Item {
     property string pendingDownloadUrl: ""
     property string ssoPortalHost: ""
     property bool ssoReachedTargetHost: false
+    property var grantedMediaOrigins: ({})
+    property var pendingFeatureRequest: null
+    property var pendingJsDialogRequest: null
+    property var pendingFileDialogRequest: null
+
+    function featurePermissionLabel(feature) {
+        if (feature === WebEngineView.MediaAudioCapture) {
+            return qsTr("میکروفون")
+        }
+        if (feature === WebEngineView.MediaVideoCapture) {
+            return qsTr("وب‌کم")
+        }
+        if (feature === WebEngineView.MediaAudioVideoCapture) {
+            return qsTr("میکروفون و وب‌کم")
+        }
+        if (feature === WebEngineView.DesktopVideoCapture || feature === WebEngineView.DesktopAudioVideoCapture) {
+            return qsTr("اشتراک صفحه")
+        }
+        return qsTr("دسترسی رسانه")
+    }
+
+    function isTrustedClassroomOrigin(originUrl) {
+        const originStr = String(originUrl || "").trim()
+        if (originStr === "") {
+            return false
+        }
+        if (root.grantedMediaOrigins && root.grantedMediaOrigins[originStr]) {
+            return true
+        }
+        const originHost = root.extractHost(originStr)
+        if (originHost === "") {
+            return false
+        }
+        if (originHost === root.extractHost(root.webSession.serverBaseUrl)) {
+            return true
+        }
+        const activeHost = String(root.webSession.activeHost || "").toLowerCase()
+        if (activeHost !== "" && originHost === activeHost) {
+            return true
+        }
+        const currentViewHost = root.extractHost(webView.url.toString())
+        if (currentViewHost !== "" && originHost === currentViewHost) {
+            return true
+        }
+        const profiles = root.webSession.serverProfiles || []
+        for (let i = 0; i < profiles.length; ++i) {
+            if (originHost === root.extractHost(profiles[i].url)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function resolvePendingMediaPermission(allow) {
+        const req = root.pendingFeatureRequest
+        root.pendingFeatureRequest = null
+        if (!req) {
+            return
+        }
+        if (allow) {
+            const next = Object.assign({}, root.grantedMediaOrigins || {})
+            next[String(req.origin)] = true
+            root.grantedMediaOrigins = next
+        }
+        webView.grantFeaturePermission(req.origin, req.feature, Boolean(allow))
+    }
+
+    function resolvePendingJsDialog(accepted) {
+        const req = root.pendingJsDialogRequest
+        root.pendingJsDialogRequest = null
+        if (!req) {
+            return
+        }
+        if (accepted) {
+            if (req.type === JavaScriptDialogRequest.DialogTypePrompt) {
+                req.dialogAccept(jsDialogInput.text)
+            } else {
+                req.dialogAccept()
+            }
+        } else {
+            req.dialogReject()
+        }
+    }
+
+    function urlToLocalPath(fileUrl) {
+        let s = String(fileUrl || "")
+        if (s.startsWith("file:///")) {
+            s = /^file:\/\/\/[A-Za-z]:/.test(s) ? s.slice(8) : s.slice(7)
+        }
+        try {
+            return decodeURIComponent(s)
+        } catch (e) {
+            return s
+        }
+    }
 
     function openExternalRoomUrl(roomUrl) {
         const clean = String(roomUrl || "").trim()
@@ -666,7 +762,7 @@ Item {
                         const viewOrigin = (viewUrl !== "" && viewUrl !== "about:blank")
                                            ? root.extractOrigin(viewUrl)
                                            : ""
-                        const cur = viewOrigin !== "" ? viewOrigin : root.webSession.serverBaseUrl.toLower()
+                        const cur = viewOrigin !== "" ? viewOrigin : String(root.webSession.serverBaseUrl || "").toLowerCase()
                         for (let i = 0; i < profiles.length; ++i) {
                             if (String(profiles[i].url || "").toLowerCase() === cur) return i
                         }
@@ -909,6 +1005,8 @@ Item {
                 visible: !root.nativeLiveMode
                 profile: root.webProfile
                 backgroundColor: "#0b0e14"
+                settings.screenCaptureEnabled: true
+                settings.playbackRequiresUserGesture: false
 
                 onUrlChanged: {
                     const urlStr = url.toString()
@@ -946,7 +1044,50 @@ Item {
                         feature === WebEngineView.MediaAudioVideoCapture ||
                         feature === WebEngineView.DesktopVideoCapture ||
                         feature === WebEngineView.DesktopAudioVideoCapture
-                    webView.grantFeaturePermission(securityOrigin, feature, isClassroomMedia)
+                    if (!isClassroomMedia) {
+                        webView.grantFeaturePermission(securityOrigin, feature, false)
+                        return
+                    }
+                    if (root.isTrustedClassroomOrigin(securityOrigin)) {
+                        webView.grantFeaturePermission(securityOrigin, feature, true)
+                        return
+                    }
+                    if (root.pendingFeatureRequest) {
+                        root.resolvePendingMediaPermission(false)
+                    }
+                    root.pendingFeatureRequest = {
+                        origin: securityOrigin,
+                        feature: feature,
+                        host: root.extractHost(securityOrigin.toString()),
+                        label: root.featurePermissionLabel(feature)
+                    }
+                    mediaPermissionDialog.open()
+                }
+
+                onJavaScriptDialogRequested: (request) => {
+                    request.accepted = true
+                    if (root.pendingJsDialogRequest) {
+                        root.resolvePendingJsDialog(false)
+                    }
+                    root.pendingJsDialogRequest = request
+                    jsDialogInput.text = request.defaultText || ""
+                    jsDialog.open()
+                }
+
+                onFileDialogRequested: (request) => {
+                    request.accepted = true
+                    if (root.pendingFileDialogRequest) {
+                        root.pendingFileDialogRequest.dialogReject()
+                    }
+                    root.pendingFileDialogRequest = request
+                    if (request.mode === FileDialogRequest.FileModeOpenMultiple) {
+                        webFileDialog.fileMode = QtDialogs.FileDialog.OpenFiles
+                    } else if (request.mode === FileDialogRequest.FileModeSave) {
+                        webFileDialog.fileMode = QtDialogs.FileDialog.SaveFile
+                    } else {
+                        webFileDialog.fileMode = QtDialogs.FileDialog.OpenFile
+                    }
+                    webFileDialog.open()
                 }
 
                 onNavigationRequested: (request) => {
@@ -984,6 +1125,210 @@ Item {
                 onSwitchToWebModeRequested: root.nativeLiveMode = false
                 onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
                 onToastRequested: (message, isError) => root.toastRequested(message, isError)
+            }
+        }
+    }
+
+    Dialog {
+        id: mediaPermissionDialog
+        parent: root
+        anchors.centerIn: parent
+        width: Math.min(parent ? parent.width - 48 : 420, 420)
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 18
+
+        background: Rectangle {
+            radius: 12
+            color: "#111622"
+            border.width: 1
+            border.color: "#243045"
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("درخواست دسترسی %1").arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
+                color: "#f1f5f9"
+                font.pixelSize: 14
+                font.bold: true
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("سایت «%1» درخواست دسترسی به %2 دارد. آیا اجازه می‌دهید؟")
+                      .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.host : "")
+                      .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
+                color: "#cbd5e1"
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Item { Layout.fillWidth: true }
+
+                AppButton {
+                    compact: true
+                    text: qsTr("رد")
+                    onClicked: {
+                        root.resolvePendingMediaPermission(false)
+                        mediaPermissionDialog.close()
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    primary: true
+                    text: qsTr("اجازه")
+                    onClicked: {
+                        root.resolvePendingMediaPermission(true)
+                        mediaPermissionDialog.close()
+                    }
+                }
+            }
+        }
+
+        onClosed: {
+            if (root.pendingFeatureRequest) {
+                root.resolvePendingMediaPermission(false)
+            }
+        }
+    }
+
+    Dialog {
+        id: jsDialog
+        parent: root
+        anchors.centerIn: parent
+        width: Math.min(parent ? parent.width - 48 : 440, 440)
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        padding: 18
+
+        background: Rectangle {
+            radius: 12
+            color: "#111622"
+            border.width: 1
+            border.color: "#243045"
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                text: root.pendingJsDialogRequest && root.pendingJsDialogRequest.title !== ""
+                      ? root.pendingJsDialogRequest.title
+                      : qsTr("پیام صفحهٔ کلاس")
+                color: "#f1f5f9"
+                font.pixelSize: 14
+                font.bold: true
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: root.pendingJsDialogRequest ? root.pendingJsDialogRequest.message : ""
+                color: "#cbd5e1"
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                visible: root.pendingJsDialogRequest
+                         && root.pendingJsDialogRequest.type === JavaScriptDialogRequest.DialogTypePrompt
+                radius: 8
+                color: "#0b0e14"
+                border.width: 1
+                border.color: jsDialogInput.activeFocus ? "#3b82f6" : "#243045"
+
+                TextInput {
+                    id: jsDialogInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: "#e2e8f0"
+                    font.pixelSize: 12
+                    clip: true
+                    onAccepted: {
+                        root.resolvePendingJsDialog(true)
+                        jsDialog.close()
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Item { Layout.fillWidth: true }
+
+                AppButton {
+                    compact: true
+                    visible: root.pendingJsDialogRequest
+                             && root.pendingJsDialogRequest.type !== JavaScriptDialogRequest.DialogTypeAlert
+                    text: qsTr("انصراف")
+                    onClicked: {
+                        root.resolvePendingJsDialog(false)
+                        jsDialog.close()
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    primary: true
+                    text: qsTr("تأیید")
+                    onClicked: {
+                        root.resolvePendingJsDialog(true)
+                        jsDialog.close()
+                    }
+                }
+            }
+        }
+
+        onClosed: {
+            if (root.pendingJsDialogRequest) {
+                root.resolvePendingJsDialog(false)
+            }
+        }
+    }
+
+    QtDialogs.FileDialog {
+        id: webFileDialog
+        title: qsTr("انتخاب فایل")
+        onAccepted: {
+            const req = root.pendingFileDialogRequest
+            root.pendingFileDialogRequest = null
+            if (!req) {
+                return
+            }
+            const paths = []
+            if (fileMode === QtDialogs.FileDialog.OpenFiles && selectedFiles) {
+                for (let i = 0; i < selectedFiles.length; ++i) {
+                    paths.push(root.urlToLocalPath(selectedFiles[i]))
+                }
+            } else if (selectedFile) {
+                paths.push(root.urlToLocalPath(selectedFile))
+            }
+            if (paths.length > 0) {
+                req.dialogAccept(paths)
+            } else {
+                req.dialogReject()
+            }
+        }
+        onRejected: {
+            const req = root.pendingFileDialogRequest
+            root.pendingFileDialogRequest = null
+            if (req) {
+                req.dialogReject()
             }
         }
     }

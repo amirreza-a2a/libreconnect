@@ -123,6 +123,7 @@ private:
     struct AudioTrack {
         LibreConnect::MediaSegment seg;
         UniqueMpvHandle handle;
+        bool isLive = false;
         bool loaded = false;
         bool paused = true;
         qint64 lastSeekMs = 0;

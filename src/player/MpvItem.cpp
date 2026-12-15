@@ -267,8 +267,13 @@ MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv(bool live) const
     mpv_set_option_string(h.get(), "audio-pitch-correction", "yes");
     mpv_set_option_string(h.get(), "volume-max", "200");
     if (live) {
-        mpv_set_option_string(h.get(), "cache", "no");
+        // Keep a tiny in-memory ring cache so mpv's internal refresh-seek on runtime `af` changes
+        // never fails with "[cplayer/error] Cannot seek in this stream" on live HTTP FLV tracks.
+        mpv_set_option_string(h.get(), "cache", "yes");
         mpv_set_option_string(h.get(), "cache-pause", "no");
+        mpv_set_option_string(h.get(), "demuxer-max-bytes", "256KiB");
+        mpv_set_option_string(h.get(), "demuxer-max-back-bytes", "256KiB");
+        mpv_set_option_string(h.get(), "demuxer-readahead-secs", "0.2");
         mpv_set_option_string(h.get(), "untimed", "yes");
         mpv_set_option_string(h.get(), "audio-buffer", "0.15");
         mpv_set_option_string(h.get(), "demuxer-lavf-format", "flv");
@@ -414,6 +419,7 @@ void MpvItem::syncLiveAudioUrls(const QStringList &urls)
                                      .arg(m_muted);
         }
 
+        track.isLive = true;
         track.loaded = true;
         track.paused = false;
         m_audioTracks.push_back(std::move(track));
@@ -517,7 +523,7 @@ void MpvItem::togglePlayPause()
 
 void MpvItem::play()
 {
-    if (m_duration <= 0.0 || m_playing) {
+    if (m_liveMode || m_duration <= 0.0 || m_playing) {
         return;
     }
     if (m_position >= m_duration - 0.1) {
@@ -544,7 +550,7 @@ void MpvItem::pause()
 
 void MpvItem::seek(double seconds)
 {
-    if (m_duration <= 0.0) {
+    if (m_liveMode || m_duration <= 0.0) {
         return;
     }
     m_position = std::clamp(seconds, 0.0, m_duration);
@@ -678,6 +684,10 @@ void MpvItem::setDeepFilterLadspaPath(const QString &path, bool enabled)
 
 void MpvItem::stop()
 {
+    if (m_liveMode) {
+        stopLive();
+        return;
+    }
     const bool wasPlaying = m_playing;
     m_playing = false;
     m_tickTimer.stop();
@@ -746,6 +756,9 @@ void MpvItem::syncSingleHandle(mpv_handle *h,
 
 void MpvItem::syncAllTracks(bool forceSeek)
 {
+    if (m_liveMode) {
+        return;
+    }
     const qint64 nowMs = m_monotonic.elapsed();
     QStringList activeNames;
 
@@ -754,6 +767,9 @@ void MpvItem::syncAllTracks(bool forceSeek)
     // 1. Parallel multi-track audio sync
     for (auto &track : m_audioTracks) {
         drainMpvEvents(track.handle.get(), true);
+        if (track.isLive) {
+            continue;
+        }
 
         const bool inRange = (m_position >= track.seg.recordingOffsetSec)
                              && (m_position < track.seg.endSec());
@@ -869,7 +885,7 @@ void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
         }
         setHandleVoiceEnhanceMode(track.handle.get());
         if (reloadTracks && track.loaded) {
-            if (m_liveMode) {
+            if (m_liveMode || track.isLive) {
                 const QByteArray urlUtf8 = track.seg.filePath.toUtf8();
                 const char *cmd[] = {"loadfile", urlUtf8.constData(), "replace", nullptr};
                 mpv_command_async(track.handle.get(), 0, cmd);

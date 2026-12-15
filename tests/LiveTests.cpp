@@ -82,6 +82,7 @@ private slots:
     void testDeepFilterExportPrepassPlan();
     void testBatchDownloadPlayButtonAndQueuePaths();
     void testPortalUrlsDoNotOverwriteAdobeServerUrl();
+    void testOnResponderChatHistorySortingAndDedup();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -1698,6 +1699,174 @@ void LiveTests::testPortalUrlsDoNotOverwriteAdobeServerUrl()
     QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
     QVERIFY(session.isConfirmedAdobeHost(QStringLiteral("vc2.shirazu.ac.ir")));
     QVERIFY(!session.isConfirmedAdobeHost(QStringLiteral("sess.shirazu.ac.ir")));
+}
+
+void LiveTests::testOnResponderChatHistorySortingAndDedup()
+{
+    LiveRoomClient client;
+
+    // 1) Simulate a live message arriving simultaneously BEFORE onResponder history
+    const QJsonObject preLiveMsg{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("method"), QStringLiteral("sync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/2_message")},
+        {QStringLiteral("cmdString"), QStringLiteral("message")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("color"), QStringLiteral("Default")},
+                {QStringLiteral("fromName"), QStringLiteral("محمد موسي نژادکماچالي")},
+                {QStringLiteral("fromPID"), QStringLiteral("29077457")},
+                {QStringLiteral("text"), QStringLiteral("+")},
+                {QStringLiteral("toName"), QStringLiteral("")},
+                {QStringLiteral("toPID"), QJsonValue::Null},
+                {QStringLiteral("type"), 0},
+                {QStringLiteral("when"), 1797140058832.0}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(preLiveMsg).toJson()));
+    QCOMPARE(client.liveChatMessages().size(), 1);
+
+    // 2) Observed vc2.shirazu.ac.ir NCSink onResponder payload with string responderId,
+    //    out-of-order keys ("100", "10", "2", "0"), equal-`when` tie ("2" vs "10"),
+    //    and a duplicate of the pre-arrived live message.
+    const QJsonObject historyMap{
+        {QStringLiteral("100"), QJsonObject{
+            {QStringLiteral("color"), QStringLiteral("Default")},
+            {QStringLiteral("fromName"), QStringLiteral("استاد اول")},
+            {QStringLiteral("fromPID"), QStringLiteral("10001")},
+            {QStringLiteral("text"), QStringLiteral("  خوش آمدید  ")},
+            {QStringLiteral("toName"), QStringLiteral("همه")},
+            {QStringLiteral("toPID"), QJsonValue::Null},
+            {QStringLiteral("type"), 0},
+            {QStringLiteral("when"), 1797140050000.0}
+        }},
+        {QStringLiteral("10"), QJsonObject{
+            {QStringLiteral("color"), QStringLiteral("#112233")},
+            {QStringLiteral("fromName"), QStringLiteral("دانشجو دهم")},
+            {QStringLiteral("fromPID"), QStringLiteral("20010")},
+            {QStringLiteral("text"), QStringLiteral("پیام دهم")},
+            {QStringLiteral("toName"), QStringLiteral("")},
+            {QStringLiteral("toPID"), QJsonValue::Null},
+            {QStringLiteral("type"), 1},
+            {QStringLiteral("when"), 1797140055000.0}
+        }},
+        {QStringLiteral("2"), QJsonObject{
+            {QStringLiteral("color"), QStringLiteral("Default")},
+            {QStringLiteral("fromName"), QStringLiteral("دانشجو دوم")},
+            {QStringLiteral("fromPID"), QStringLiteral("20002")},
+            {QStringLiteral("text"), QStringLiteral("پیام دوم")},
+            {QStringLiteral("toName"), QStringLiteral("")},
+            {QStringLiteral("toPID"), QJsonValue::Null},
+            {QStringLiteral("type"), 0},
+            {QStringLiteral("when"), 1797140055000.0}
+        }},
+        {QStringLiteral("0"), QJsonObject{
+            {QStringLiteral("color"), QStringLiteral("Default")},
+            {QStringLiteral("fromName"), QStringLiteral("محمد موسي نژادکماچالي")},
+            {QStringLiteral("fromPID"), QStringLiteral("29077457")},
+            {QStringLiteral("text"), QStringLiteral("+")},
+            {QStringLiteral("toName"), QStringLiteral("")},
+            {QStringLiteral("toPID"), QJsonValue::Null},
+            {QStringLiteral("type"), 0},
+            {QStringLiteral("when"), 1797140058832.0}
+        }},
+        // Same (when, fromPID) as key "0" but different text -> must NOT be deduplicated
+        {QStringLiteral("3"), QJsonObject{
+            {QStringLiteral("color"), QStringLiteral("Default")},
+            {QStringLiteral("fromName"), QStringLiteral("محمد موسي نژادکماچالي")},
+            {QStringLiteral("fromPID"), QStringLiteral("29077457")},
+            {QStringLiteral("text"), QStringLiteral("بله")},
+            {QStringLiteral("toName"), QStringLiteral("استاد اول")},
+            {QStringLiteral("toPID"), QJsonValue::Null},
+            {QStringLiteral("type"), 0},
+            {QStringLiteral("when"), 1797140058832.0}
+        }}
+    };
+
+    const QJsonObject responderObj{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onResponder")},
+        {QStringLiteral("responderId"), QStringLiteral("resp_join_history")},
+        {QStringLiteral("responseType"), QStringLiteral("result")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("fontSize"), QJsonValue::Null},
+                {QStringLiteral("history"), historyMap}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(responderObj).toJson()));
+
+    // Total = 1 (preLive "+") + 4 new ("100", "2", "10", "3"); key "0" ("+") was deduplicated
+    QCOMPARE(client.liveChatMessages().size(), 5);
+    // Index 0: preLive "+"
+    QCOMPARE(client.liveChatMessages().at(0).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("+"));
+    // Index 1: key "100" (earliest when = 1797140050000), trimmed text & extracted metadata
+    const QVariantMap msg1 = client.liveChatMessages().at(1).toMap();
+    QCOMPARE(msg1.value(QStringLiteral("sender")).toString(), QStringLiteral("استاد اول"));
+    QCOMPARE(msg1.value(QStringLiteral("text")).toString(), QStringLiteral("خوش آمدید"));
+    QCOMPARE(msg1.value(QStringLiteral("fromPID")).toString(), QStringLiteral("10001"));
+    QCOMPARE(msg1.value(QStringLiteral("toName")).toString(), QStringLiteral("همه"));
+    QCOMPARE(msg1.value(QStringLiteral("color")).toString(), QStringLiteral("Default"));
+    QCOMPARE(msg1.value(QStringLiteral("type")).toInt(), 0);
+    QCOMPARE(msg1.value(QStringLiteral("when")).toLongLong(), 1797140050000LL);
+    // Index 2 & 3: tie-breaker on when=1797140055000 puts numeric key "2" BEFORE "10"
+    QCOMPARE(client.liveChatMessages().at(2).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("پیام دوم"));
+    QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("پیام دهم"));
+    QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("color")).toString(), QStringLiteral("#112233"));
+    QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("type")).toInt(), 1);
+    // Index 4: key "3" (same when & fromPID as key "0", different text, preserved UTF-8 Persian/Arabic)
+    QCOMPARE(client.liveChatMessages().at(4).toMap().value(QStringLiteral("sender")).toString(),
+             QStringLiteral("محمد موسي نژادکماچالي"));
+    QCOMPARE(client.liveChatMessages().at(4).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("بله"));
+
+    // 3) Duplicate live message arriving AFTER onResponder must also be ignored
+    const QJsonObject postLiveDup{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onCommand")},
+        {QStringLiteral("command"), QStringLiteral("FtChat1.onReceiveMessage")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("fromName"), QStringLiteral("محمد موسي نژادکماچالي")},
+                {QStringLiteral("fromPID"), QStringLiteral("29077457")},
+                {QStringLiteral("text"), QStringLiteral(" بله ")},
+                {QStringLiteral("when"), 1797140058832.0}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(postLiveDup).toJson()));
+    QCOMPARE(client.liveChatMessages().size(), 5);
+
+    // 4) Array form of params.arg_0.history also sorts by `when` ascending
+    const QJsonObject arrayResponder{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onResponder")},
+        {QStringLiteral("responderId"), QStringLiteral("42")},
+        {QStringLiteral("responseType"), QStringLiteral("result")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("history"), QJsonArray{
+                    QJsonObject{
+                        {QStringLiteral("fromName"), QStringLiteral("User B")},
+                        {QStringLiteral("fromPID"), QStringLiteral("502")},
+                        {QStringLiteral("text"), QStringLiteral("Later")},
+                        {QStringLiteral("when"), 1797140062000.0}
+                    },
+                    QJsonObject{
+                        {QStringLiteral("fromName"), QStringLiteral("User A")},
+                        {QStringLiteral("fromPID"), QStringLiteral("501")},
+                        {QStringLiteral("text"), QStringLiteral("Earlier")},
+                        {QStringLiteral("when"), 1797140060000.0}
+                    }
+                }}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(arrayResponder).toJson()));
+    QCOMPARE(client.liveChatMessages().size(), 7);
+    QCOMPARE(client.liveChatMessages().at(5).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Earlier"));
+    QCOMPARE(client.liveChatMessages().at(6).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Later"));
 }
 
 QTEST_MAIN(LiveTests)

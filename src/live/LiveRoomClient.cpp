@@ -4,6 +4,7 @@
 #include "LiveFrameDemuxer.h"
 #include "WebSessionManager.h"
 
+#include <QDateTime>
 #include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -99,6 +100,31 @@ QString cleanChatText(QString text)
         text = text.trimmed();
     }
     return text;
+}
+
+qint64 extractWhenMs(const QJsonObject &obj, bool *hasWhen = nullptr)
+{
+    if (hasWhen) {
+        *hasWhen = false;
+    }
+    const QJsonValue v = obj.value(QStringLiteral("when"));
+    if (v.isDouble()) {
+        if (hasWhen) {
+            *hasWhen = true;
+        }
+        return static_cast<qint64>(v.toDouble());
+    }
+    if (v.isString()) {
+        bool ok = false;
+        const qint64 parsed = v.toString().trimmed().toLongLong(&ok);
+        if (ok) {
+            if (hasWhen) {
+                *hasWhen = true;
+            }
+            return parsed;
+        }
+    }
+    return 0;
 }
 
 bool isUserListSoName(const QString &soName)
@@ -944,7 +970,13 @@ void LiveRoomClient::sendPlayForStream(const QString &nsId, const QString &strea
 void LiveRoomClient::appendChatMessage(const QString &sender,
                                        const QString &text,
                                        bool fromServerEcho,
-                                       const QString &dedupKey)
+                                       const QString &dedupKey,
+                                       qint64 whenMs,
+                                       bool hasWhen,
+                                       const QString &fromPid,
+                                       const QString &toName,
+                                       const QString &color,
+                                       int msgType)
 {
     const QString cleanText = cleanChatText(text);
     if (cleanText.isEmpty()) {
@@ -963,10 +995,28 @@ void LiveRoomClient::appendChatMessage(const QString &sender,
             return;
         }
     }
+    const QString timeStr = (hasWhen && whenMs > 0)
+        ? QDateTime::fromMSecsSinceEpoch(whenMs).toLocalTime().toString(QStringLiteral("HH:mm"))
+        : QTime::currentTime().toString(QStringLiteral("HH:mm"));
     QVariantMap msg;
     msg.insert(QStringLiteral("sender"), sender.isEmpty() ? tr("کاربر") : sender);
     msg.insert(QStringLiteral("text"), cleanText);
-    msg.insert(QStringLiteral("time"), QTime::currentTime().toString(QStringLiteral("HH:mm")));
+    msg.insert(QStringLiteral("time"), timeStr);
+    if (hasWhen) {
+        msg.insert(QStringLiteral("when"), whenMs);
+    }
+    if (!fromPid.isEmpty()) {
+        msg.insert(QStringLiteral("fromPID"), fromPid);
+    }
+    if (!toName.isEmpty()) {
+        msg.insert(QStringLiteral("toName"), toName);
+    }
+    if (!color.isEmpty()) {
+        msg.insert(QStringLiteral("color"), color);
+    }
+    if (msgType >= 0) {
+        msg.insert(QStringLiteral("type"), msgType);
+    }
     m_liveChatMessages.append(msg);
     while (m_liveChatMessages.size() > kMaxLiveChatHistory) {
         m_liveChatMessages.removeFirst();
@@ -990,7 +1040,8 @@ void LiveRoomClient::parseChatMessageObject(const QJsonObject &rawMsgObj, const 
         msgObj,
         {QStringLiteral("text"), QStringLiteral("msg"), QStringLiteral("message"),
          QStringLiteral("body"), QStringLiteral("htmlText"), QStringLiteral("plainText")});
-    if (text.isEmpty()) {
+    const QString cleanText = cleanChatText(text);
+    if (cleanText.isEmpty()) {
         return;
     }
 
@@ -1005,18 +1056,120 @@ void LiveRoomClient::parseChatMessageObject(const QJsonObject &rawMsgObj, const 
             {QStringLiteral("fullName"), QStringLiteral("name"), QStringLiteral("userName"), QStringLiteral("login")});
     }
 
-    QString dedupKey;
-    const QString msgId = firstNonEmptyString(
+    bool hasWhen = false;
+    const qint64 whenMs = extractWhenMs(msgObj, &hasWhen);
+    const QString fromPid = firstNonEmptyString(
         msgObj,
-        {QStringLiteral("msgID"), QStringLiteral("id"), QStringLiteral("seq"),
-         QStringLiteral("timeStamp"), QStringLiteral("timestamp"), QStringLiteral("time")});
-    if (!msgId.isEmpty()) {
-        dedupKey = msgId + QLatin1Char('|') + sender + QLatin1Char('|') + cleanChatText(text);
-    } else if (!fallbackKey.isEmpty()) {
-        dedupKey = fallbackKey + QLatin1Char('|') + sender + QLatin1Char('|') + cleanChatText(text);
+        {QStringLiteral("fromPID"), QStringLiteral("fromPid"), QStringLiteral("fromID")});
+    const QString toName = jsonValueToString(msgObj.value(QStringLiteral("toName")));
+    const QString color = jsonValueToString(msgObj.value(QStringLiteral("color")));
+    const int msgType = msgObj.contains(QStringLiteral("type")) ? msgObj.value(QStringLiteral("type")).toInt(-1) : -1;
+
+    QString dedupKey;
+    if (hasWhen) {
+        dedupKey = QStringLiteral("when:%1|%2|%3").arg(QString::number(whenMs), fromPid, cleanText);
+    } else {
+        const QString msgId = firstNonEmptyString(
+            msgObj,
+            {QStringLiteral("msgID"), QStringLiteral("id"), QStringLiteral("seq"),
+             QStringLiteral("timeStamp"), QStringLiteral("timestamp"), QStringLiteral("time")});
+        if (!msgId.isEmpty()) {
+            dedupKey = msgId + QLatin1Char('|') + sender + QLatin1Char('|') + cleanText;
+        } else if (!fallbackKey.isEmpty()) {
+            dedupKey = fallbackKey + QLatin1Char('|') + sender + QLatin1Char('|') + cleanText;
+        }
     }
 
-    appendChatMessage(sender, text, true, dedupKey);
+    appendChatMessage(sender, text, true, dedupKey, whenMs, hasWhen, fromPid, toName, color, msgType);
+}
+
+void LiveRoomClient::parseChatHistory(const QJsonValue &historyVal, const QString &keyPrefix)
+{
+    struct HistoryEntry {
+        QJsonObject obj;
+        QString rawKey;
+        qint64 numericKey = 0;
+        bool hasNumericKey = false;
+        qint64 whenMs = 0;
+        bool hasWhen = false;
+    };
+
+    auto unwrapArg0 = [](QJsonObject obj) {
+        for (int depth = 0; depth < 3 && obj.value(QStringLiteral("arg_0")).isObject(); ++depth) {
+            obj = obj.value(QStringLiteral("arg_0")).toObject();
+        }
+        return obj;
+    };
+
+    QList<HistoryEntry> entries;
+    if (historyVal.isArray()) {
+        const QJsonArray arr = historyVal.toArray();
+        entries.reserve(arr.size());
+        for (int i = 0; i < arr.size(); ++i) {
+            if (!arr.at(i).isObject()) {
+                continue;
+            }
+            HistoryEntry entry;
+            entry.obj = unwrapArg0(arr.at(i).toObject());
+            entry.rawKey = QString::number(i);
+            entry.numericKey = i;
+            entry.hasNumericKey = true;
+            entry.whenMs = extractWhenMs(entry.obj, &entry.hasWhen);
+            entries.append(std::move(entry));
+        }
+    } else if (historyVal.isObject()) {
+        const QJsonObject histObj = historyVal.toObject();
+        if (histObj.value(QStringLiteral("text")).isString()
+            || histObj.value(QStringLiteral("msg")).isString()
+            || histObj.value(QStringLiteral("message")).isString()
+            || histObj.value(QStringLiteral("body")).isString()) {
+            parseChatMessageObject(histObj, keyPrefix);
+            return;
+        }
+
+        entries.reserve(histObj.size());
+        for (auto it = histObj.constBegin(); it != histObj.constEnd(); ++it) {
+            if (!it.value().isObject()) {
+                continue;
+            }
+            HistoryEntry entry;
+            entry.obj = unwrapArg0(it.value().toObject());
+            entry.rawKey = it.key();
+            bool okNum = false;
+            const qint64 numKey = it.key().trimmed().toLongLong(&okNum);
+            if (okNum) {
+                entry.numericKey = numKey;
+                entry.hasNumericKey = true;
+            }
+            entry.whenMs = extractWhenMs(entry.obj, &entry.hasWhen);
+            entries.append(std::move(entry));
+        }
+    } else {
+        return;
+    }
+
+    std::stable_sort(entries.begin(), entries.end(), [](const HistoryEntry &a, const HistoryEntry &b) {
+        if (a.hasWhen && b.hasWhen && a.whenMs != b.whenMs) {
+            return a.whenMs < b.whenMs;
+        }
+        if (a.hasWhen != b.hasWhen) {
+            return a.hasWhen;
+        }
+        if (a.hasNumericKey && b.hasNumericKey && a.numericKey != b.numericKey) {
+            return a.numericKey < b.numericKey;
+        }
+        if (a.hasNumericKey != b.hasNumericKey) {
+            return a.hasNumericKey;
+        }
+        return a.rawKey < b.rawKey;
+    });
+
+    for (const HistoryEntry &entry : entries) {
+        const QString itemKey = keyPrefix.isEmpty()
+            ? entry.rawKey
+            : (keyPrefix + QLatin1Char(':') + entry.rawKey);
+        parseChatMessageObject(entry.obj, itemKey);
+    }
 }
 
 bool LiveRoomClient::isValidFlvVideoPayload(const QByteArray &payload)
@@ -1065,11 +1218,11 @@ void LiveRoomClient::parseChatPayload(const QJsonValue &val, const QString &keyP
         }
     }
     if (obj.contains(QStringLiteral("history"))) {
-        parseChatPayload(obj.value(QStringLiteral("history")), keyPrefix);
+        parseChatHistory(obj.value(QStringLiteral("history")), keyPrefix);
         return;
     }
     if (obj.contains(QStringLiteral("messages"))) {
-        parseChatPayload(obj.value(QStringLiteral("messages")), keyPrefix);
+        parseChatHistory(obj.value(QStringLiteral("messages")), keyPrefix);
         return;
     }
 
@@ -1392,13 +1545,28 @@ void LiveRoomClient::handleTextMessage(const QString &message)
                                      .arg(m_debugResponderCount)
                                      .arg(rawJson.left(600));
         }
-        const int responderId = obj.value(QStringLiteral("responderId")).toInt(-1);
+        int responderId = -1;
+        const QJsonValue respIdVal = obj.value(QStringLiteral("responderId"));
+        if (respIdVal.isDouble()) {
+            responderId = respIdVal.toInt(-1);
+        } else if (respIdVal.isString()) {
+            bool okId = false;
+            const int parsedId = respIdVal.toString().trimmed().toInt(&okId);
+            if (okId) {
+                responderId = parsedId;
+            }
+        }
         const QString respType = obj.value(QStringLiteral("responseType")).toString();
         const bool isSuccessResp = (respType == QLatin1String("result")
                                     || respType == QLatin1String("_result")
                                     || (respType.isEmpty() && !obj.contains(QStringLiteral("error"))));
-        if (m_chatHistoryResponders.remove(responderId) && isSuccessResp) {
-            const QJsonValue paramsVal = obj.value(QStringLiteral("params"));
+        const QJsonValue paramsVal = obj.value(QStringLiteral("params"));
+        const QJsonObject paramsObj = paramsVal.toObject();
+        const QJsonObject arg0Obj = paramsObj.value(QStringLiteral("arg_0")).toObject();
+        const bool hasHistoryPayload = paramsObj.contains(QStringLiteral("history"))
+            || arg0Obj.contains(QStringLiteral("history"));
+        const bool isTrackedChatResponder = (responderId >= 0) && m_chatHistoryResponders.remove(responderId);
+        if (isSuccessResp && (isTrackedChatResponder || hasHistoryPayload)) {
             parseChatPayload(paramsVal, QStringLiteral("hist"));
         }
         return;

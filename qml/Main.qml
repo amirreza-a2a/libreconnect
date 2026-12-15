@@ -212,7 +212,7 @@ ApplicationWindow {
     }
 
     DeepFilterManager {
-        id: deepFilterManager
+        id: deepFilterStore
     }
 
     TimelineEngine {
@@ -248,8 +248,8 @@ ApplicationWindow {
 
     VideoExporter {
         id: videoExporter
-        deepFilterCliPath: deepFilterManager.cliExecutablePath
-        deepFilterEnabled: settingsStore.deepFilterEnabled && deepFilterManager.installed
+        deepFilterCliPath: deepFilterStore.cliExecutablePath
+        deepFilterEnabled: settingsStore.deepFilterEnabled && deepFilterStore.installed
     }
 
     LibraryModel {
@@ -385,7 +385,7 @@ ApplicationWindow {
                     SplitView.minimumWidth: 320
                     timelineEngine: engine
                     appSettings: settingsStore
-                    deepFilterManager: deepFilterManager
+                    deepFilterManager: deepFilterStore
                     libraryModel: libraryStore
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
@@ -427,7 +427,7 @@ ApplicationWindow {
                         webSession: sessionManager
                         webProfile: webProfileHost.profile
                         appSettings: settingsStore
-                        deepFilterManager: deepFilterManager
+                        deepFilterManager: deepFilterStore
                         tabActive: root.currentTab === 1
                         initialExternalUrl: root.pendingLiveUrl
                         onExternalUrlConsumed: root.pendingLiveUrl = ""
@@ -560,7 +560,7 @@ ApplicationWindow {
                     exporter: videoExporter
                     timelineEngine: engine
                     appSettings: settingsStore
-                    deepFilterManager: deepFilterManager
+                    deepFilterManager: deepFilterStore
                     webSession: sessionManager
                     onClosed: root.showExportDialog = false
                 }
@@ -576,7 +576,7 @@ ApplicationWindow {
             sourceComponent: Component {
                 SettingsDialog {
                     appSettings: settingsStore
-                    deepFilterManager: deepFilterManager
+                    deepFilterManager: deepFilterStore
                     webSession: sessionManager
                     onClosed: root.showSettings = false
                 }
