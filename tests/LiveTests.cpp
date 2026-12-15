@@ -1779,8 +1779,15 @@ void LiveTests::testOnResponderChatHistorySortingAndDedup()
             {QStringLiteral("text"), QStringLiteral("بله")},
             {QStringLiteral("toName"), QStringLiteral("استاد اول")},
             {QStringLiteral("toPID"), QJsonValue::Null},
-            {QStringLiteral("type"), 0},
+            {QStringLiteral("type"), QStringLiteral("0")},
             {QStringLiteral("when"), 1797140058832.0}
+        }},
+        // Whitespace-only entry -> must be ignored
+        {QStringLiteral("99"), QJsonObject{
+            {QStringLiteral("fromName"), QStringLiteral("Ignored")},
+            {QStringLiteral("fromPID"), QStringLiteral("999")},
+            {QStringLiteral("text"), QStringLiteral("   ")},
+            {QStringLiteral("when"), 1797140059000.0}
         }}
     };
 
@@ -1816,10 +1823,11 @@ void LiveTests::testOnResponderChatHistorySortingAndDedup()
     QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("پیام دهم"));
     QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("color")).toString(), QStringLiteral("#112233"));
     QCOMPARE(client.liveChatMessages().at(3).toMap().value(QStringLiteral("type")).toInt(), 1);
-    // Index 4: key "3" (same when & fromPID as key "0", different text, preserved UTF-8 Persian/Arabic)
+    // Index 4: key "3" (same when & fromPID as key "0", different text, preserved UTF-8 Persian/Arabic, string type "0")
     QCOMPARE(client.liveChatMessages().at(4).toMap().value(QStringLiteral("sender")).toString(),
              QStringLiteral("محمد موسي نژادکماچالي"));
     QCOMPARE(client.liveChatMessages().at(4).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("بله"));
+    QCOMPARE(client.liveChatMessages().at(4).toMap().value(QStringLiteral("type")).toInt(), 0);
 
     // 3) Duplicate live message arriving AFTER onResponder must also be ignored
     const QJsonObject postLiveDup{

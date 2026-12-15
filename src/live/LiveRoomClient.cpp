@@ -1063,7 +1063,19 @@ void LiveRoomClient::parseChatMessageObject(const QJsonObject &rawMsgObj, const 
         {QStringLiteral("fromPID"), QStringLiteral("fromPid"), QStringLiteral("fromID")});
     const QString toName = jsonValueToString(msgObj.value(QStringLiteral("toName")));
     const QString color = jsonValueToString(msgObj.value(QStringLiteral("color")));
-    const int msgType = msgObj.contains(QStringLiteral("type")) ? msgObj.value(QStringLiteral("type")).toInt(-1) : -1;
+    int msgType = -1;
+    if (msgObj.contains(QStringLiteral("type"))) {
+        const QJsonValue typeVal = msgObj.value(QStringLiteral("type"));
+        if (typeVal.isDouble()) {
+            msgType = typeVal.toInt(-1);
+        } else if (typeVal.isString()) {
+            bool okType = false;
+            const int parsedType = typeVal.toString().trimmed().toInt(&okType);
+            if (okType) {
+                msgType = parsedType;
+            }
+        }
+    }
 
     QString dedupKey;
     if (hasWhen) {
@@ -1564,7 +1576,9 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         const QJsonObject paramsObj = paramsVal.toObject();
         const QJsonObject arg0Obj = paramsObj.value(QStringLiteral("arg_0")).toObject();
         const bool hasHistoryPayload = paramsObj.contains(QStringLiteral("history"))
-            || arg0Obj.contains(QStringLiteral("history"));
+            || arg0Obj.contains(QStringLiteral("history"))
+            || paramsObj.contains(QStringLiteral("messages"))
+            || arg0Obj.contains(QStringLiteral("messages"));
         const bool isTrackedChatResponder = (responderId >= 0) && m_chatHistoryResponders.remove(responderId);
         if (isSuccessResp && (isTrackedChatResponder || hasHistoryPayload)) {
             parseChatPayload(paramsVal, QStringLiteral("hist"));

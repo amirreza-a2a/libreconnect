@@ -67,15 +67,14 @@ Item {
         if (originHost === "") {
             return false
         }
+        if (root.webSession.isConfirmedAdobeHost(originHost)) {
+            return true
+        }
         if (originHost === root.extractHost(root.webSession.serverBaseUrl)) {
             return true
         }
         const activeHost = String(root.webSession.activeHost || "").toLowerCase()
         if (activeHost !== "" && originHost === activeHost) {
-            return true
-        }
-        const currentViewHost = root.extractHost(webView.url.toString())
-        if (currentViewHost !== "" && originHost === currentViewHost) {
             return true
         }
         const profiles = root.webSession.serverProfiles || []
@@ -1222,8 +1221,8 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: root.pendingJsDialogRequest && root.pendingJsDialogRequest.title !== ""
-                      ? root.pendingJsDialogRequest.title
+                text: (root.pendingJsDialogRequest && String(root.pendingJsDialogRequest.title || "") !== "")
+                      ? String(root.pendingJsDialogRequest.title)
                       : qsTr("پیام صفحهٔ کلاس")
                 color: "#f1f5f9"
                 font.pixelSize: 14
@@ -1233,7 +1232,7 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: root.pendingJsDialogRequest ? root.pendingJsDialogRequest.message : ""
+                text: root.pendingJsDialogRequest ? String(root.pendingJsDialogRequest.message || "") : ""
                 color: "#cbd5e1"
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
@@ -1311,12 +1310,12 @@ Item {
                 return
             }
             const paths = []
-            if (fileMode === QtDialogs.FileDialog.OpenFiles && selectedFiles) {
-                for (let i = 0; i < selectedFiles.length; ++i) {
-                    paths.push(root.urlToLocalPath(selectedFiles[i]))
+            if (webFileDialog.fileMode === QtDialogs.FileDialog.OpenFiles && webFileDialog.selectedFiles) {
+                for (let i = 0; i < webFileDialog.selectedFiles.length; ++i) {
+                    paths.push(root.urlToLocalPath(webFileDialog.selectedFiles[i]))
                 }
-            } else if (selectedFile) {
-                paths.push(root.urlToLocalPath(selectedFile))
+            } else if (webFileDialog.selectedFile) {
+                paths.push(root.urlToLocalPath(webFileDialog.selectedFile))
             }
             if (paths.length > 0) {
                 req.dialogAccept(paths)
