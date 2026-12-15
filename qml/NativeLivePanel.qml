@@ -13,6 +13,7 @@ Rectangle {
 
     signal switchToWebModeRequested()
     signal connectRequested()
+    signal freshBootstrapFromWebViewRequested(string roomUrl)
     signal toastRequested(string message, bool isError)
 
     property int sidebarTab: 0 // 0 = chat, 1 = attendees
@@ -69,6 +70,10 @@ Rectangle {
         }
     }
 
+    function completeWebViewBootstrapFallback(htmlBody, finalUrl, roomUrl) {
+        return liveClient.connectWithBootstrapHtml(htmlBody, finalUrl, roomUrl)
+    }
+
     function syncWebcamPlayback() {
         if (!root.webcamCollapsed && liveClient.liveWebcamUrl !== "") {
             webcamMpv.loadLiveVideo(liveClient.liveWebcamUrl)
@@ -94,6 +99,8 @@ Rectangle {
 
     LiveRoomClient {
         id: liveClient
+
+        onFreshBootstrapFromWebViewRequested: (roomUrl) => root.freshBootstrapFromWebViewRequested(roomUrl)
 
         onLiveMediaUrlsChanged: {
             liveMpv.loadLiveVideo(liveClient.liveVideoUrl)

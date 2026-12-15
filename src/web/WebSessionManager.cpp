@@ -650,20 +650,35 @@ void WebSessionManager::resetDownloadsDir()
 
 void WebSessionManager::trackCookieAdded(const QNetworkCookie &cookie)
 {
-    const QString hostKey = normalizeHostKey(cookie.domain());
+    QNetworkCookie normalized = cookie;
+    if (normalized.path().isEmpty()) {
+        normalized.setPath(QStringLiteral("/"));
+    }
+    const QString hostKey = normalizeHostKey(normalized.domain());
     if (hostKey.isEmpty()) {
         return;
     }
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const bool expired = normalized.expirationDate().isValid() && normalized.expirationDate() <= now;
     auto &list = m_cookiesByHost[hostKey];
     for (int i = 0; i < static_cast<int>(list.size()); ++i) {
-        if (sameCookieIdentity(list.at(i), cookie)) {
-            list[i] = cookie;
+        if (sameCookieIdentity(list.at(i), normalized)) {
+            if (expired) {
+                list.removeAt(i);
+                if (list.isEmpty()) {
+                    m_cookiesByHost.remove(hostKey);
+                }
+            } else {
+                list[i] = normalized;
+            }
             recomputeCookieCount();
             return;
         }
     }
-    list.append(cookie);
-    recomputeCookieCount();
+    if (!expired) {
+        list.append(normalized);
+        recomputeCookieCount();
+    }
 }
 
 void WebSessionManager::trackCookieRemoved(const QNetworkCookie &cookie)
@@ -755,6 +770,21 @@ QList<QNetworkCookie> WebSessionManager::cookiesForHost(const QString &hostOrUrl
                 }
                 out.append(c);
             }
+        }
+    }
+    return out;
+}
+
+QList<QNetworkCookie> WebSessionManager::allCookies() const
+{
+    QList<QNetworkCookie> out;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    for (auto it = m_cookiesByHost.cbegin(); it != m_cookiesByHost.cend(); ++it) {
+        for (const QNetworkCookie &c : it.value()) {
+            if (c.expirationDate().isValid() && c.expirationDate() <= now) {
+                continue;
+            }
+            out.append(c);
         }
     }
     return out;
@@ -938,14 +968,16 @@ void WebSessionManager::syncCookiesForHost(const QString &hostOrUrl,
                             return;
                         }
                         const QString ch = normalizeHostKey(cookie.domain());
-                        if (targetHost.isEmpty() || targetHost == ch || targetHost.endsWith(QLatin1Char('.') + ch)) {
-                            settleTimer->start(80);
-                        }
+                        const bool hostMatch = targetHost.isEmpty()
+                                               || targetHost == ch
+                                               || targetHost.endsWith(QLatin1Char('.') + ch);
+                        // Keep settle window alive while Chromium streams cookies (including SSO portals)
+                        settleTimer->start(hostMatch ? 80 : 60);
                     });
 
     store->loadAllCookies();
-    settleTimer->start(m_cookieCount == 0 ? 200 : 120);
-    maxTimer->start(m_cookieCount == 0 ? 600 : 320);
+    settleTimer->start(m_cookieCount == 0 ? 220 : 140);
+    maxTimer->start(m_cookieCount == 0 ? 600 : 400);
 }
 
 QString WebSessionManager::liveObserverScriptSource() const

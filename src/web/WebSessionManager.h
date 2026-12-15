@@ -79,6 +79,7 @@ public:
     Q_INVOKABLE bool hasBreezeSessionForHost(const QString &hostOrUrl) const;
     QString breezeSessionForHost(const QString &hostOrUrl) const;
     QList<QNetworkCookie> cookiesForHost(const QString &hostOrUrl) const;
+    QList<QNetworkCookie> allCookies() const;
     QByteArray cookieHeaderForHost(const QString &hostOrUrl) const;
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
 

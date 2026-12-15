@@ -539,6 +539,7 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
     if (clearFallback) {
         m_usedCapturedBootstrap = false;
         m_didFreshFallback = false;
+        m_didWebViewFetchFallback = false;
         m_fallbackRoomUrl.clear();
         m_fallbackWebSession = nullptr;
     }
@@ -595,7 +596,7 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
 
 void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionObj)
 {
-    disconnectInternal(true, false);
+    disconnectInternal(true, true);
 
 #ifndef LIBRECONNECT_HAS_WEBSOCKETS
     Q_UNUSED(roomUrl);
@@ -683,12 +684,14 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
 
     auto *jar = new QNetworkCookieJar(&m_nam);
     QByteArray cookieHeader;
+    QStringList hostCookieNames;
+    qsizetype hostCookieCount = 0;
     bool hasBreezeSession = !sessionToken.isEmpty();
 
     if (session) {
         hasBreezeSession = hasBreezeSession || session->hasBreezeSessionForHost(host);
-        const QList<QNetworkCookie> hostCookies = session->cookiesForHost(host);
-        for (QNetworkCookie c : hostCookies) {
+        const QList<QNetworkCookie> allSessionCookies = session->allCookies();
+        for (QNetworkCookie c : allSessionCookies) {
             if (c.path().isEmpty()) {
                 c.setPath(QStringLiteral("/"));
             }
@@ -696,6 +699,14 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
                 c.setDomain(host);
             }
             jar->insertCookie(c);
+        }
+        const QList<QNetworkCookie> hostCookies = session->cookiesForHost(host);
+        hostCookieCount = hostCookies.size();
+        for (const QNetworkCookie &c : hostCookies) {
+            const QString cName = QString::fromUtf8(c.name()).trimmed();
+            if (!cName.isEmpty() && !hostCookieNames.contains(cName)) {
+                hostCookieNames.append(cName);
+            }
         }
         cookieHeader = session->cookieHeaderForHost(host);
     }
@@ -706,6 +717,10 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
         tok.setSecure(useHttps);
         tok.setHttpOnly(true);
         jar->insertCookie(tok);
+        ++hostCookieCount;
+        if (!hostCookieNames.contains(QStringLiteral("BREEZESESSION"))) {
+            hostCookieNames.append(QStringLiteral("BREEZESESSION"));
+        }
         if (!cookieHeader.contains("BREEZESESSION=")) {
             if (!cookieHeader.isEmpty()) {
                 cookieHeader.append("; ");
@@ -718,7 +733,7 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
 
     QNetworkRequest req(targetUrl);
     req.setHeader(QNetworkRequest::UserAgentHeader, LibreConnect::LiveRoomBootstrap::defaultChromeUserAgent());
-    if (!cookieHeader.isEmpty()) {
+    if (!cookieHeader.isEmpty() && jar->cookiesForUrl(targetUrl).isEmpty()) {
         req.setRawHeader("Cookie", cookieHeader);
     }
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
@@ -727,8 +742,9 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
     QNetworkReply *reply = m_nam.get(req);
     m_bootstrapReply = reply;
     const QPointer<QNetworkReply> replyPtr(reply);
+    const QString requestUrlStr = targetUrl.toString();
 
-    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, originUrl, host, hasBreezeSession]() {
+    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, originUrl, host, hasBreezeSession, hostCookieCount, hostCookieNames, requestUrlStr]() {
         if (!replyPtr || m_bootstrapReply != replyPtr) {
             if (replyPtr) {
                 replyPtr->deleteLater();
@@ -743,7 +759,24 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
         const QByteArray bodyBytes = replyPtr->readAll();
         replyPtr->deleteLater();
 
+        auto redactUrlTokens = [](QString u) {
+            static const QRegularExpression tokenRe(
+                QStringLiteral(R"(([?&;](?:ticket|session|BREEZESESSION)=)[^&#]*)"),
+                QRegularExpression::CaseInsensitiveOption);
+            u.replace(tokenRe, QStringLiteral(R"(\1<REDACTED>)"));
+            return u;
+        };
+
         if (netErr != QNetworkReply::NoError && bodyBytes.isEmpty()) {
+            if (isLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral(
+                    "[LiveDebug Auth] HTTP bootstrap failed: cookies=%1 names=[%2] hasBreezeSession=%3 finalUrl=%4 loginPageDetected=0 netErr=%5")
+                    .arg(hostCookieCount)
+                    .arg(hostCookieNames.join(QLatin1Char(',')))
+                    .arg(hasBreezeSession ? 1 : 0)
+                    .arg(redactUrlTokens(finalUrl))
+                    .arg(static_cast<int>(netErr));
+            }
             m_connecting = false;
             m_lastError = tr("خطا در اتصال به سرور: %1").arg(errStr);
             m_statusText = tr("خطا در دریافت صفحهٔ کلاس");
@@ -754,6 +787,26 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
         const auto info = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
             QString::fromUtf8(bodyBytes), originUrl, host, finalUrl);
         if (!info.valid) {
+            if (isLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral(
+                    "[LiveDebug Auth] HTTP bootstrap invalid: cookies=%1 names=[%2] hasBreezeSession=%3 finalUrl=%4 loginPageDetected=%5 netErr=%6")
+                    .arg(hostCookieCount)
+                    .arg(hostCookieNames.join(QLatin1Char(',')))
+                    .arg(hasBreezeSession ? 1 : 0)
+                    .arg(redactUrlTokens(finalUrl))
+                    .arg(info.loginPageDetected ? 1 : 0)
+                    .arg(static_cast<int>(netErr));
+            }
+            if (info.loginPageDetected && !m_didWebViewFetchFallback) {
+                m_didWebViewFetchFallback = true;
+                m_connecting = true;
+                m_connected = false;
+                m_lastError.clear();
+                m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+                emit stateChanged();
+                emit freshBootstrapFromWebViewRequested(requestUrlStr);
+                return;
+            }
             m_connecting = false;
             if (info.loginPageDetected && hasBreezeSession) {
                 m_lastError = tr("نشست کلاس نیاز به تازه‌سازی دارد — لطفاً صفحهٔ کلاس را در «نمای وب» یک‌بار رفرش (↻) کنید تا بلیط زنده ثبت شود.");
@@ -787,6 +840,7 @@ bool LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap,
     disconnectInternal(true, true);
     m_usedCapturedBootstrap = true;
     m_didFreshFallback = false;
+    m_didWebViewFetchFallback = false;
     m_fallbackRoomUrl = fallbackRoomUrl.trimmed();
     m_fallbackWebSession = webSessionObj;
 
@@ -812,18 +866,85 @@ bool LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap,
 #endif
 }
 
+bool LiveRoomClient::connectWithBootstrapHtml(const QString &htmlBody,
+                                              const QString &finalUrl,
+                                              const QString &roomUrl)
+{
+    const QString cleanFinal = finalUrl.trimmed();
+    const QString cleanRoom = roomUrl.trimmed();
+
+    QString originUrl;
+    QString host;
+    const ParsedDeepLink parsedFinal = DeepLinkParser::parse(cleanFinal);
+    if (parsedFinal.valid) {
+        originUrl = parsedFinal.originUrl;
+        host = parsedFinal.host;
+    } else {
+        const ParsedDeepLink parsedRoom = DeepLinkParser::parse(cleanRoom.isEmpty() ? m_fallbackRoomUrl : cleanRoom);
+        if (parsedRoom.valid) {
+            originUrl = parsedRoom.originUrl;
+            host = parsedRoom.host;
+        }
+    }
+
+    const LibreConnect::LiveRoomBootstrapInfo info =
+        LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(htmlBody, originUrl, host, cleanFinal);
+
+    disconnectInternal(false, false);
+    m_didFreshFallback = true;
+    m_didWebViewFetchFallback = true;
+
+    if (!info.valid) {
+        m_connecting = false;
+        m_connected = false;
+        m_lastError = info.errorMessage.isEmpty()
+            ? tr("برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.")
+            : info.errorMessage;
+        m_statusText = tr("دریافت اطلاعات ورود ناموفق بود");
+        emit stateChanged();
+        return false;
+    }
+
+#ifndef LIBRECONNECT_HAS_WEBSOCKETS
+    m_lastError = tr("ماژول Qt6::WebSockets در زمان کامپایل فعال نبوده است (بستهٔ qt6-websockets-dev را نصب و دوباره بیلد کنید).");
+    m_statusText = tr("نیازمند Qt6::WebSockets");
+    emit stateChanged();
+    return false;
+#else
+    m_bootstrapInfo = info;
+    m_connecting = true;
+    m_connected = false;
+    m_lastError.clear();
+    m_serverHost = info.host;
+    if (!info.roomName.isEmpty()) {
+        m_roomName = info.roomName;
+    }
+    emit stateChanged();
+    emit roomInfoChanged();
+
+    startWebSocket(info);
+    return true;
+#endif
+}
+
 bool LiveRoomClient::tryFallbackFreshBootstrap()
 {
-    if (!m_usedCapturedBootstrap || m_didFreshFallback || m_fallbackRoomUrl.isEmpty()) {
+    if (!m_usedCapturedBootstrap || m_didFreshFallback || m_didWebViewFetchFallback || m_fallbackRoomUrl.isEmpty()) {
         return false;
     }
     const QString url = m_fallbackRoomUrl;
-    QObject *sessionObj = m_fallbackWebSession.data();
     m_didFreshFallback = true;
+    m_didWebViewFetchFallback = true;
     if (isLiveDebugEnabled()) {
-        qInfo().noquote() << QStringLiteral("[LiveDebug Auth] Captured ticket rejected; fetching fresh bootstrap for %1").arg(url);
+        qInfo().noquote() << QStringLiteral("[LiveDebug Auth] Captured ticket rejected; requesting fresh bootstrap from WebView for %1").arg(url);
     }
-    connectToRoom(url, sessionObj);
+    disconnectInternal(false, false);
+    m_connecting = true;
+    m_connected = false;
+    m_lastError.clear();
+    m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+    emit stateChanged();
+    emit freshBootstrapFromWebViewRequested(url);
     return true;
 }
 

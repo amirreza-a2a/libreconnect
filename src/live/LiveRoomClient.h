@@ -110,6 +110,9 @@ public:
     Q_INVOKABLE bool connectWithBootstrap(const QVariantMap &bootstrapMap,
                                           const QString &fallbackRoomUrl = QString(),
                                           QObject *webSessionObj = nullptr);
+    Q_INVOKABLE bool connectWithBootstrapHtml(const QString &htmlBody,
+                                              const QString &finalUrl,
+                                              const QString &roomUrl = QString());
     Q_INVOKABLE void disconnectFromRoom();
     Q_INVOKABLE void sendChatMessage(const QString &text);
     Q_INVOKABLE void toggleRaiseHand();
@@ -148,6 +151,7 @@ signals:
     void publishRightsChanged();
     void publishStateChanged();
     void mediaDevicesChanged();
+    void freshBootstrapFromWebViewRequested(const QString &roomUrl);
 
 private:
     struct StreamStats
@@ -259,6 +263,7 @@ private:
     bool m_debugDumpedChatEvent = false;
     bool m_usedCapturedBootstrap = false;
     bool m_didFreshFallback = false;
+    bool m_didWebViewFetchFallback = false;
     int m_connectAttemptId = 0;
     QString m_fallbackRoomUrl;
     QPointer<QObject> m_fallbackWebSession;

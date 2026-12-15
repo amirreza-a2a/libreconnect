@@ -38,6 +38,8 @@ Item {
     property var pendingFeatureRequest: null
     property var pendingJsDialogRequest: null
     property var pendingFileDialogRequest: null
+    property int bootstrapFetchSerial: 0
+    property var pendingWebBootstrapFetch: null
 
     function featurePermissionLabel(feature) {
         if (feature === WebEngineView.MediaAudioCapture) {
@@ -457,11 +459,153 @@ Item {
             }
         } else {
             nativeConnectGraceTimer.stop()
+            root.cancelPendingWebBootstrapFetch()
             root.pendingBootstrapPayload = null
             nativeLivePanel.disconnectRoom()
             returnToWebTimer.restart()
         }
     }
+
+    function cancelPendingWebBootstrapFetch() {
+        ++root.bootstrapFetchSerial
+        root.pendingWebBootstrapFetch = null
+        bootstrapFetchPollTimer.stop()
+        bootstrapFetchTimeoutTimer.stop()
+        bootstrapWebView.stop()
+        bootstrapWebView.url = "about:blank"
+    }
+
+    function finishPendingWebBootstrapFetch(htmlBody, finalUrl) {
+        const req = root.pendingWebBootstrapFetch
+        if (!req) {
+            return
+        }
+        const roomUrl = req.roomUrl
+        root.cancelPendingWebBootstrapFetch()
+        nativeLivePanel.completeWebViewBootstrapFallback(String(htmlBody || ""), String(finalUrl || ""), roomUrl)
+    }
+
+    function executeBootstrapFetchInView(targetView, fetchUrl, serial) {
+        if (!targetView) {
+            root.finishPendingWebBootstrapFetch("", "")
+            return
+        }
+        const js = `
+            (function() {
+                window.__lcBootstrapFetchRes = null;
+                try {
+                    fetch(${JSON.stringify(fetchUrl)}, { credentials: "include" })
+                        .then(async function(resp) {
+                            var text = await resp.text();
+                            window.__lcBootstrapFetchRes = {
+                                ok: Boolean(resp.ok),
+                                finalUrl: String(resp.url || ""),
+                                html: String(text || "")
+                            };
+                        })
+                        .catch(function(err) {
+                            window.__lcBootstrapFetchRes = {
+                                ok: false,
+                                finalUrl: "",
+                                html: "",
+                                error: String(err || "fetch failed")
+                            };
+                        });
+                    return true;
+                } catch (e) {
+                    window.__lcBootstrapFetchRes = {
+                        ok: false,
+                        finalUrl: "",
+                        html: "",
+                        error: String(e && e.message ? e.message : e)
+                    };
+                    return false;
+                }
+            })();
+        `
+        targetView.runJavaScript(js, function() {
+            if (!root.pendingWebBootstrapFetch || root.pendingWebBootstrapFetch.serial !== serial) {
+                return
+            }
+            bootstrapFetchPollTimer.start()
+        })
+    }
+
+    function fetchFreshBootstrapInWebView(roomUrl) {
+        root.cancelPendingWebBootstrapFetch()
+        const raw = String(roomUrl || "").trim()
+        if (raw === "") {
+            nativeLivePanel.completeWebViewBootstrapFallback("", "", raw)
+            return
+        }
+        let fetchUrl = raw
+        if (/^(?:connectpro|adobeconnect):\/\//i.test(fetchUrl) || !/^https?:\/\//i.test(fetchUrl)) {
+            const prep = root.webSession.resolveAndPrepareUrl(fetchUrl)
+            fetchUrl = (prep && prep.valid && prep.roomUrl) ? String(prep.roomUrl) : ""
+        }
+        if (fetchUrl !== "" && !/[?&]html-view=/i.test(fetchUrl)) {
+            fetchUrl += (fetchUrl.indexOf("?") >= 0 ? "&" : "?") + "html-view=true"
+        }
+        const originUrl = root.extractOrigin(fetchUrl)
+        const targetHost = root.extractHost(fetchUrl)
+        if (fetchUrl === "" || originUrl === "" || targetHost === "") {
+            nativeLivePanel.completeWebViewBootstrapFallback("", "", raw)
+            return
+        }
+
+        const serial = root.bootstrapFetchSerial
+        const useMain = (root.extractHost(webView.url.toString()) === targetHost)
+        root.pendingWebBootstrapFetch = {
+            serial: serial,
+            roomUrl: raw,
+            fetchUrl: fetchUrl,
+            originUrl: originUrl,
+            targetHost: targetHost,
+            useMainWebView: useMain,
+            startedFetch: useMain
+        }
+        bootstrapFetchTimeoutTimer.restart()
+
+        if (useMain) {
+            root.executeBootstrapFetchInView(webView, fetchUrl, serial)
+        } else {
+            bootstrapWebView.url = originUrl + "/favicon.ico"
+        }
+    }
+
+    Timer {
+        id: bootstrapFetchPollTimer
+        interval: 40
+        repeat: true
+        onTriggered: {
+            const req = root.pendingWebBootstrapFetch
+            if (!req) {
+                bootstrapFetchPollTimer.stop()
+                return
+            }
+            const serial = req.serial
+            const view = req.useMainWebView ? webView : bootstrapWebView
+            view.runJavaScript("window.__lcBootstrapFetchRes || null", function(res) {
+                if (!root.pendingWebBootstrapFetch || root.pendingWebBootstrapFetch.serial !== serial) {
+                    return
+                }
+                if (!res) {
+                    return
+                }
+                view.runJavaScript("window.__lcBootstrapFetchRes = null;")
+                root.finishPendingWebBootstrapFetch(res.html || "", res.finalUrl || "")
+            })
+        }
+    }
+
+    Timer {
+        id: bootstrapFetchTimeoutTimer
+        interval: 12000
+        repeat: false
+        onTriggered: root.finishPendingWebBootstrapFetch("", "")
+    }
+
+    Component.onDestruction: root.cancelPendingWebBootstrapFetch()
 
     Timer {
         id: nativeConnectGraceTimer
@@ -495,6 +639,7 @@ Item {
     }
 
     function queryCapturedLiveBootstrapAndConnect() {
+        root.cancelPendingWebBootstrapFetch()
         const active = root.computeActiveRoomUrl()
         if (active !== "") {
             root.savedRoomUrl = active
@@ -702,6 +847,39 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // Dedicated hidden Chromium view sharing webProfile for same-origin authenticated bootstrap fetch()
+    WebEngineView {
+        id: bootstrapWebView
+        visible: false
+        width: 1
+        height: 1
+        audioMuted: true
+        profile: root.webProfile
+
+        onLoadingChanged: (loadRequest) => {
+            const req = root.pendingWebBootstrapFetch
+            if (!req || req.useMainWebView || req.startedFetch) {
+                return
+            }
+            if (loadRequest.status !== WebEngineView.LoadSucceededStatus
+                && loadRequest.status !== WebEngineView.LoadFailedStatus) {
+                return
+            }
+            const loadedUrl = bootstrapWebView.url.toString()
+            if (loadedUrl === "" || loadedUrl === "about:blank") {
+                return
+            }
+            if (root.extractHost(loadedUrl) !== req.targetHost) {
+                if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
+                    root.finishPendingWebBootstrapFetch("", "")
+                }
+                return
+            }
+            req.startedFetch = true
+            root.executeBootstrapFetchInView(bootstrapWebView, req.fetchUrl, req.serial)
         }
     }
 
@@ -1127,6 +1305,7 @@ Item {
                                 : root.computeActiveRoomUrl()
                 onSwitchToWebModeRequested: root.nativeLiveMode = false
                 onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
+                onFreshBootstrapFromWebViewRequested: (roomUrl) => root.fetchFreshBootstrapInWebView(roomUrl)
                 onToastRequested: (message, isError) => root.toastRequested(message, isError)
             }
         }

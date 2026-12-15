@@ -93,6 +93,7 @@ private slots:
     void testFfmpegPublishArgBuilderAndLavfiRoundTrip();
     void testPublishRightsDetectionFromSoSync();
     void testOutboundPublishProtocolAndSelfEchoGuard();
+    void testWebViewBootstrapFallbackAndHtmlConnect();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -2830,6 +2831,144 @@ void LiveTests::testOutboundPublishProtocolAndSelfEchoGuard()
     QCOMPARE(prefixClient.activeStreams().size(), 1);
     QCOMPARE(prefixClient.activeStreams().at(0).toMap().value(QStringLiteral("streamName")).toString(),
              QStringLiteral("public/v1/cameraVoip_777"));
+}
+
+void LiveTests::testWebViewBootstrapFallbackAndHtmlConnect()
+{
+    // 1) Parent-domain + HttpOnly + SSO cookies are preserved by WebSessionManager
+    WebSessionManager session;
+    QNetworkCookie parentCookie(QByteArrayLiteral("SSO_PARENT"), QByteArrayLiteral("parent_secret"));
+    parentCookie.setDomain(QStringLiteral(".example.edu"));
+    parentCookie.setPath(QStringLiteral("/"));
+    parentCookie.setHttpOnly(true);
+    session.injectCookieForTest(parentCookie);
+
+    QNetworkCookie hostBreeze(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("breez_host_tok"));
+    hostBreeze.setDomain(QStringLiteral("vc2.example.edu"));
+    hostBreeze.setPath(QString()); // empty path must normalize cleanly
+    hostBreeze.setHttpOnly(true);
+    hostBreeze.setSecure(true);
+    session.injectCookieForTest(hostBreeze);
+
+    QNetworkCookie portalCookie(QByteArrayLiteral("ASP.NET_SessionId"), QByteArrayLiteral("sess_portal_tok"));
+    portalCookie.setDomain(QStringLiteral("sess.example.edu"));
+    portalCookie.setPath(QStringLiteral("/"));
+    portalCookie.setHttpOnly(true);
+    session.injectCookieForTest(portalCookie);
+
+    const QList<QNetworkCookie> vcCookies = session.cookiesForHost(QStringLiteral("vc2.example.edu"));
+    QCOMPARE(vcCookies.size(), 2);
+    QCOMPARE(session.breezeSessionForHost(QStringLiteral("vc2.example.edu")), QStringLiteral("breez_host_tok"));
+    const QByteArray vcHeader = session.cookieHeaderForHost(QStringLiteral("vc2.example.edu"));
+    QVERIFY(vcHeader.contains("SSO_PARENT=parent_secret"));
+    QVERIFY(vcHeader.contains("BREEZESESSION=breez_host_tok"));
+    QCOMPARE(session.allCookies().size(), 3);
+
+    // 2) connectWithBootstrapHtml: login-page HTML & empty HTML fail cleanly without emitting fallback loop
+    LiveRoomClient client;
+    QSignalSpy webFetchSpy(&client, &LiveRoomClient::freshBootstrapFromWebViewRequested);
+
+    const QString loginHtml = QStringLiteral("<html><head><title>Adobe Connect Login</title></head><body>/system/login</body></html>");
+    QVERIFY(!client.connectWithBootstrapHtml(loginHtml,
+                                             QStringLiteral("https://vc2.example.edu/system/login"),
+                                             QStringLiteral("https://vc2.example.edu/r123/")));
+    QVERIFY(!client.connecting());
+    QCOMPARE(client.statusText(), QStringLiteral("دریافت اطلاعات ورود ناموفق بود"));
+    QVERIFY(!client.lastError().isEmpty());
+    QCOMPARE(webFetchSpy.count(), 0);
+
+    QVERIFY(!client.connectWithBootstrapHtml(QString(), QString(), QStringLiteral("https://vc2.example.edu/r123/")));
+    QVERIFY(!client.connecting());
+    QCOMPARE(client.statusText(), QStringLiteral("دریافت اطلاعات ورود ناموفق بود"));
+    QCOMPARE(webFetchSpy.count(), 0);
+
+    // 3) connectWithBootstrapHtml: valid HTML bootstrap succeeds and starts WebSocket handshake
+    const QString validHtml = QStringLiteral(
+        "<html><head><title>کلاس مدار</title></head><body><script>"
+        "var roomNameForMobile = 'کلاس مدار';"
+        "var swfParam = 'swfUrl=https%3A%2F%2Fvc2.example.edu%2Fcommon%2Fshell.swf%3Fticket%3Dfreshticket123456%26appInstance%3D7%2F53390544%2F%26connector_proto%3Dwss%3A1443';"
+        "</script></body></html>");
+    QVERIFY(client.connectWithBootstrapHtml(validHtml,
+                                            QStringLiteral("https://vc2.example.edu/r123/?html-view=true"),
+                                            QStringLiteral("https://vc2.example.edu/r123/")));
+    QVERIFY(client.connecting());
+    QVERIFY(client.lastError().isEmpty());
+    QCOMPARE(client.serverHost(), QStringLiteral("vc2.example.edu"));
+    QCOMPARE(client.roomName(), QStringLiteral("کلاس مدار"));
+
+    // Rejecting the fresh ticket must NOT trigger a second WebView fallback (no infinite loop)
+    const QJsonObject rejectedMsg{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onStatus")},
+        {QStringLiteral("status"), QJsonObject{{QStringLiteral("code"), QStringLiteral("NetConnection.Connect.Rejected")}}}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(rejectedMsg).toJson()));
+    QCOMPARE(webFetchSpy.count(), 0);
+    QVERIFY(!client.connecting());
+    QVERIFY(!client.lastError().isEmpty());
+
+    // 4) Captured ticket rejected -> emits freshBootstrapFromWebViewRequested once; reset after disconnectFromRoom()
+    client.disconnectFromRoom();
+    QVariantMap captured;
+    captured.insert(QStringLiteral("rawSwfParam"),
+                    QStringLiteral("swfUrl=https%3A%2F%2Fvc2.example.edu%2Fcommon%2Fshell.swf%3Fticket%3Dstaleticket123456%26appInstance%3D7%2F53390544%2F%26connector_proto%3Dwss%3A1443"));
+    captured.insert(QStringLiteral("originUrl"), QStringLiteral("https://vc2.example.edu"));
+    captured.insert(QStringLiteral("host"), QStringLiteral("vc2.example.edu"));
+    QVERIFY(client.connectWithBootstrap(captured, QStringLiteral("https://vc2.example.edu/r123/?html-view=true"), &session));
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(rejectedMsg).toJson()));
+    QCOMPARE(webFetchSpy.count(), 1);
+    QCOMPARE(webFetchSpy.at(0).at(0).toString(), QStringLiteral("https://vc2.example.edu/r123/?html-view=true"));
+    QVERIFY(client.connecting());
+    QVERIFY(client.lastError().isEmpty());
+
+    // Second rejection before disconnectFromRoom does not re-emit
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(rejectedMsg).toJson()));
+    QCOMPARE(webFetchSpy.count(), 1);
+    QVERIFY(!client.connecting());
+
+    // Full disconnect resets m_didWebViewFetchFallback so a later attempt can fall back again
+    client.disconnectFromRoom();
+    QVERIFY(client.connectWithBootstrap(captured, QStringLiteral("https://vc2.example.edu/r123/?html-view=true"), &session));
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(rejectedMsg).toJson()));
+    QCOMPARE(webFetchSpy.count(), 2);
+
+    // 5) startHttpBootstrap() hitting login page emits freshBootstrapFromWebViewRequested instead of immediate failure
+    QNetworkCookie localHttpOnly(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("http_only_local_tok"));
+    localHttpOnly.setDomain(QStringLiteral("127.0.0.1"));
+    localHttpOnly.setPath(QStringLiteral("/"));
+    localHttpOnly.setHttpOnly(true);
+    session.injectCookieForTest(localHttpOnly);
+
+    QTcpServer srv;
+    QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+    QStringList seenHttpReqs;
+    QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, &seenHttpReqs]() {
+        while (QTcpSocket *sock = srv.nextPendingConnection()) {
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &seenHttpReqs]() {
+                const QByteArray raw = sock->readAll();
+                seenHttpReqs.append(QString::fromUtf8(raw));
+                const QByteArray body = "<html><head><title>Adobe Connect Login</title></head><body>/system/login</body></html>";
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                    + QByteArray::number(body.size())
+                    + "\r\nConnection: close\r\n\r\n" + body;
+                sock->write(resp);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    LiveRoomClient httpClient;
+    QSignalSpy httpFetchSpy(&httpClient, &LiveRoomClient::freshBootstrapFromWebViewRequested);
+    const QString localRoomUrl = QStringLiteral("http://127.0.0.1:%1/r123/").arg(srv.serverPort());
+    httpClient.connectToRoom(localRoomUrl, &session);
+    QVERIFY(httpFetchSpy.wait(4000));
+    QCOMPARE(httpFetchSpy.count(), 1);
+    QCOMPARE(httpFetchSpy.at(0).at(0).toString(), localRoomUrl + QStringLiteral("?html-view=true"));
+    QVERIFY(httpClient.connecting());
+    QVERIFY(!seenHttpReqs.isEmpty());
+    QVERIFY(seenHttpReqs.at(0).contains(QStringLiteral("BREEZESESSION=http_only_local_tok")));
 }
 
 QTEST_MAIN(LiveTests)
