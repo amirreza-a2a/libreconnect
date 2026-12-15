@@ -1065,6 +1065,10 @@ Item {
 
                 onJavaScriptDialogRequested: (request) => {
                     request.accepted = true
+                    if (request.type === JavaScriptDialogRequest.DialogTypeUnload) {
+                        request.dialogAccept()
+                        return
+                    }
                     if (root.pendingJsDialogRequest) {
                         root.resolvePendingJsDialog(false)
                     }
