@@ -12,6 +12,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
 #include <QString>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -85,6 +86,10 @@ public:
                                       const QString &relativeOrAbsoluteUrl,
                                       QString *errorOut = nullptr);
     static bool extractPdfFromZipBytes(const QByteArray &zipBytes, QByteArray &pdfBytesOut);
+    static bool isGenericPortalHost(const QString &hostOrUrl);
+    bool isAdobeConnectServerUrl(const QUrl &url) const;
+    Q_INVOKABLE bool isConfirmedAdobeHost(const QString &hostOrUrl) const;
+    Q_INVOKABLE void confirmAdobeHost(const QString &hostOrUrl);
     QNetworkRequest buildPdfRequest(const QUrl &url, const QString &host) const;
     void injectCookieForTest(const QNetworkCookie &cookie) { trackCookieAdded(cookie); }
 
@@ -173,6 +178,7 @@ private:
 
     QString m_serverBaseUrl;
     QVariantList m_serverProfiles;
+    QSet<QString> m_confirmedAdobeHosts;
     QHash<QString, QList<QNetworkCookie>> m_cookiesByHost;
     QList<QPair<QNetworkCookie, QUrl>> m_pendingInjectedCookies;
     QString m_downloadsDir;
@@ -192,5 +198,7 @@ private:
     int m_webPdfTargetCtId = -1;
     QString m_webPdfHost;
     QString m_webPdfFileName;
+    QString m_pendingPdfOrigin;
+    QString m_pendingPdfHost;
     std::unique_ptr<QTemporaryDir> m_webPdfTempDir;
 };

@@ -240,19 +240,37 @@ WebSessionManager::WebSessionManager(QObject *parent)
     loadServerProfiles();
 
     QSettings settings;
-    const QString fallbackUrl = !m_serverProfiles.isEmpty()
-        ? m_serverProfiles.constFirst().toMap().value(QStringLiteral("url")).toString()
-        : QStringLiteral("https://vc2.shirazu.ac.ir");
+    QString fallbackUrl = QStringLiteral("https://vc2.shirazu.ac.ir");
+    for (const QVariant &v : std::as_const(m_serverProfiles)) {
+        const QString u = normalizeServerBaseUrl(v.toMap().value(QStringLiteral("url")).toString());
+        if (!u.isEmpty() && !isGenericPortalHost(u)) {
+            fallbackUrl = u;
+            break;
+        }
+    }
     m_serverBaseUrl = normalizeServerBaseUrl(
         settings.value(QStringLiteral("web/serverBaseUrl"), fallbackUrl).toString());
-    if (m_serverBaseUrl.isEmpty()) {
+    if (m_serverBaseUrl.isEmpty() || isGenericPortalHost(m_serverBaseUrl)) {
         m_serverBaseUrl = fallbackUrl;
+        settings.setValue(QStringLiteral("web/serverBaseUrl"), m_serverBaseUrl);
+        settings.sync();
+    }
+
+    const QStringList savedConfirmed = settings.value(QStringLiteral("web/confirmedAdobeHosts")).toStringList();
+    for (const QString &h : savedConfirmed) {
+        const QString cleanHost = normalizeHostKey(h);
+        if (!cleanHost.isEmpty() && !isGenericPortalHost(cleanHost)) {
+            m_confirmedAdobeHosts.insert(cleanHost);
+        }
     }
 
     const QString savedDlDir = settings.value(QStringLiteral("web/downloadsDir")).toString().trimmed();
     m_downloadsDir = savedDlDir.isEmpty() ? defaultDownloadsDir() : savedDlDir;
     QDir().mkpath(m_downloadsDir);
     m_recordingQueue.setBaseDownloadsDir(m_downloadsDir);
+
+    connect(&m_recordingQueue, &RecordingQueueModel::detectedRecordingUrl,
+            this, [this](const QString &recUrl) { noteVisitedUrl(QUrl(recUrl)); });
 }
 
 WebSessionManager::~WebSessionManager()
@@ -303,6 +321,94 @@ QString WebSessionManager::normalizeHostKey(const QString &hostOrUrl)
         s.remove(0, 1);
     }
     return s;
+}
+
+bool WebSessionManager::isGenericPortalHost(const QString &hostOrUrl)
+{
+    const QString host = normalizeHostKey(hostOrUrl);
+    if (host.isEmpty()) {
+        return false;
+    }
+    const QString firstLabel = host.section(QLatin1Char('.'), 0, 0);
+    static const QRegularExpression portalLabelRe(
+        QStringLiteral(R"(^(?:sess|lms|golestan)\d*$)"));
+    return portalLabelRe.match(firstLabel).hasMatch();
+}
+
+bool WebSessionManager::isConfirmedAdobeHost(const QString &hostOrUrl) const
+{
+    const QString host = normalizeHostKey(hostOrUrl);
+    return !host.isEmpty() && m_confirmedAdobeHosts.contains(host);
+}
+
+void WebSessionManager::confirmAdobeHost(const QString &hostOrUrl)
+{
+    const QString host = normalizeHostKey(hostOrUrl);
+    if (host.isEmpty() || isGenericPortalHost(host) || m_confirmedAdobeHosts.contains(host)) {
+        return;
+    }
+    m_confirmedAdobeHosts.insert(host);
+    QSettings settings;
+    QStringList list(m_confirmedAdobeHosts.cbegin(), m_confirmedAdobeHosts.cend());
+    std::sort(list.begin(), list.end());
+    settings.setValue(QStringLiteral("web/confirmedAdobeHosts"), list);
+    settings.sync();
+}
+
+bool WebSessionManager::isAdobeConnectServerUrl(const QUrl &url) const
+{
+    if (!url.isValid()) {
+        return false;
+    }
+    const QString host = normalizeHostKey(url.host());
+    if (host.isEmpty() || isGenericPortalHost(host)) {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("connectpro") || scheme == QLatin1String("adobeconnect")) {
+        return true;
+    }
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return false;
+    }
+    if (m_confirmedAdobeHosts.contains(host)) {
+        return true;
+    }
+
+    const QString path = url.path();
+    const QString lowerPath = path.toLower();
+    const QString lowerQuery = url.query().toLower();
+
+    if (lowerPath.contains(QLatin1String("/system/"))
+        || lowerPath.contains(QLatin1String("/common/"))
+        || lowerPath.contains(QLatin1String("/api/xml"))) {
+        return true;
+    }
+
+    static const QRegularExpression accountPathRe(
+        QStringLiteral(R"((?:^|/)_a\d*(?:/|$))"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (accountPathRe.match(path).hasMatch()) {
+        return true;
+    }
+
+    static const QRegularExpression outputZipRe(
+        QStringLiteral(R"(/output/[^/]+\.zip$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (outputZipRe.match(path).hasMatch()) {
+        return true;
+    }
+
+    if (!LibreConnect::FormatUtils::extractRecordingSlug(url.toString()).isEmpty()) {
+        return true;
+    }
+
+    return lowerQuery.contains(QLatin1String("html-view="))
+        || lowerQuery.contains(QLatin1String("pbmode="))
+        || lowerQuery.contains(QLatin1String("session=breez"))
+        || lowerQuery.contains(QLatin1String("appinstance="))
+        || lowerQuery.contains(QLatin1String("swfurl="))
+        || lowerQuery.contains(QLatin1String("download-url="));
 }
 
 QString WebSessionManager::activeHost() const
@@ -393,7 +499,9 @@ bool WebSessionManager::addServerProfile(const QString &name, const QString &url
             m_serverProfiles[i] = updated;
             saveServerProfiles();
             emit serverProfilesChanged();
-            saveServerBaseUrl(normUrl);
+            if (!isGenericPortalHost(normUrl)) {
+                saveServerBaseUrl(normUrl);
+            }
             return true;
         }
     }
@@ -404,7 +512,9 @@ bool WebSessionManager::addServerProfile(const QString &name, const QString &url
     m_serverProfiles.append(item);
     saveServerProfiles();
     emit serverProfilesChanged();
-    saveServerBaseUrl(normUrl);
+    if (!isGenericPortalHost(normUrl)) {
+        saveServerBaseUrl(normUrl);
+    }
     return true;
 }
 
@@ -425,15 +535,19 @@ bool WebSessionManager::selectServerProfile(int index)
         return false;
     }
     const QString url = m_serverProfiles.at(index).toMap().value(QStringLiteral("url")).toString();
+    if (isGenericPortalHost(url)) {
+        return false;
+    }
     return saveServerBaseUrl(url);
 }
 
 bool WebSessionManager::saveServerBaseUrl(const QString &url)
 {
     const QString norm = normalizeServerBaseUrl(url);
-    if (norm.isEmpty()) {
+    if (norm.isEmpty() || isGenericPortalHost(norm)) {
         return false;
     }
+    confirmAdobeHost(norm);
     if (norm != m_serverBaseUrl) {
         m_serverBaseUrl = norm;
         QSettings settings;
@@ -460,12 +574,7 @@ QVariantMap WebSessionManager::resolveAndPrepareUrl(const QString &rawUrl)
         return out;
     }
 
-    if (parsed.isDeepLinkScheme
-        || parsed.host.startsWith(QLatin1String("vc"))
-        || parsed.host.contains(QLatin1String("connect"))
-        || parsed.host.contains(QLatin1String("adobe"))) {
-        saveServerBaseUrl(parsed.originUrl);
-    }
+    noteVisitedUrl(parsed.isDeepLinkScheme ? QUrl(rawUrl.trimmed()) : QUrl(parsed.roomUrl));
 
     bool injected = false;
     if (!parsed.sessionToken.isEmpty()) {
@@ -846,23 +955,29 @@ QString WebSessionManager::liveObserverScriptSource() const
 
 void WebSessionManager::noteVisitedUrl(const QUrl &url)
 {
-    if (!url.isValid() || url.host().isEmpty()) {
+    if (!isAdobeConnectServerUrl(url)) {
         return;
     }
-    const QString host = url.host().toLower();
-    // Auto-remember Adobe Connect hosts (not generic university portals) as the active server base URL
-    if (host.startsWith(QStringLiteral("vc")) ||
-        host.contains(QStringLiteral("connect")) ||
-        host.contains(QStringLiteral("adobe"))) {
-        QUrl normalized = url;
-        if (normalized.scheme().compare(QLatin1String("http"), Qt::CaseInsensitive) == 0 && !isLoopbackHost(host)) {
-            normalized.setScheme(QStringLiteral("https"));
-            if (normalized.port() == 80) {
-                normalized.setPort(-1);
-            }
+    const QString host = normalizeHostKey(url.host());
+    confirmAdobeHost(host);
+
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("connectpro") || scheme == QLatin1String("adobeconnect")) {
+        const ParsedDeepLink parsed = DeepLinkParser::parse(url.toString());
+        if (parsed.valid && !isGenericPortalHost(parsed.host)) {
+            setServerBaseUrl(parsed.originUrl);
         }
-        setServerBaseUrl(normalized.toString());
+        return;
     }
+
+    QUrl normalized = url;
+    if (scheme == QLatin1String("http") && !isLoopbackHost(host)) {
+        normalized.setScheme(QStringLiteral("https"));
+        if (normalized.port() == 80) {
+            normalized.setPort(-1);
+        }
+    }
+    setServerBaseUrl(normalized.toString());
 }
 
 void WebSessionManager::cleanupActiveZipFile(bool cancelSave)
@@ -1365,6 +1480,8 @@ void WebSessionManager::failPdfDownload(int httpStatus,
     m_webPdfPending = false;
     m_webPdfDownloadAccepted = false;
     m_webPdfTempDir.reset();
+    m_pendingPdfOrigin.clear();
+    m_pendingPdfHost.clear();
 
     m_downloading = false;
     m_downloadProgress = 0.0;
@@ -1449,6 +1566,14 @@ void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QS
         emit lastErrorChanged();
         emit downloadStateChanged();
         return;
+    }
+
+    const QString verifiedOrigin = m_pendingPdfOrigin;
+    const QString verifiedHost = m_pendingPdfHost;
+    m_pendingPdfOrigin.clear();
+    m_pendingPdfHost.clear();
+    if (!verifiedOrigin.isEmpty() && !isGenericPortalHost(verifiedHost)) {
+        setServerBaseUrl(verifiedOrigin);
     }
 
     m_downloadProgress = 1.0;
@@ -1661,11 +1786,14 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
     if (fullUrl.port() > 0) {
         normServer += QStringLiteral(":%1").arg(fullUrl.port());
     }
-    setServerBaseUrl(normServer);
 
     cancelDownload();
     const int reqSerial = ++m_pdfRequestSerial;
     m_webEnginePdfTried = false;
+
+    const QString host = fullUrl.host().toLower();
+    m_pendingPdfOrigin = normServer;
+    m_pendingPdfHost = host;
 
     m_downloading = true;
     m_downloadFileName = fileName.isEmpty() ? QStringLiteral("slides.pdf") : fileName;
@@ -1675,7 +1803,6 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
     emit lastErrorChanged();
     emit downloadStateChanged();
 
-    const QString host = fullUrl.host().toLower();
     syncCookiesForHost(host, this, [this, reqSerial, fullUrl, host, targetCtId]() {
         if (reqSerial != m_pdfRequestSerial || !m_downloading) {
             return;
@@ -1862,6 +1989,8 @@ void WebSessionManager::cancelDownloadInternal(bool emitSignals)
     m_webPdfPending = false;
     m_webPdfDownloadAccepted = false;
     m_webPdfTempDir.reset();
+    m_pendingPdfOrigin.clear();
+    m_pendingPdfHost.clear();
     emit webEnginePdfCancelRequested();
 
     if (m_activeReply) {

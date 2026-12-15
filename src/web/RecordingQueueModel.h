@@ -110,6 +110,7 @@ signals:
     void metadataChanged();
     void summaryChanged();
     void itemDownloadCompleted(const QString &filePath);
+    void detectedRecordingUrl(const QString &recordingUrl);
     void browserDownloadRequested(const QString &downloadUrl,
                                   const QString &recordingUrl,
                                   const QString &portalOrigin,

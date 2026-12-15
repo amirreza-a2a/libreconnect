@@ -504,6 +504,8 @@ if(Qt6Test_FOUND)
 
         src/core/FormatUtils.cpp
 
+        src/core/LibraryModel.cpp
+
         src/export/FfmpegPlanBuilder.cpp
 
         src/web/RecordingQueueModel.cpp
@@ -550,6 +552,10 @@ if(Qt6Test_FOUND)
 
             Qt6::Qml
 
+            Qt6::Quick
+
+            Qt6::QuickControls2
+
             Qt6::WebEngineCore
 
             Qt6::WebEngineQuick
@@ -577,6 +583,20 @@ if(Qt6Test_FOUND)
         FILES
 
             resources/models/bd.rnnn
+
+    )
+
+    qt_add_resources(libreconnect_live_tests "test_batch_qml"
+
+        PREFIX "/qt/qml/LibreConnect"
+
+        BASE "."
+
+        FILES
+
+            qml/AppButton.qml
+
+            qml/BatchDownloadDialog.qml
 
     )
 

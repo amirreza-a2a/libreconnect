@@ -75,6 +75,11 @@ Item {
         return m ? m[1].toLowerCase() : ""
     }
 
+    function extractOrigin(rawUrl) {
+        const m = String(rawUrl || "").trim().match(/^(https?:\/\/[^\/?#]+)/i)
+        return m ? m[1].toLowerCase() : ""
+    }
+
     function extractHtmlViewRedirectUrl(rawUrl) {
         const s = String(rawUrl || "").trim()
         const m = s.match(/^(https?:\/\/[^\/]+)\/system\/get-player\?[^#]*\burlPath=([^&#]+)/i)
@@ -657,9 +662,13 @@ Item {
                     font.pixelSize: 12
                     currentIndex: {
                         const profiles = root.webSession.serverProfiles
-                        const cur = root.webSession.serverBaseUrl
+                        const viewUrl = webView.url.toString()
+                        const viewOrigin = (viewUrl !== "" && viewUrl !== "about:blank")
+                                           ? root.extractOrigin(viewUrl)
+                                           : ""
+                        const cur = viewOrigin !== "" ? viewOrigin : root.webSession.serverBaseUrl.toLower()
                         for (let i = 0; i < profiles.length; ++i) {
-                            if (profiles[i].url === cur) return i
+                            if (String(profiles[i].url || "").toLowerCase() === cur) return i
                         }
                         return -1
                     }
@@ -732,8 +741,9 @@ Item {
 
                     onActivated: (idx) => {
                         if (idx >= 0 && idx < root.webSession.serverProfiles.length) {
+                            const chosenUrl = root.webSession.serverProfiles[idx].url
                             root.webSession.selectServerProfile(idx)
-                            root.navigateTo(root.webSession.serverProfiles[idx].url)
+                            root.navigateTo(chosenUrl)
                         }
                     }
                 }

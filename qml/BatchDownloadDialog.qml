@@ -370,8 +370,11 @@ Rectangle {
                                 visible: rowWrapper.existsOnDisk && rowWrapper.status !== "downloading"
                                 text: qsTr("پخش")
                                 onClicked: {
-                                    root.closed()
-                                    root.playDownloadedZipRequested(rowWrapper.filePath)
+                                    // Emit play before closing; Main.qml closes the Loader via onPlayDownloadedZipRequested
+                                    const targetPath = rowWrapper.filePath
+                                    if (targetPath !== "") {
+                                        root.playDownloadedZipRequested(targetPath)
+                                    }
                                 }
                             }
                         }

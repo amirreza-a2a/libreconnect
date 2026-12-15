@@ -614,6 +614,8 @@ Rectangle {
                                                 if (root.webSession.selectServerProfile(index)) {
                                                     serverUrlInput.text = root.webSession.serverBaseUrl
                                                     root.showFeedback(qsTr("سرور فعال به %1 تغییر کرد.").arg(modelData.name), false)
+                                                } else {
+                                                    root.showFeedback(qsTr("نشانی «%1» پورتال عمومی است و به‌عنوان سرور PDF جایگزین نمی‌شود.").arg(modelData.url), true)
                                                 }
                                             }
                                         }

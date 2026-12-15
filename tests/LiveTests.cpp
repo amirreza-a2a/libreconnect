@@ -10,6 +10,10 @@
 #include <QJsonObject>
 #include <QNetworkCookie>
 #include <QNetworkRequest>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
@@ -20,10 +24,13 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <memory>
+
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
 #include "FfmpegPlanBuilder.h"
+#include "LibraryModel.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveRoomBootstrap.h"
@@ -73,6 +80,8 @@ private slots:
     void testFfmpegPlanBuilderVoiceModes();
     void testDeepFilterManagerDownloadVerifyUninstall();
     void testDeepFilterExportPrepassPlan();
+    void testBatchDownloadPlayButtonAndQueuePaths();
+    void testPortalUrlsDoNotOverwriteAdobeServerUrl();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -1470,6 +1479,225 @@ void LiveTests::testDeepFilterExportPrepassPlan()
                  QStringLiteral("/tmp/df_out"),
                  QStringLiteral("/tmp/in_0.wav")
              }));
+}
+
+void LiveTests::testBatchDownloadPlayButtonAndQueuePaths()
+{
+    QTemporaryDir dlBase;
+    QVERIFY(dlBase.isValid());
+
+    RecordingQueueModel queue;
+    queue.setBaseDownloadsDir(dlBase.path());
+
+    QSignalSpy detectedSpy(&queue, &RecordingQueueModel::detectedRecordingUrl);
+    QVariantMap payload;
+    payload.insert(QStringLiteral("courseName"), QStringLiteral("Signal & Systems"));
+    payload.insert(QStringLiteral("portalOrigin"), QStringLiteral("https://sess.shirazu.ac.ir"));
+    payload.insert(QStringLiteral("sessions"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("rowNumber"), QStringLiteral("1")},
+            {QStringLiteral("date"), QStringLiteral("1405-09-20")},
+            {QStringLiteral("time"), QStringLiteral("10:00")},
+            {QStringLiteral("title"), QStringLiteral("Session 1")},
+            {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")}
+        }
+    });
+    queue.loadDetectedSessions(payload);
+    QCOMPARE(queue.rowCount(), 1);
+    QCOMPARE(detectedSpy.count(), 1);
+    QCOMPARE(detectedSpy.at(0).at(0).toString(), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/"));
+
+    const QString targetPath = queue.data(queue.index(0), RecordingQueueModel::FilePathRole).toString();
+    QVERIFY(!targetPath.isEmpty());
+    QCOMPARE(targetPath, QDir::cleanPath(targetPath));
+
+    // Create a valid >1024-byte ZIP artifact on disk so the row transitions to "exists" and shows "پخش"
+    QDir().mkpath(QFileInfo(targetPath).absolutePath());
+    {
+        QFile zipFile(targetPath);
+        QVERIFY(zipFile.open(QIODevice::WriteOnly));
+        const QByteArray dummyZip = QByteArrayLiteral("PK\x03\x04") + QByteArray(4096, 'Z');
+        QCOMPARE(zipFile.write(dummyZip), dummyZip.size());
+    }
+    queue.loadDetectedSessions(payload);
+    QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::ExistsOnDiskRole).toBool(), true);
+    QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::StatusRole).toString(), QStringLiteral("exists"));
+
+    LibraryModel library;
+    library.setDownloadsDir(dlBase.path());
+    library.refresh();
+    QCOMPARE(library.totalCount(), 1);
+    QCOMPARE(library.data(library.index(0), LibraryModel::FilePathRole).toString(), targetPath);
+
+    // Load BatchDownloadDialog inside a Loader matching Main.qml and trigger the real "پخش" button click
+    qmlRegisterUncreatableType<RecordingQueueModel>(
+        "LibreConnect", 1, 0, "RecordingQueueModel", QStringLiteral("Owned by test"));
+
+    QQmlEngine qmlEngine;
+    qmlEngine.rootContext()->setContextProperty(QStringLiteral("testQueueModel"), &queue);
+
+    const QByteArray qmlSrc = QByteArrayLiteral(
+        "import QtQuick\n"
+        "import LibreConnect\n"
+        "Item {\n"
+        "    id: host\n"
+        "    width: 900\n"
+        "    height: 760\n"
+        "    property bool showBatchDownload: true\n"
+        "    property int currentTab: 1\n"
+        "    property bool libraryRefreshed: false\n"
+        "    property string openedZipPath: \"\"\n"
+        "    Loader {\n"
+        "        id: batchDownloadLoader\n"
+        "        anchors.fill: parent\n"
+        "        active: host.showBatchDownload\n"
+        "        sourceComponent: Component {\n"
+        "            BatchDownloadDialog {\n"
+        "                queueModel: testQueueModel\n"
+        "                onPlayDownloadedZipRequested: (filePath) => {\n"
+        "                    host.showBatchDownload = false\n"
+        "                    host.libraryRefreshed = true\n"
+        "                    host.currentTab = 0\n"
+        "                    host.openedZipPath = filePath\n"
+        "                }\n"
+        "                onClosed: host.showBatchDownload = false\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    );
+
+    QQmlComponent comp(&qmlEngine);
+    comp.setData(qmlSrc, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestBatchHarness.qml")));
+    QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+    std::unique_ptr<QObject> rootObj(comp.create());
+    QVERIFY(rootObj != nullptr);
+    QCoreApplication::processEvents();
+
+    QQuickItem *listView = nullptr;
+    const QList<QQuickItem *> allItems = rootObj->findChildren<QQuickItem *>();
+    for (QQuickItem *item : allItems) {
+        if (QString::fromLatin1(item->metaObject()->className()).contains(QLatin1String("QQuickListView"))) {
+            listView = item;
+            break;
+        }
+    }
+    QVERIFY(listView != nullptr);
+    listView->setSize(QSizeF(720.0, 400.0));
+    QVERIFY(QMetaObject::invokeMethod(listView, "forceLayout"));
+    QCoreApplication::processEvents();
+
+    // Walk QQuickItem visual hierarchy (ListView delegates have visual parentItem, not QObject parent)
+    QQuickItem *playBtn = nullptr;
+    QList<QQuickItem *> stack{qobject_cast<QQuickItem *>(rootObj.get())};
+    while (!stack.isEmpty() && !playBtn) {
+        QQuickItem *cur = stack.takeLast();
+        if (!cur) {
+            continue;
+        }
+        if (cur->property("text").toString() == QStringLiteral("پخش")) {
+            playBtn = cur;
+            break;
+        }
+        const QList<QQuickItem *> children = cur->childItems();
+        for (QQuickItem *ch : children) {
+            stack.append(ch);
+        }
+    }
+    QVERIFY(playBtn != nullptr);
+    QCOMPARE(playBtn->property("visible").toBool(), true);
+    QVERIFY(QMetaObject::invokeMethod(playBtn, "clicked"));
+    QTRY_VERIFY_WITH_TIMEOUT(!rootObj->property("showBatchDownload").toBool(), 2000);
+
+    QCOMPARE(rootObj->property("showBatchDownload").toBool(), false);
+    QCOMPARE(rootObj->property("currentTab").toInt(), 0);
+    QCOMPARE(rootObj->property("libraryRefreshed").toBool(), true);
+    QCOMPARE(rootObj->property("openedZipPath").toString(), targetPath);
+}
+
+void LiveTests::testPortalUrlsDoNotOverwriteAdobeServerUrl()
+{
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://sess.shirazu.ac.ir/sess/")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("sess2.shirazu.ac.ir")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://lms.ut.ac.ir/course/view.php?id=1")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://golestan.iau.ac.ir")));
+    QVERIFY(!WebSessionManager::isGenericPortalHost(QStringLiteral("https://vc2.shirazu.ac.ir")));
+    QVERIFY(!WebSessionManager::isGenericPortalHost(QStringLiteral("https://session.vc2.shirazu.ac.ir")));
+
+    // 1) Startup self-healing: polluted web/serverBaseUrl=https://sess.shirazu.ac.ir reverts to vc2
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("web/serverBaseUrl"), QStringLiteral("https://sess.shirazu.ac.ir"));
+        seed.sync();
+    }
+    WebSessionManager session;
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 2) Selecting SESS profile in serverProfiles must not overwrite remembered Adobe Connect server URL
+    int sessIdx = -1;
+    const QVariantList profiles = session.serverProfiles();
+    for (int i = 0; i < profiles.size(); ++i) {
+        if (profiles.at(i).toMap().value(QStringLiteral("url")).toString().contains(QLatin1String("sess."))) {
+            sessIdx = i;
+            break;
+        }
+    }
+    QVERIFY(sessIdx >= 0);
+    QVERIFY(!session.selectServerProfile(sessIdx));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 3) Visiting portal hosts or unconfirmed bare hosts never overwrites serverBaseUrl
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://sess.shirazu.ac.ir/sess/Script/main.aspx")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://sess.shirazu.ac.ir/system/login")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://lms.example.edu/common/meetinghtml/index.html")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://golestan.example.edu/_a7/p123/source/slides.pdf")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://vc9.unconfirmed.edu/")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 4) Genuine Adobe Connect endpoints update serverBaseUrl and confirm the host
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://classes.uni.edu/system/login")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+    QVERIFY(session.isConfirmedAdobeHost(QStringLiteral("classes.uni.edu")));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("http://webinar2.uni.edu/common/meetinghtml/index.html")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar2.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://webinar3.uni.edu/_a7/pkd3fgpo4p79/source/Elec1.pdf")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar3.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://webinar4.uni.edu/api/xml?action=common-info")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar4.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("connectpro://webinar5.uni.edu/r12345/?session=breezxyz")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar5.uni.edu"));
+
+    // Bare revisit on an already confirmed Adobe host updates serverBaseUrl again
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://classes.uni.edu/")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+
+    // Portal navigation still cannot overwrite the confirmed Adobe host
+    session.resolveAndPrepareUrl(QStringLiteral("https://sess.shirazu.ac.ir/sess/Service/VirtualClassRequest.aspx"));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+
+    // 5) Scanning a SESS page with Adobe Connect recording links confirms the recording host
+    session.recordingQueue()->loadDetectedSessions(QVariantMap{
+        {QStringLiteral("courseName"), QStringLiteral("TestCourse")},
+        {QStringLiteral("portalOrigin"), QStringLiteral("https://sess.shirazu.ac.ir")},
+        {QStringLiteral("sessions"), QVariantList{
+            QVariantMap{
+                {QStringLiteral("title"), QStringLiteral("Lecture 1")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")}
+            }
+        }}
+    });
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    QVERIFY(session.isConfirmedAdobeHost(QStringLiteral("vc2.shirazu.ac.ir")));
+    QVERIFY(!session.isConfirmedAdobeHost(QStringLiteral("sess.shirazu.ac.ir")));
 }
 
 QTEST_MAIN(LiveTests)

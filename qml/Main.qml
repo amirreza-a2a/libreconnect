@@ -46,12 +46,17 @@ ApplicationWindow {
                                                    && !root.anyLibrarySearchFocused
 
     function openArchiveSafely(pathOrUrl) {
+        const target = String(pathOrUrl || "").trim()
+        if (target === "") {
+            return
+        }
         playerView.saveCurrentProgress()
         root.currentTab = 0
         if (root.overlayDrawerMode) {
             settingsStore.libraryPanelVisible = false
         }
-        engine.openZip(pathOrUrl)
+        libraryStore.refresh()
+        engine.openZip(target)
     }
 
     function openExportDialog() {

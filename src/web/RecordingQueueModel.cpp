@@ -220,6 +220,10 @@ void RecordingQueueModel::loadDetectedSessions(const QVariantMap &payload)
     recomputePathsAndDiskStatus();
     endResetModel();
 
+    for (const auto &it : std::as_const(m_items)) {
+        emit detectedRecordingUrl(it.recordingUrl);
+    }
+
     emit metadataChanged();
     emit summaryChanged();
 }
@@ -247,7 +251,7 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
     const QString folderLeaf = m_courseName.isEmpty()
                                    ? QStringLiteral("Recordings")
                                    : LibreConnect::FormatUtils::sanitizeFileComponent(m_courseName, QStringLiteral("Recordings"));
-    m_targetFolder = QDir(m_baseDownloadsDir).filePath(folderLeaf);
+    m_targetFolder = QDir::cleanPath(QDir(m_baseDownloadsDir).filePath(folderLeaf));
 
     const QDir dir(m_targetFolder);
     QSet<QString> usedLowerNames;
@@ -268,7 +272,7 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
         usedLowerNames.insert(candidate.toLower());
 
         it.fileName = candidate;
-        it.filePath = dir.filePath(it.fileName);
+        it.filePath = QDir::cleanPath(dir.filePath(it.fileName));
 
         const QFileInfo fi(it.filePath);
         it.existsOnDisk = fi.exists() && fi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
