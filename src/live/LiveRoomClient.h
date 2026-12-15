@@ -2,6 +2,7 @@
 
 #include "LiveRoomBootstrap.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -25,6 +26,7 @@
 namespace LibreConnect {
 class LiveFlvMuxer;
 class LiveMediaPublisher;
+class LiveSessionRecorder;
 }
 
 class WebSessionManager;
@@ -66,8 +68,25 @@ class LiveRoomClient : public QObject
     Q_PROPERTY(QVariantList videoInputDevices READ videoInputDevices NOTIFY mediaDevicesChanged)
     Q_PROPERTY(QString selectedAudioDeviceId READ selectedAudioDeviceId WRITE setSelectedAudioDeviceId NOTIFY mediaDevicesChanged)
     Q_PROPERTY(QString selectedVideoDeviceId READ selectedVideoDeviceId WRITE setSelectedVideoDeviceId NOTIFY mediaDevicesChanged)
+    Q_PROPERTY(int recordingState READ recordingState NOTIFY recordingStateChanged)
+    Q_PROPERTY(bool isRecording READ isRecording NOTIFY recordingStateChanged)
+    Q_PROPERTY(int recordingDurationSec READ recordingDurationSec NOTIFY recordingTelemetryChanged)
+    Q_PROPERTY(qint64 recordingBytesWritten READ recordingBytesWritten NOTIFY recordingTelemetryChanged)
+    Q_PROPERTY(QString lastRecordedZipPath READ lastRecordedZipPath NOTIFY recordingStateChanged)
+    Q_PROPERTY(QString recordingError READ recordingError NOTIFY recordingStateChanged)
+    Q_PROPERTY(bool autoRecordLiveSessions READ autoRecordLiveSessions WRITE setAutoRecordLiveSessions NOTIFY autoRecordConfigChanged)
+    Q_PROPERTY(QString recordingOutputDir READ recordingOutputDir WRITE setRecordingOutputDir NOTIFY autoRecordConfigChanged)
 
 public:
+    enum RecordingState {
+        RecordingIdle = 0,
+        RecordingActive = 1,
+        RecordingFinalizing = 2,
+        RecordingSaved = 3,
+        RecordingError = 4
+    };
+    Q_ENUM(RecordingState)
+
     explicit LiveRoomClient(QObject *parent = nullptr);
     ~LiveRoomClient() override;
 
@@ -105,6 +124,16 @@ public:
     void setSelectedAudioDeviceId(const QString &deviceId);
     QString selectedVideoDeviceId() const { return m_selectedVideoDeviceId; }
     void setSelectedVideoDeviceId(const QString &deviceId);
+    int recordingState() const { return m_recordingState; }
+    bool isRecording() const { return m_recordingState == RecordingActive; }
+    int recordingDurationSec() const { return m_recordingDurationSec; }
+    qint64 recordingBytesWritten() const;
+    QString lastRecordedZipPath() const { return m_lastRecordedZipPath; }
+    QString recordingError() const { return m_recordingError; }
+    bool autoRecordLiveSessions() const { return m_autoRecordLiveSessions; }
+    void setAutoRecordLiveSessions(bool enabled);
+    QString recordingOutputDir() const { return m_recordingOutputDir; }
+    void setRecordingOutputDir(const QString &dir);
 
     Q_INVOKABLE void connectToRoom(const QString &roomUrl, QObject *webSessionObj);
     Q_INVOKABLE bool connectWithBootstrap(const QVariantMap &bootstrapMap,
@@ -124,6 +153,8 @@ public:
     Q_INVOKABLE void setPublishVideoEnabled(bool enabled);
     Q_INVOKABLE void refreshMediaDevices();
     Q_INVOKABLE void stopPublishing();
+    Q_INVOKABLE bool startRecording(const QString &outputDir = QString());
+    Q_INVOKABLE void stopRecording();
 
     // Unit-test helpers
     void ingestTextMessageForTest(const QString &message) { handleTextMessage(message); }
@@ -152,6 +183,10 @@ signals:
     void publishStateChanged();
     void mediaDevicesChanged();
     void freshBootstrapFromWebViewRequested(const QString &roomUrl);
+    void recordingStateChanged();
+    void recordingTelemetryChanged();
+    void autoRecordConfigChanged();
+    void recordingSaved(const QString &zipPath);
 
 private:
     struct StreamStats
@@ -169,6 +204,9 @@ private:
         QString speakerName;
         LibreConnect::LiveFlvMuxer *muxer = nullptr;
         LibreConnect::LiveFlvMuxer *videoMuxer = nullptr;
+        QByteArray audioInitPayload;
+        QByteArray videoInitPayload;
+        QByteArray lastVideoKeyframePayload;
     };
 
     enum class PublishStreamState
@@ -237,6 +275,7 @@ private:
     void rebuildAttendeesVariant();
     void rebuildStreamsVariant();
     void rebuildMediaUrls();
+    void resetFinishedRecordingState();
 
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_bootstrapReply;
@@ -329,4 +368,15 @@ private:
     qint64 m_testSocketBytesToWrite = -1;
     std::function<void(const QJsonObject &)> m_testOutgoingHook;
     std::function<void(const QByteArray &)> m_testOutgoingBinaryHook;
+
+    LibreConnect::LiveSessionRecorder *m_recorder = nullptr;
+    QTimer m_recordingTimer;
+    QElapsedTimer m_recordingElapsed;
+    int m_recordingState = RecordingIdle;
+    int m_recordingDurationSec = 0;
+    qint64 m_recordingBytesWritten = 0;
+    QString m_lastRecordedZipPath;
+    QString m_recordingError;
+    bool m_autoRecordLiveSessions = false;
+    QString m_recordingOutputDir;
 };

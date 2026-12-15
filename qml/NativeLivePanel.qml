@@ -15,10 +15,13 @@ Rectangle {
     signal connectRequested()
     signal freshBootstrapFromWebViewRequested(string roomUrl)
     signal toastRequested(string message, bool isError)
+    signal recordingSaved(string zipPath)
+    signal openRecordedZipRequested(string zipPath)
 
     property int sidebarTab: 0 // 0 = chat, 1 = attendees
     property bool webcamCollapsed: false
     property bool webcamPipMode: true
+    property bool recordingBannerDismissed: false
     readonly property bool hasWebcamPod: liveClient.liveWebcamUrl !== "" || liveClient.unsupportedWebcamNotice !== ""
     readonly property bool webcamPromoted: root.hasWebcamPod && liveClient.liveVideoUrl === "" && !root.webcamCollapsed
     readonly property bool webcamDocked: root.hasWebcamPod && !root.webcamPipMode && liveClient.liveVideoUrl !== "" && !root.webcamCollapsed
@@ -35,6 +38,22 @@ Rectangle {
         if (b < 1024) return b + " B"
         if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB"
         return (b / (1024 * 1024)).toFixed(2) + " MB"
+    }
+
+    function formatRecordingDuration(sec) {
+        const total = Math.max(0, Math.floor(sec || 0))
+        const h = Math.floor(total / 3600)
+        const m = Math.floor((total % 3600) / 60)
+        const s = total % 60
+        const pad = (n) => n < 10 ? "0" + n : "" + n
+        const raw = h > 0 ? (pad(h) + ":" + pad(m) + ":" + pad(s)) : (pad(m) + ":" + pad(s))
+        return "\u2066" + raw + "\u2069"
+    }
+
+    function recordingFileNameOnly(pathStr) {
+        const clean = String(pathStr || "").replace(/\\/g, "/")
+        const idx = clean.lastIndexOf("/")
+        return idx >= 0 ? clean.slice(idx + 1) : clean
     }
 
     function roleLabel(role) {
@@ -99,8 +118,14 @@ Rectangle {
 
     LiveRoomClient {
         id: liveClient
+        autoRecordLiveSessions: root.appSettings ? root.appSettings.autoRecordLiveSessions : false
+        recordingOutputDir: root.webSession ? root.webSession.downloadsDir : ""
 
         onFreshBootstrapFromWebViewRequested: (roomUrl) => root.freshBootstrapFromWebViewRequested(roomUrl)
+
+        onRecordingStateChanged: root.recordingBannerDismissed = false
+
+        onRecordingSaved: (zipPath) => root.recordingSaved(zipPath)
 
         onLiveMediaUrlsChanged: {
             liveMpv.loadLiveVideo(liveClient.liveVideoUrl)
@@ -151,6 +176,130 @@ Rectangle {
                         font.pixelSize: 11
                         elide: Text.ElideRight
                         Layout.fillWidth: true
+                    }
+                }
+
+                // Recording Status Light (چراغ وضعیت ضبط)
+                Rectangle {
+                    id: recStatusPill
+                    radius: 8
+                    implicitWidth: recStatusRow.implicitWidth + 16
+                    implicitHeight: 30
+                    color: {
+                        if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#2a1215"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#271b08"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#052e16"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#3f1419"
+                        return "#161b26"
+                    }
+                    border.width: 1
+                    border.color: {
+                        if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#15803d"
+                        if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#dc2626"
+                        return "#243045"
+                    }
+
+                    RowLayout {
+                        id: recStatusRow
+                        anchors.centerIn: parent
+                        spacing: 7
+
+                        Rectangle {
+                            id: recLightDot
+                            Layout.preferredWidth: 9
+                            Layout.preferredHeight: 9
+                            radius: 5
+                            color: {
+                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#ef4444"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#f59e0b"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#22c55e"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#ef4444"
+                                return "#64748b"
+                            }
+                            opacity: 1.0
+
+                            onVisibleChanged: if (!visible || !liveClient.isRecording) recLightDot.opacity = 1.0
+
+                            Connections {
+                                target: liveClient
+                                function onRecordingStateChanged() {
+                                    if (!liveClient.isRecording) {
+                                        recLightDot.opacity = 1.0
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                running: recLightDot.visible && liveClient.isRecording
+                                loops: Animation.Infinite
+                                onStopped: recLightDot.opacity = 1.0
+
+                                OpacityAnimator {
+                                    target: recLightDot
+                                    from: 1.0
+                                    to: 0.28
+                                    duration: 750
+                                    easing.type: Easing.InOutSine
+                                }
+                                OpacityAnimator {
+                                    target: recLightDot
+                                    from: 0.28
+                                    to: 1.0
+                                    duration: 750
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
+                        }
+
+                        Label {
+                            font.pixelSize: 11
+                            color: {
+                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) return "#fecaca"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) return "#fde68a"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) return "#86efac"
+                                if (liveClient.recordingState === LiveRoomClient.RecordingError) return "#fca5a5"
+                                return "#94a3b8"
+                            }
+                            text: {
+                                if (liveClient.recordingState === LiveRoomClient.RecordingActive) {
+                                    return qsTr("در حال ضبط · %1 · %2")
+                                        .arg(root.formatRecordingDuration(liveClient.recordingDurationSec))
+                                        .arg(root.formatBytes(liveClient.recordingBytesWritten))
+                                }
+                                if (liveClient.recordingState === LiveRoomClient.RecordingFinalizing) {
+                                    return qsTr("در حال ذخیره...")
+                                }
+                                if (liveClient.recordingState === LiveRoomClient.RecordingSaved) {
+                                    return qsTr("در کتابخانه ذخیره شد")
+                                }
+                                if (liveClient.recordingState === LiveRoomClient.RecordingError) {
+                                    return liveClient.recordingError !== ""
+                                        ? liveClient.recordingError
+                                        : qsTr("خطا در ضبط کلاس")
+                                }
+                                return qsTr("آماده ضبط")
+                            }
+                        }
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    danger: liveClient.isRecording
+                    enabled: liveClient.connected && liveClient.recordingState !== LiveRoomClient.RecordingFinalizing
+                    text: liveClient.isRecording ? qsTr("توقف ضبط") : qsTr("ضبط کلاس")
+                    ToolTip.visible: hovered
+                    ToolTip.text: liveClient.isRecording
+                                  ? qsTr("توقف ضبط و ذخیرهٔ بستهٔ آفلاین ‎.zip در کتابخانه")
+                                  : qsTr("شروع ضبط مستقیم کلاس در قالب ‎.zip آفلاین")
+                    onClicked: {
+                        if (liveClient.isRecording) {
+                            liveClient.stopRecording()
+                        } else {
+                            liveClient.startRecording()
+                        }
                     }
                 }
 
@@ -216,6 +365,72 @@ Rectangle {
                 text: !liveClient.webSocketsSupported
                       ? qsTr("ماژول Qt6::WebSockets هنگام کامپایل نصب نبوده است. برای فعال‌سازی حالت نیتیو، بستهٔ qt6-websockets-dev را نصب کرده و برنامه را دوباره بیلد کنید.")
                       : (liveClient.lastError !== "" ? liveClient.lastError : liveClient.publishError)
+            }
+        }
+
+        // Recording Saved / Error non-intrusive banner
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(42, recBannerRow.implicitHeight + 12)
+            visible: !root.recordingBannerDismissed
+                     && (liveClient.recordingState === LiveRoomClient.RecordingSaved
+                         || liveClient.recordingState === LiveRoomClient.RecordingError)
+            color: liveClient.recordingState === LiveRoomClient.RecordingSaved ? "#052e16" : "#3f1419"
+
+            RowLayout {
+                id: recBannerRow
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                spacing: 10
+
+                Rectangle {
+                    Layout.preferredWidth: 8
+                    Layout.preferredHeight: 8
+                    radius: 4
+                    color: liveClient.recordingState === LiveRoomClient.RecordingSaved ? "#22c55e" : "#ef4444"
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: 12
+                    color: liveClient.recordingState === LiveRoomClient.RecordingSaved ? "#bbf7d0" : "#fecaca"
+                    text: liveClient.recordingState === LiveRoomClient.RecordingSaved
+                          ? qsTr("در کتابخانه ذخیره شد: \u2066%1\u2069")
+                                .arg(root.recordingFileNameOnly(liveClient.lastRecordedZipPath))
+                          : (liveClient.recordingError !== ""
+                             ? liveClient.recordingError
+                             : qsTr("ذخیره‌سازی ضبط کلاس با خطا مواجه شد."))
+                }
+
+                AppButton {
+                    compact: true
+                    primary: true
+                    visible: liveClient.recordingState === LiveRoomClient.RecordingSaved
+                             && liveClient.lastRecordedZipPath !== ""
+                    text: qsTr("پخش در پخش‌کننده")
+                    onClicked: {
+                        const zipPath = liveClient.lastRecordedZipPath
+                        root.recordingBannerDismissed = true
+                        root.disconnectRoom()
+                        root.openRecordedZipRequested(zipPath)
+                    }
+                }
+
+                AppButton {
+                    compact: true
+                    text: "✕"
+                    onClicked: root.recordingBannerDismissed = true
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: liveClient.recordingState === LiveRoomClient.RecordingSaved ? "#15803d" : "#7f1d1d"
             }
         }
 

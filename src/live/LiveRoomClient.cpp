@@ -3,10 +3,12 @@
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveMediaPublisher.h"
+#include "LiveSessionRecorder.h"
 #include "WebSessionManager.h"
 
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,6 +17,7 @@
 #include <QNetworkRequest>
 #include <QPair>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTime>
 #include <QUrl>
 
@@ -440,6 +443,16 @@ LiveRoomClient::LiveRoomClient(QObject *parent)
         }
     });
 
+    m_recordingTimer.setInterval(1000);
+    connect(&m_recordingTimer, &QTimer::timeout, this, [this]() {
+        if (m_recordingState != RecordingActive || !m_recorder) {
+            return;
+        }
+        m_recordingDurationSec = static_cast<int>(m_recordingElapsed.elapsed() / 1000);
+        m_recordingBytesWritten = m_recorder->bytesWritten();
+        emit recordingTelemetryChanged();
+    });
+
     m_mediaPublisher = new LibreConnect::LiveMediaPublisher(this);
     connect(m_mediaPublisher, &LibreConnect::LiveMediaPublisher::audioTagReady,
             this, &LiveRoomClient::onPublisherAudioTag);
@@ -487,6 +500,13 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
     ++m_connectAttemptId;
     m_telemetryTimer.stop();
     m_telemetryDirty = false;
+
+    if (emitSignals) {
+        stopRecording();
+    } else if (m_recorder) {
+        m_recordingTimer.stop();
+        m_recorder->finalizeSyncOnShutdown();
+    }
 
     // Unpublish & send closeStream/deleteStream while socket is still open
     teardownPublishNetStream(true);
@@ -597,6 +617,7 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
 void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionObj)
 {
     disconnectInternal(true, true);
+    resetFinishedRecordingState();
 
 #ifndef LIBRECONNECT_HAS_WEBSOCKETS
     Q_UNUSED(roomUrl);
@@ -838,6 +859,7 @@ bool LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap,
     }
 
     disconnectInternal(true, true);
+    resetFinishedRecordingState();
     m_usedCapturedBootstrap = true;
     m_didFreshFallback = false;
     m_didWebViewFetchFallback = false;
@@ -891,6 +913,7 @@ bool LiveRoomClient::connectWithBootstrapHtml(const QString &htmlBody,
         LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(htmlBody, originUrl, host, cleanFinal);
 
     disconnectInternal(false, false);
+    resetFinishedRecordingState();
     m_didFreshFallback = true;
     m_didWebViewFetchFallback = true;
 
@@ -989,6 +1012,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
 
     connect(m_socket, &QWebSocket::disconnected, this, [this]() {
         m_telemetryTimer.stop();
+        stopRecording();
         teardownPublishNetStream(false);
         m_connecting = false;
         m_connected = false;
@@ -1011,6 +1035,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
                 if (!m_socket) {
                     return;
                 }
+                stopRecording();
                 teardownPublishNetStream(false);
                 m_connecting = false;
                 m_connected = false;
@@ -1349,6 +1374,9 @@ void LiveRoomClient::unsubscribeStream(const QString &streamNameOrKey)
     }
 
     StreamStats removed = m_streamsByNsId.take(targetNsId);
+    if (m_recorder && m_recordingState == RecordingActive) {
+        m_recorder->closeStream(targetNsId);
+    }
     m_videoChunkBuffers.remove(targetNsId);
     m_pendingPlayByNsId.remove(targetNsId);
     m_subscribedStreamNames.remove(removed.streamName);
@@ -1452,6 +1480,14 @@ void LiveRoomClient::appendChatMessage(const QString &sender,
     m_liveChatMessages.append(msg);
     while (m_liveChatMessages.size() > kMaxLiveChatHistory) {
         m_liveChatMessages.removeFirst();
+    }
+    if (m_recorder && m_recordingState == RecordingActive) {
+        m_recorder->pushChatMessage(sender.isEmpty() ? tr("کاربر") : sender,
+                                    cleanText,
+                                    fromPid,
+                                    color,
+                                    whenMs,
+                                    hasWhen);
     }
     emit chatChanged();
 }
@@ -1821,6 +1857,9 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
             }
             if (!rName.isEmpty() && rName != m_roomName) {
                 m_roomName = rName;
+                if (m_recorder && m_recordingState == RecordingActive) {
+                    m_recorder->setRoomName(m_roomName);
+                }
                 roomInfoUpdated = true;
             }
         }
@@ -2193,6 +2232,12 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             recomputePublishRights();
             emit stateChanged();
             emit roomInfoChanged();
+            resetFinishedRecordingState();
+            if (m_autoRecordLiveSessions
+                && m_recordingState != RecordingActive
+                && m_recordingState != RecordingFinalizing) {
+                startRecording();
+            }
             subscribeCoreSharedObjects();
         } else {
             if (tryFallbackFreshBootstrap()) {
@@ -2372,6 +2417,14 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                     audioPayload = audioPayload.mid(2);
                 }
                 if (it->muxer && isValidFlvAudioPayload(audioPayload)) {
+                    if (audioPayload.size() >= 2
+                        && (static_cast<quint8>(audioPayload.at(0)) & 0xF0U) == 0xA0U
+                        && static_cast<quint8>(audioPayload.at(1)) == 0x00U) {
+                        it->audioInitPayload = audioPayload;
+                    }
+                    if (m_recorder && m_recordingState == RecordingActive) {
+                        m_recorder->pushAudioTag(frame.nsId, frame.timestampMs, audioPayload, it->audioInitPayload);
+                    }
                     it->muxer->pushMediaTag(0x08, frame.timestampMs, audioPayload);
                     if (!it->hasAudioMedia || !it->hasMedia) {
                         it->hasAudioMedia = true;
@@ -2419,6 +2472,22 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                             } else if (!isScreenshare && !m_unsupportedWebcamNotice.isEmpty()) {
                                 m_unsupportedWebcamNotice.clear();
                                 emit liveMediaUrlsChanged();
+                            }
+                            if (isScreenshare) {
+                                if (reassembled.size() >= 2
+                                    && (static_cast<quint8>(reassembled.at(0)) & 0x0FU) == 0x07U
+                                    && static_cast<quint8>(reassembled.at(1)) == 0x00U) {
+                                    it->videoInitPayload = reassembled;
+                                } else if ((static_cast<quint8>(reassembled.at(0)) & 0xF0U) == 0x10U) {
+                                    it->lastVideoKeyframePayload = reassembled;
+                                }
+                                if (m_recorder && m_recordingState == RecordingActive) {
+                                    m_recorder->pushVideoTag(frame.nsId,
+                                                             frame.timestampMs,
+                                                             reassembled,
+                                                             it->videoInitPayload,
+                                                             it->lastVideoKeyframePayload);
+                                }
                             }
                             if (it->muxer) {
                                 it->muxer->pushMediaTag(0x09, frame.timestampMs, reassembled);
@@ -3188,4 +3257,130 @@ void LiveRoomClient::onPublisherVideoTag(quint32 timestampMs, const QByteArray &
             sendBinaryFrame(frame);
         }
     }
+}
+
+void LiveRoomClient::setAutoRecordLiveSessions(bool enabled)
+{
+    if (m_autoRecordLiveSessions == enabled) {
+        return;
+    }
+    m_autoRecordLiveSessions = enabled;
+    emit autoRecordConfigChanged();
+}
+
+void LiveRoomClient::setRecordingOutputDir(const QString &dir)
+{
+    const QString clean = QDir::cleanPath(dir.trimmed());
+    if (m_recordingOutputDir == clean) {
+        return;
+    }
+    m_recordingOutputDir = clean;
+    emit autoRecordConfigChanged();
+}
+
+qint64 LiveRoomClient::recordingBytesWritten() const
+{
+    if (m_recordingState == RecordingActive && m_recorder) {
+        return m_recorder->bytesWritten();
+    }
+    return m_recordingBytesWritten;
+}
+
+void LiveRoomClient::resetFinishedRecordingState()
+{
+    if (m_recordingState == RecordingSaved || m_recordingState == RecordingError) {
+        m_recordingState = RecordingIdle;
+        m_recordingError.clear();
+        m_lastRecordedZipPath.clear();
+        m_recordingDurationSec = 0;
+        m_recordingBytesWritten = 0;
+        emit recordingStateChanged();
+        emit recordingTelemetryChanged();
+    }
+}
+
+bool LiveRoomClient::startRecording(const QString &outputDir)
+{
+    if (!m_connected) {
+        return false;
+    }
+    if (m_recordingState == RecordingActive || m_recordingState == RecordingFinalizing) {
+        return m_recordingState == RecordingActive;
+    }
+
+    QString targetDir = QDir::cleanPath(outputDir.trimmed());
+    if (targetDir.isEmpty()) {
+        targetDir = m_recordingOutputDir;
+    }
+    if (targetDir.isEmpty()) {
+        const QString dlBase = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        targetDir = QDir(dlBase.isEmpty() ? QDir::homePath() : dlBase).filePath(QStringLiteral("LibreConnect"));
+    }
+
+    if (!m_recorder) {
+        m_recorder = new LibreConnect::LiveSessionRecorder(this);
+        connect(m_recorder, &LibreConnect::LiveSessionRecorder::finishedSaved,
+                this, [this](const QString &zipPath) {
+                    m_recordingTimer.stop();
+                    m_lastRecordedZipPath = zipPath;
+                    m_recordingError.clear();
+                    m_recordingState = RecordingSaved;
+                    emit recordingStateChanged();
+                    emit recordingSaved(zipPath);
+                });
+        connect(m_recorder, &LibreConnect::LiveSessionRecorder::finishedEmpty,
+                this, [this]() {
+                    m_recordingTimer.stop();
+                    m_recordingDurationSec = 0;
+                    m_recordingBytesWritten = 0;
+                    m_recordingError.clear();
+                    m_recordingState = RecordingIdle;
+                    emit recordingTelemetryChanged();
+                    emit recordingStateChanged();
+                });
+        connect(m_recorder, &LibreConnect::LiveSessionRecorder::finishedError,
+                this, [this](const QString &err) {
+                    m_recordingTimer.stop();
+                    m_recordingError = err;
+                    m_recordingState = RecordingError;
+                    emit recordingStateChanged();
+                });
+    }
+
+    const QString effectiveRoom = !m_roomName.trimmed().isEmpty() ? m_roomName.trimmed() : m_serverHost;
+    QString errMsg;
+    if (!m_recorder->start(targetDir, effectiveRoom, &errMsg)) {
+        m_recordingError = errMsg.isEmpty() ? tr("شروع ضبط کلاس ناموفق بود.") : errMsg;
+        m_recordingState = RecordingError;
+        emit recordingStateChanged();
+        return false;
+    }
+
+    m_recordingError.clear();
+    m_lastRecordedZipPath.clear();
+    m_recordingDurationSec = 0;
+    m_recordingBytesWritten = 0;
+    m_recordingElapsed.restart();
+    m_recordingState = RecordingActive;
+    m_recordingTimer.start();
+
+    emit recordingTelemetryChanged();
+    emit recordingStateChanged();
+    return true;
+}
+
+void LiveRoomClient::stopRecording()
+{
+    if (m_recordingState != RecordingActive || !m_recorder) {
+        return;
+    }
+
+    m_recordingTimer.stop();
+    m_recordingDurationSec = static_cast<int>(m_recordingElapsed.elapsed() / 1000);
+    m_recordingBytesWritten = m_recorder->bytesWritten();
+    m_recordingState = RecordingFinalizing;
+    emit recordingTelemetryChanged();
+    emit recordingStateChanged();
+
+    m_recorder->stopAsync();
 }

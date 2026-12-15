@@ -22,6 +22,7 @@ class AppSettings : public QObject
     Q_PROPERTY(int settingsVersion READ settingsVersion CONSTANT)
     Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
     Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
+    Q_PROPERTY(bool autoRecordLiveSessions READ autoRecordLiveSessions WRITE setAutoRecordLiveSessions NOTIFY autoRecordLiveSessionsChanged)
 
 public:
     enum VoiceEnhanceMode {
@@ -70,6 +71,9 @@ public:
 
     int rememberedPdfCount() const { return m_rememberedPdfCount; }
 
+    bool autoRecordLiveSessions() const { return m_autoRecordLiveSessions; }
+    void setAutoRecordLiveSessions(bool enabled);
+
     Q_INVOKABLE void refreshRememberedPdfCount();
     Q_INVOKABLE void clearRememberedPdfs();
     Q_INVOKABLE void resetToDefaults();
@@ -95,6 +99,7 @@ signals:
     void promptMissingPdfChanged();
     void rememberedPdfCountChanged();
     void resumePositionsChanged();
+    void autoRecordLiveSessionsChanged();
 
 private:
     static void saveBookmarksList(const QString &key, const QVariantList &list);
@@ -109,4 +114,5 @@ private:
     bool m_deepFilterEnabled = false;
     bool m_promptMissingPdf = true;
     int m_rememberedPdfCount = 0;
+    bool m_autoRecordLiveSessions = false;
 };

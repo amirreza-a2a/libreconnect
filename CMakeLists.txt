@@ -324,6 +324,10 @@ qt_add_qml_module(libreconnect
 
         src/live/LiveRoomClient.cpp
 
+        src/live/LiveSessionRecorder.h
+
+        src/live/LiveSessionRecorder.cpp
+
         src/export/SrtSubtitleWriter.h
 
         src/export/SrtSubtitleWriter.cpp
@@ -538,6 +542,18 @@ if(Qt6Test_FOUND)
 
         src/live/LiveRoomClient.cpp
 
+        src/live/LiveSessionRecorder.h
+
+        src/live/LiveSessionRecorder.cpp
+
+        src/player/ChatModel.cpp
+
+        src/player/WhiteboardEngine.cpp
+
+        src/player/WhiteboardRenderer.cpp
+
+        src/player/TimelineEngine.cpp
+
     )
 
     target_include_directories(libreconnect_live_tests
@@ -589,6 +605,14 @@ if(Qt6Test_FOUND)
         target_link_libraries(libreconnect_live_tests PRIVATE Qt6::WebSockets)
 
         target_compile_definitions(libreconnect_live_tests PRIVATE LIBRECONNECT_HAS_WEBSOCKETS=1)
+
+    endif()
+
+    if(Qt6Pdf_FOUND)
+
+        target_link_libraries(libreconnect_live_tests PRIVATE Qt6::Pdf)
+
+        target_compile_definitions(libreconnect_live_tests PRIVATE LIBRECONNECT_HAS_QTPDF=1)
 
     endif()
 

@@ -780,7 +780,19 @@ Rectangle {
                         }
                     }
 
-                    // 3. Privacy & Storage
+                    // 3. Live Class Recording
+                    SectionCard {
+                        heading: qsTr("کلاس آنلاین و ضبط خودکار")
+
+                        ToggleRow {
+                            title: qsTr("ضبط خودکار کلاس‌های آنلاین (نمای نیتیو)")
+                            subtitle: qsTr("جلسات زنده به‌صورت مستقیم و بدون رمزگذاری مجدد در قالب بستهٔ آفلاین ‎.zip (با پشتیبانی از حذف نویز و چت) در پوشهٔ دانلودهای کتابخانه ذخیره می‌شوند.")
+                            checked: root.appSettings.autoRecordLiveSessions
+                            onToggled: (v) => root.appSettings.autoRecordLiveSessions = v
+                        }
+                    }
+
+                    // 4. Privacy & Storage
                     SectionCard {
                         heading: qsTr("حریم خصوصی و حافظهٔ برنامه")
 

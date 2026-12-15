@@ -65,6 +65,11 @@ public:
 
     Q_INVOKABLE void openZip(const QString &zipPathOrUrl);
 
+    static bool extractZip(const QString &zipPath, const QString &destDir, QString &errorOut);
+    static QDateTime parseStartTimeFromXml(const QString &xmlPath);
+    static double probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
+    static QVector<LibreConnect::ChatEntry> parseChatXml(const QString &xmlPath, const QDateTime &t0);
+
 signals:
     void loadingChanged();
     void loadedChanged();
@@ -73,10 +78,6 @@ signals:
     void timelineReady();
 
 private:
-    static bool extractZip(const QString &zipPath, const QString &destDir, QString &errorOut);
-    static QDateTime parseStartTimeFromXml(const QString &xmlPath);
-    static double probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
-    static QVector<LibreConnect::ChatEntry> parseChatXml(const QString &xmlPath, const QDateTime &t0);
     static QVariantList buildMarkers(const QVector<LibreConnect::MediaSegment> &segments, double totalDuration);
 
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);

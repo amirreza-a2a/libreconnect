@@ -39,6 +39,8 @@
 #include "LiveMediaPublisher.h"
 #include "LiveRoomBootstrap.h"
 #include "LiveRoomClient.h"
+#include "LiveSessionRecorder.h"
+#include "TimelineEngine.h"
 #include "WebSessionManager.h"
 
 namespace {
@@ -94,6 +96,8 @@ private slots:
     void testPublishRightsDetectionFromSoSync();
     void testOutboundPublishProtocolAndSelfEchoGuard();
     void testWebViewBootstrapFallbackAndHtmlConnect();
+    void testAppSettingsAutoRecordLiveSessions();
+    void testLiveSessionRecorderRoundTrip();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -2969,6 +2973,327 @@ void LiveTests::testWebViewBootstrapFallbackAndHtmlConnect()
     QVERIFY(httpClient.connecting());
     QVERIFY(!seenHttpReqs.isEmpty());
     QVERIFY(seenHttpReqs.at(0).contains(QStringLiteral("BREEZESESSION=http_only_local_tok")));
+}
+
+void LiveTests::testAppSettingsAutoRecordLiveSessions()
+{
+    QVERIFY(QStandardPaths::isTestModeEnabled());
+
+    QTemporaryDir cfgDir;
+    QVERIFY(cfgDir.isValid());
+    const QString prevOrg = QCoreApplication::organizationName();
+    const QString prevApp = QCoreApplication::applicationName();
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfgDir.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfgDir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("AutoRecordSettingsTest"));
+    auto restore = qScopeGuard([this, prevOrg, prevApp]() {
+        {
+            QSettings cleanup;
+            cleanup.clear();
+            cleanup.sync();
+        }
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_testConfigDir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_testConfigDir.path());
+        QCoreApplication::setOrganizationName(prevOrg);
+        QCoreApplication::setApplicationName(prevApp);
+    });
+
+    {
+        QSettings s;
+        s.clear();
+        s.sync();
+    }
+
+    AppSettings settings;
+    QCOMPARE(settings.autoRecordLiveSessions(), false);
+
+    QSignalSpy spy(&settings, &AppSettings::autoRecordLiveSessionsChanged);
+    settings.setAutoRecordLiveSessions(true);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(settings.autoRecordLiveSessions(), true);
+    QCOMPARE(QSettings().value(QStringLiteral("live/autoRecordSessions")).toBool(), true);
+
+    AppSettings reloaded;
+    QCOMPARE(reloaded.autoRecordLiveSessions(), true);
+
+    reloaded.resetToDefaults();
+    QCOMPARE(reloaded.autoRecordLiveSessions(), false);
+    QCOMPARE(QSettings().value(QStringLiteral("live/autoRecordSessions")).toBool(), false);
+}
+
+void LiveTests::testLiveSessionRecorderRoundTrip()
+{
+    auto buildWsFrame = [](std::uint8_t frameType, quint32 ts, const QByteArray &nsId, const QByteArray &payload) {
+        QByteArray out;
+        out.append(static_cast<char>(frameType));
+        out.append(static_cast<char>((ts >> 24) & 0xFF));
+        out.append(static_cast<char>((ts >> 16) & 0xFF));
+        out.append(static_cast<char>((ts >> 8) & 0xFF));
+        out.append(static_cast<char>(ts & 0xFF));
+        const quint32 idLen = static_cast<quint32>(nsId.size());
+        out.append(static_cast<char>((idLen >> 24) & 0xFF));
+        out.append(static_cast<char>((idLen >> 16) & 0xFF));
+        out.append(static_cast<char>((idLen >> 8) & 0xFF));
+        out.append(static_cast<char>(idLen & 0xFF));
+        out.append(nsId);
+        out.append(payload);
+        return out;
+    };
+
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    // 1) Empty recording guard: starting and stopping with 0 media bytes must NOT create a .zip or leave staging
+    {
+        LiveRoomClient emptyClient;
+        emptyClient.setRecordingOutputDir(dlDir.path());
+        const QJsonObject loginOk{
+            {QStringLiteral("type"), QStringLiteral("NCSink")},
+            {QStringLiteral("method"), QStringLiteral("onCommand")},
+            {QStringLiteral("command"), QStringLiteral("loginHandler2")},
+            {QStringLiteral("params"), QJsonObject{
+                {QStringLiteral("arg_0"), QJsonObject{
+                    {QStringLiteral("command"), QStringLiteral("accepted")},
+                    {QStringLiteral("userName"), QStringLiteral("Ali")},
+                    {QStringLiteral("role"), QStringLiteral("viewer")},
+                    {QStringLiteral("userID"), 10},
+                    {QStringLiteral("registerMeetingValues"), QJsonObject{
+                        {QStringLiteral("name"), QStringLiteral("EmptyRoom")}
+                    }}
+                }}
+            }}
+        };
+        emptyClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginOk).toJson()));
+        QVERIFY(emptyClient.connected());
+        QCOMPARE(emptyClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingIdle));
+
+        QVERIFY(emptyClient.startRecording());
+        QCOMPARE(emptyClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingActive));
+        QVERIFY(emptyClient.isRecording());
+
+        emptyClient.stopRecording();
+        QCOMPARE(emptyClient.recordingState(), static_cast<int>(LiveRoomClient::RecordingIdle));
+        QVERIFY(emptyClient.lastRecordedZipPath().isEmpty());
+        QVERIFY(QDir(dlDir.path()).entryList({QStringLiteral("*.zip")}, QDir::Files).isEmpty());
+        QVERIFY(QDir(dlDir.path()).entryList({QStringLiteral(".lc_rec_*")}, QDir::Dirs | QDir::Hidden).isEmpty());
+    }
+
+    // 2) Auto-record + audio/screenshare/chat capture + disconnect finalization + TimelineEngine extraction
+    LiveRoomClient client;
+    client.setAutoRecordLiveSessions(true);
+    client.setRecordingOutputDir(dlDir.path());
+
+    const QJsonObject loginAuto{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onCommand")},
+        {QStringLiteral("command"), QStringLiteral("loginHandler2")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("command"), QStringLiteral("accepted")},
+                {QStringLiteral("userName"), QStringLiteral("Ali")},
+                {QStringLiteral("role"), QStringLiteral("viewer")},
+                {QStringLiteral("userID"), 1001},
+                {QStringLiteral("registerMeetingValues"), QJsonObject{
+                    {QStringLiteral("name"), QStringLiteral("کلاس ریاضی: ۱")}
+                }}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginAuto).toJson()));
+    QVERIFY(client.connected());
+    QCOMPARE(client.recordingState(), static_cast<int>(LiveRoomClient::RecordingActive));
+    QVERIFY(client.isRecording());
+
+    const QJsonObject streamSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_0")}},
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/screenshare_10")}}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+
+    // Feed audio tags (Nellymoser 0x62 at ts=1000, ts=2500)
+    const QByteArray nellyFrame1(120, '\x11');
+    QByteArray nellyPayload1 = QByteArrayLiteral("\x62") + nellyFrame1;
+    const QByteArray nellyFrame2(120, '\x22');
+    QByteArray nellyPayload2 = QByteArrayLiteral("\x62") + nellyFrame2;
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 1000, "nsID_0", nellyPayload1));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 2500, "nsID_0", nellyPayload2));
+
+    // Feed screenshare video tags (AVC seq header + keyframe, spanning 1500ms)
+    const QByteArray avcSeqHdr = QByteArrayLiteral("\x17\x00\x00\x00\x00\x01\x42\x00\x1E\xFF\xE1\x00\x04\x67\x42\x00\x1E\x01\x00\x02\x68\xCE");
+    const QByteArray avcKeyframe = QByteArrayLiteral("\x17\x01\x00\x00\x00\x00\x00\x00\x08\x65\x88\x84\x21\xA0\x11\x22\x33") + QByteArray(512, 'V');
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 1000, "nsID_1", QByteArrayLiteral("\x00\x00") + avcSeqHdr));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 2500, "nsID_1", QByteArrayLiteral("\x00\x00") + avcKeyframe));
+
+    // Feed chat messages (including XML special characters and Persian)
+    const QJsonObject chatMsg1{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/2_message")},
+        {QStringLiteral("cmdString"), QStringLiteral("message")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("msgID"), QStringLiteral("rec_c1")},
+                {QStringLiteral("fromName"), QStringLiteral("استاد کرمی")},
+                {QStringLiteral("fromPID"), QStringLiteral("4201")},
+                {QStringLiteral("color"), QStringLiteral("#ff0000")},
+                {QStringLiteral("text"), QStringLiteral("سلام بچه‌ها & خوش آمدید — \"نکته\" < ۳")}
+            }}
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(chatMsg1).toJson()));
+    QVERIFY(client.recordingBytesWritten() > 0);
+
+    // Disconnect while recording -> must finalize cleanly into .zip
+    QSignalSpy savedSpy(&client, &LiveRoomClient::recordingSaved);
+    client.disconnectFromRoom();
+    QVERIFY(!client.connected());
+    QTRY_COMPARE_WITH_TIMEOUT(savedSpy.count(), 1, 5000);
+    QCOMPARE(client.recordingState(), static_cast<int>(LiveRoomClient::RecordingSaved));
+
+    const QString zip1 = savedSpy.at(0).at(0).toString();
+    QCOMPARE(zip1, client.lastRecordedZipPath());
+    QVERIFY(QFileInfo::exists(zip1));
+    QVERIFY(QFileInfo(zip1).fileName().startsWith(QStringLiteral("کلاس ریاضی- ۱_")));
+    QVERIFY(zip1.endsWith(QStringLiteral(".zip")));
+    QVERIFY(QDir(dlDir.path()).entryList({QStringLiteral(".lc_rec_*")}, QDir::Dirs | QDir::Hidden).isEmpty());
+
+    // Extract with TimelineEngine::extractZip and validate all contents
+    QTemporaryDir extractDir;
+    QVERIFY(extractDir.isValid());
+    QString extractErr;
+    QVERIFY2(TimelineEngine::extractZip(zip1, extractDir.path(), extractErr), qPrintable(extractErr));
+
+    const QDir exDir(extractDir.path());
+    QVERIFY(exDir.exists(QStringLiteral("cameraVoip_0.flv")));
+    QVERIFY(exDir.exists(QStringLiteral("cameraVoip_0.xml")));
+    QVERIFY(exDir.exists(QStringLiteral("screenshare_0.flv")));
+    QVERIFY(exDir.exists(QStringLiteral("screenshare_0.xml")));
+    QVERIFY(exDir.exists(QStringLiteral("ftchat_live.xml")));
+
+    const QDateTime audioDt = TimelineEngine::parseStartTimeFromXml(exDir.filePath(QStringLiteral("cameraVoip_0.xml")));
+    const QDateTime videoDt = TimelineEngine::parseStartTimeFromXml(exDir.filePath(QStringLiteral("screenshare_0.xml")));
+    const QDateTime chatDt = TimelineEngine::parseStartTimeFromXml(exDir.filePath(QStringLiteral("ftchat_live.xml")));
+    QVERIFY(audioDt.isValid());
+    QVERIFY(videoDt.isValid());
+    QVERIFY(chatDt.isValid());
+
+    struct ParsedFlvTag {
+        quint8 tagType = 0;
+        quint32 timestampMs = 0;
+        QByteArray payload;
+    };
+    auto readFlvTags = [](const QByteArray &bytes) {
+        QList<ParsedFlvTag> out;
+        LibreConnect::LiveFlvTagReader reader;
+        QObject::connect(&reader, &LibreConnect::LiveFlvTagReader::tagParsed, &reader,
+                         [&out](quint8 tagType, quint32 timestampMs, const QByteArray &payload) {
+                             out.append(ParsedFlvTag{tagType, timestampMs, payload});
+                         });
+        reader.feed(bytes);
+        return out;
+    };
+
+    {
+        QFile fAudio(exDir.filePath(QStringLiteral("cameraVoip_0.flv")));
+        QVERIFY(fAudio.open(QIODevice::ReadOnly));
+        const QByteArray audioBytes = fAudio.readAll();
+        QVERIFY(audioBytes.startsWith(QByteArrayLiteral("FLV\x01\x04\x00\x00\x00\x09\x00\x00\x00\x00")));
+        const auto tags = readFlvTags(audioBytes);
+        QCOMPARE(tags.size(), 2);
+        QCOMPARE(tags.at(0).tagType, static_cast<quint8>(0x08));
+        QCOMPARE(tags.at(0).timestampMs, static_cast<quint32>(0));
+        QCOMPARE(tags.at(0).payload, nellyPayload1);
+        QCOMPARE(tags.at(1).timestampMs, static_cast<quint32>(1500));
+        QCOMPARE(tags.at(1).payload, nellyPayload2);
+    }
+
+    {
+        QFile fVideo(exDir.filePath(QStringLiteral("screenshare_0.flv")));
+        QVERIFY(fVideo.open(QIODevice::ReadOnly));
+        const QByteArray videoBytes = fVideo.readAll();
+        QVERIFY(videoBytes.startsWith(QByteArrayLiteral("FLV\x01\x01\x00\x00\x00\x09\x00\x00\x00\x00")));
+        const auto tags = readFlvTags(videoBytes);
+        QCOMPARE(tags.size(), 2);
+        QCOMPARE(tags.at(0).tagType, static_cast<quint8>(0x09));
+        QCOMPARE(tags.at(0).timestampMs, static_cast<quint32>(0));
+        QCOMPARE(tags.at(0).payload, avcSeqHdr);
+        QCOMPARE(tags.at(1).timestampMs, static_cast<quint32>(1500));
+        QCOMPARE(tags.at(1).payload, avcKeyframe);
+    }
+
+    const QVector<LibreConnect::ChatEntry> parsedChats =
+        TimelineEngine::parseChatXml(exDir.filePath(QStringLiteral("ftchat_live.xml")), chatDt);
+    QCOMPARE(parsedChats.size(), 1);
+    QCOMPARE(parsedChats.at(0).sender, QStringLiteral("استاد کرمی"));
+    QCOMPARE(parsedChats.at(0).text, QStringLiteral("سلام بچه‌ها & خوش آمدید — \"نکته\" < ۳"));
+    QCOMPARE(parsedChats.at(0).color, QStringLiteral("#ff0000"));
+    QVERIFY(parsedChats.at(0).recordingTimeSec >= 0.0);
+
+    if (!QStandardPaths::findExecutable(QStringLiteral("ffprobe")).isEmpty()) {
+        bool hasAudio = false;
+        bool hasVideo = false;
+        const double audioDur = TimelineEngine::probeDuration(
+            exDir.filePath(QStringLiteral("cameraVoip_0.flv")), hasAudio, hasVideo);
+        QVERIFY(hasAudio);
+        QVERIFY(!hasVideo);
+        QVERIFY(audioDur > 0.5);
+    }
+
+    // 3) Filename deduplication + mid-stream manual recording (prepends cached AAC/AVC init headers)
+    client.setAutoRecordLiveSessions(false);
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(loginAuto).toJson()));
+    QCOMPARE(client.recordingState(), static_cast<int>(LiveRoomClient::RecordingIdle));
+
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+    const QByteArray aacSeqHdr = QByteArrayLiteral("\xAF\x00\x12\x10");
+    const QByteArray aacRaw = QByteArrayLiteral("\xAF\x01\xDE\xAD\xBE\xEF") + QByteArray(128, 'A');
+    const QByteArray avcPFrame = QByteArrayLiteral("\x27\x01\x00\x00\x21\x41\x9A") + QByteArray(512, 'P');
+
+    // Init tags arrive BEFORE manual recording starts
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 100, "nsID_0", aacSeqHdr));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 100, "nsID_1", QByteArrayLiteral("\x00\x00") + avcSeqHdr));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 200, "nsID_1", QByteArrayLiteral("\x00\x00") + avcKeyframe));
+
+    QVERIFY(client.startRecording());
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 5000, "nsID_0", aacRaw));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 5000, "nsID_1", QByteArrayLiteral("\x00\x00") + avcPFrame));
+
+    QSignalSpy savedSpy2(&client, &LiveRoomClient::recordingSaved);
+    client.stopRecording();
+    QTRY_COMPARE_WITH_TIMEOUT(savedSpy2.count(), 1, 5000);
+    const QString zip2 = savedSpy2.at(0).at(0).toString();
+    QVERIFY(zip2 != zip1);
+    QVERIFY(QFileInfo::exists(zip2));
+
+    QTemporaryDir extractDir2;
+    QVERIFY(extractDir2.isValid());
+    QVERIFY2(TimelineEngine::extractZip(zip2, extractDir2.path(), extractErr), qPrintable(extractErr));
+    {
+        QFile fAudio2(QDir(extractDir2.path()).filePath(QStringLiteral("cameraVoip_0.flv")));
+        QVERIFY(fAudio2.open(QIODevice::ReadOnly));
+        const auto tags = readFlvTags(fAudio2.readAll());
+        QCOMPARE(tags.size(), 2);
+        QCOMPARE(tags.at(0).payload, aacSeqHdr);
+        QCOMPARE(tags.at(1).payload, aacRaw);
+    }
+    {
+        QFile fVideo2(QDir(extractDir2.path()).filePath(QStringLiteral("screenshare_0.flv")));
+        QVERIFY(fVideo2.open(QIODevice::ReadOnly));
+        const auto tags = readFlvTags(fVideo2.readAll());
+        QCOMPARE(tags.size(), 3);
+        QCOMPARE(tags.at(0).payload, avcSeqHdr);
+        QCOMPARE(tags.at(1).payload, avcKeyframe);
+        QCOMPARE(tags.at(2).payload, avcPFrame);
+    }
+
+    LibraryModel lib;
+    lib.setDownloadsDir(dlDir.path());
+    lib.refresh();
+    QCOMPARE(lib.totalCount(), 2);
 }
 
 QTEST_MAIN(LiveTests)

@@ -39,6 +39,7 @@ AppSettings::AppSettings(QObject *parent)
     }
     m_deepFilterEnabled = s.value(QStringLiteral("audio/deepFilterEnabled"), false).toBool();
     m_promptMissingPdf = s.value(QStringLiteral("privacy/promptMissingPdf"), true).toBool();
+    m_autoRecordLiveSessions = s.value(QStringLiteral("live/autoRecordSessions"), false).toBool();
     refreshRememberedPdfCount();
 }
 
@@ -196,6 +197,18 @@ void AppSettings::setPromptMissingPdf(bool prompt)
     emit promptMissingPdfChanged();
 }
 
+void AppSettings::setAutoRecordLiveSessions(bool enabled)
+{
+    if (m_autoRecordLiveSessions == enabled) {
+        return;
+    }
+    m_autoRecordLiveSessions = enabled;
+    QSettings s;
+    s.setValue(QStringLiteral("live/autoRecordSessions"), m_autoRecordLiveSessions);
+    s.sync();
+    emit autoRecordLiveSessionsChanged();
+}
+
 void AppSettings::refreshRememberedPdfCount()
 {
     QSettings s;
@@ -228,6 +241,7 @@ void AppSettings::resetToDefaults()
     const bool boostBoolChanged = (m_defaultVoiceEnhanceMode > VoiceOff);
     const bool deepFilterChanged = (m_deepFilterEnabled != false);
     const bool promptChanged = (m_promptMissingPdf != true);
+    const bool autoRecordChanged = (m_autoRecordLiveSessions != false);
 
     m_chatPanelVisible = true;
     m_libraryPanelVisible = false;
@@ -238,6 +252,7 @@ void AppSettings::resetToDefaults()
     m_defaultVoiceEnhanceMode = static_cast<int>(VoiceOff);
     m_deepFilterEnabled = false;
     m_promptMissingPdf = true;
+    m_autoRecordLiveSessions = false;
 
     QSettings s;
     s.setValue(QStringLiteral("ui/chatPanelVisible"), m_chatPanelVisible);
@@ -251,6 +266,7 @@ void AppSettings::resetToDefaults()
     s.setValue(QStringLiteral("app/settingsVersion"), kCurrentSettingsVersion);
     s.setValue(QStringLiteral("audio/deepFilterEnabled"), m_deepFilterEnabled);
     s.setValue(QStringLiteral("privacy/promptMissingPdf"), m_promptMissingPdf);
+    s.setValue(QStringLiteral("live/autoRecordSessions"), m_autoRecordLiveSessions);
     s.sync();
 
     if (chatChanged) {
@@ -282,6 +298,9 @@ void AppSettings::resetToDefaults()
     }
     if (promptChanged) {
         emit promptMissingPdfChanged();
+    }
+    if (autoRecordChanged) {
+        emit autoRecordLiveSessionsChanged();
     }
 }
 

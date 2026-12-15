@@ -433,6 +433,11 @@ ApplicationWindow {
                         onExternalUrlConsumed: root.pendingLiveUrl = ""
                         onOpenBatchDialogRequested: root.showBatchDownload = true
                         onToastRequested: (msg, isError) => root.showToast(msg, isError)
+                        onRecordingSaved: (zipPath) => {
+                            libraryStore.refresh()
+                            root.showToast(qsTr("ضبط کلاس در کتابخانه ذخیره شد."), false)
+                        }
+                        onOpenRecordedZipRequested: (zipPath) => root.openArchiveSafely(zipPath)
                     }
                 }
             }

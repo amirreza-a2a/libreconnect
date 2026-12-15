@@ -18,6 +18,8 @@ Item {
     signal openBatchDialogRequested()
     signal externalUrlConsumed()
     signal toastRequested(string message, bool isError)
+    signal recordingSaved(string zipPath)
+    signal openRecordedZipRequested(string zipPath)
 
     property bool componentReady: false
     property bool initializedOnce: false
@@ -1307,6 +1309,8 @@ Item {
                 onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
                 onFreshBootstrapFromWebViewRequested: (roomUrl) => root.fetchFreshBootstrapInWebView(roomUrl)
                 onToastRequested: (message, isError) => root.toastRequested(message, isError)
+                onRecordingSaved: (zipPath) => root.recordingSaved(zipPath)
+                onOpenRecordedZipRequested: (zipPath) => root.openRecordedZipRequested(zipPath)
             }
         }
     }
