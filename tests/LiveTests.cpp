@@ -3,6 +3,7 @@
 #include <QAbstractSocket>
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
@@ -83,6 +84,8 @@ private slots:
     void testBatchDownloadPlayButtonAndQueuePaths();
     void testPortalUrlsDoNotOverwriteAdobeServerUrl();
     void testOnResponderChatHistorySortingAndDedup();
+    void testCameraVoipVideoDemuxAlongsideScreenshare();
+    void testCameraVoipWebcamStopAndUnsubscribe();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -1875,6 +1878,254 @@ void LiveTests::testOnResponderChatHistorySortingAndDedup()
     QCOMPARE(client.liveChatMessages().size(), 7);
     QCOMPARE(client.liveChatMessages().at(5).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Earlier"));
     QCOMPARE(client.liveChatMessages().at(6).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("Later"));
+}
+
+void LiveTests::testCameraVoipVideoDemuxAlongsideScreenshare()
+{
+    auto buildWsFrame = [](std::uint8_t frameType, quint32 ts, const QByteArray &nsId, const QByteArray &payload) {
+        QByteArray out;
+        out.append(static_cast<char>(frameType));
+        out.append(static_cast<char>((ts >> 24) & 0xFF));
+        out.append(static_cast<char>((ts >> 16) & 0xFF));
+        out.append(static_cast<char>((ts >> 8) & 0xFF));
+        out.append(static_cast<char>(ts & 0xFF));
+        const quint32 idLen = static_cast<quint32>(nsId.size());
+        out.append(static_cast<char>((idLen >> 24) & 0xFF));
+        out.append(static_cast<char>((idLen >> 16) & 0xFF));
+        out.append(static_cast<char>((idLen >> 8) & 0xFF));
+        out.append(static_cast<char>(idLen & 0xFF));
+        out.append(nsId);
+        out.append(payload);
+        return out;
+    };
+
+    LiveRoomClient client;
+
+    // 1) Populate attendee roles (viewer 100, host 200)
+    const QJsonObject usersSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("soName"), QStringLiteral("public/all/gShell_users")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("100")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("userID"), 100},
+                    {QStringLiteral("fullName"), QStringLiteral("Student Ali")},
+                    {QStringLiteral("role"), QStringLiteral("viewer")}
+                }}
+            },
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("200")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("userID"), 200},
+                    {QStringLiteral("fullName"), QStringLiteral("Prof. Shirazi")},
+                    {QStringLiteral("role"), QStringLiteral("host")}
+                }}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(usersSync).toJson()));
+
+    // 2) Register screenshare_10 (nsID_0), viewer cameraVoip_100 (nsID_1), host cameraVoip_200 (nsID_2)
+    const QJsonObject streamSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/screenshare_10")}},
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_100")},
+                {QStringLiteral("newValue"), QJsonObject{{QStringLiteral("streamName"), QStringLiteral("public/v1/cameraVoip_100")}, {QStringLiteral("userID"), 100}}}
+            },
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_200")},
+                {QStringLiteral("newValue"), QJsonObject{{QStringLiteral("streamName"), QStringLiteral("public/v1/cameraVoip_200")}, {QStringLiteral("userID"), 200}}}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+
+    // Screenshare AVC video on nsID_0
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 100, "nsID_0", QByteArrayLiteral("\x00\x00\x17\x00\x00\x00\x00\x01\x42\x00\x1E")));
+    QVERIFY(!client.liveVideoUrl().isEmpty());
+    QVERIFY(client.liveWebcamUrl().isEmpty());
+
+    // Audio on both cameraVoip streams
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 110, "nsID_1", QByteArrayLiteral("\x62\x01\x02\x03\x04")));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 120, "nsID_2", QByteArrayLiteral("\x62\x05\x06\x07\x08")));
+    QCOMPARE(client.liveAudioUrls().size(), 2);
+
+    // 3) Regression: 0x04 video chunks starting with 0x00 0x01 (soundFormat == 0) must NOT be hijacked into audio muxer
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 200, "nsID_1", QByteArrayLiteral("\x00\x01\x17\x00\x00\x00")));
+    QVERIFY(client.liveWebcamUrl().isEmpty()); // Still waiting for final chunk 0x00 0x00
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 200, "nsID_1", QByteArrayLiteral("\x00\x00\x00\x01\x42\x00\x1E")));
+    QCOMPARE(client.liveWebcamStreams().size(), 1);
+    const QString viewerWebcamUrl = client.liveWebcamUrl();
+    QVERIFY(!viewerWebcamUrl.isEmpty());
+    QVERIFY(viewerWebcamUrl != client.liveVideoUrl());
+
+    // Host cameraVoip_200 webcam arrives second -> must take priority in liveWebcamUrl / liveWebcamStreams[0]
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 210, "nsID_2", QByteArrayLiteral("\x00\x01\x17\x00\x00\x00")));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 210, "nsID_2", QByteArrayLiteral("\x00\x00\x00\x01\x64\x00\x1F")));
+    QCOMPARE(client.liveWebcamStreams().size(), 2);
+    const QVariantMap topWebcam = client.liveWebcamStreams().at(0).toMap();
+    QCOMPARE(topWebcam.value(QStringLiteral("nsId")).toString(), QStringLiteral("nsID_2"));
+    QCOMPARE(topWebcam.value(QStringLiteral("speakerName")).toString(), QStringLiteral("Prof. Shirazi"));
+    QCOMPARE(client.liveWebcamUrl(), topWebcam.value(QStringLiteral("url")).toString());
+    QVERIFY(client.liveWebcamUrl() != viewerWebcamUrl);
+    QVERIFY(!client.liveVideoUrl().isEmpty());
+
+    // Verify activeStreams marks cameraVoip_200 as "cameraVoip"
+    bool foundCameraVoipKind = false;
+    for (const QVariant &v : client.activeStreams()) {
+        const QVariantMap row = v.toMap();
+        if (row.value(QStringLiteral("nsId")).toString() == QLatin1String("nsID_2")) {
+            QCOMPARE(row.value(QStringLiteral("kind")).toString(), QStringLiteral("cameraVoip"));
+            foundCameraVoipKind = true;
+        }
+    }
+    QVERIFY(foundCameraVoipKind);
+
+    // 4) Verify webcam loopback videoMuxer serves video-only FLV header (0x01)
+    const QUrl webcamParsed(client.liveWebcamUrl());
+    QTcpSocket vClient;
+    vClient.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(webcamParsed.port()));
+    QVERIFY(vClient.waitForConnected(2000));
+    vClient.write("GET /live.flv HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    vClient.flush();
+    QByteArray vReceived;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 2000 && !vReceived.contains("FLV\x01\x01")) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        if (vClient.bytesAvailable() > 0) {
+            vReceived.append(vClient.readAll());
+        }
+    }
+    QVERIFY(vReceived.contains("\r\n\r\nFLV\x01\x01"));
+
+    // 5) F0V0V guard on webcam must NOT overwrite screenshare unsupportedVideoNotice or stall host webcam
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 300, "nsID_1", QByteArrayLiteral("\x00\x00\x14\x00\x44\x46\x30\x56\x30\x56\x01\x02")));
+    QVERIFY(!client.unsupportedWebcamNotice().isEmpty());
+    QVERIFY(client.unsupportedVideoNotice().isEmpty());
+    QCOMPARE(client.liveWebcamUrl(), topWebcam.value(QStringLiteral("url")).toString());
+
+    // F0V0V on screenshare sets unsupportedVideoNotice without clearing webcam notice
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 310, "nsID_0", QByteArrayLiteral("\x00\x00\x14\x00\x44\x46\x30\x56\x30\x56\x03\x04")));
+    QVERIFY(!client.unsupportedVideoNotice().isEmpty());
+    QVERIFY(!client.unsupportedWebcamNotice().isEmpty());
+}
+
+void LiveTests::testCameraVoipWebcamStopAndUnsubscribe()
+{
+    auto buildWsFrame = [](std::uint8_t frameType, quint32 ts, const QByteArray &nsId, const QByteArray &payload) {
+        QByteArray out;
+        out.append(static_cast<char>(frameType));
+        out.append(static_cast<char>((ts >> 24) & 0xFF));
+        out.append(static_cast<char>((ts >> 16) & 0xFF));
+        out.append(static_cast<char>((ts >> 8) & 0xFF));
+        out.append(static_cast<char>(ts & 0xFF));
+        const quint32 idLen = static_cast<quint32>(nsId.size());
+        out.append(static_cast<char>((idLen >> 24) & 0xFF));
+        out.append(static_cast<char>((idLen >> 16) & 0xFF));
+        out.append(static_cast<char>((idLen >> 8) & 0xFF));
+        out.append(static_cast<char>(idLen & 0xFF));
+        out.append(nsId);
+        out.append(payload);
+        return out;
+    };
+
+    LiveRoomClient client;
+    const QJsonObject streamSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_200")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("streamName"), QStringLiteral("public/v1/cameraVoip_200")},
+                    {QStringLiteral("userID"), 200}
+                }}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(streamSync).toJson()));
+
+    client.ingestBinaryMessageForTest(buildWsFrame(0x08, 100, "nsID_0", QByteArrayLiteral("\x62\x01\x02\x03")));
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 110, "nsID_0", QByteArrayLiteral("\x00\x00\x17\x00\x00\x00\x00\x01\x42\x00\x1E")));
+    QCOMPARE(client.liveAudioUrls().size(), 1);
+    QVERIFY(!client.liveWebcamUrl().isEmpty());
+    QCOMPARE(client.liveWebcamStreams().size(), 1);
+
+    // 1) streamList hasVideo=false stops webcam video while keeping audio alive
+    const QJsonObject videoOffSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_200")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("streamName"), QStringLiteral("public/v1/cameraVoip_200")},
+                    {QStringLiteral("hasVideo"), false}
+                }}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(videoOffSync).toJson()));
+    QVERIFY(client.liveWebcamUrl().isEmpty());
+    QVERIFY(client.liveWebcamStreams().isEmpty());
+    QCOMPARE(client.liveAudioUrls().size(), 1);
+
+    // 2) Re-start webcam video & verify FtStage video=false stops it
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 200, "nsID_0", QByteArrayLiteral("\x00\x00\x17\x00\x00\x00\x00\x01\x42\x00\x1E")));
+    QVERIFY(!client.liveWebcamUrl().isEmpty());
+    const QJsonObject stageStopSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/FtStage_1")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("200")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("userID"), 200},
+                    {QStringLiteral("video"), false}
+                }}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(stageStopSync).toJson()));
+    QVERIFY(client.liveWebcamUrl().isEmpty());
+    QCOMPARE(client.liveAudioUrls().size(), 1);
+
+    // 3) Re-start webcam video & verify 11s inactivity fallback clears webcam while keeping audio
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 300, "nsID_0", QByteArrayLiteral("\x00\x00\x17\x00\x00\x00\x00\x01\x42\x00\x1E")));
+    QVERIFY(!client.liveWebcamUrl().isEmpty());
+    client.pruneStaleWebcamStreamsForTest(QDateTime::currentMSecsSinceEpoch() + 12000);
+    QVERIFY(client.liveWebcamUrl().isEmpty());
+    QVERIFY(client.liveWebcamStreams().isEmpty());
+    QCOMPARE(client.liveAudioUrls().size(), 1);
+
+    // 4) Partial chunk + full unsubscribe removes both audio and video
+    client.ingestBinaryMessageForTest(buildWsFrame(0x04, 400, "nsID_0", QByteArrayLiteral("\x00\x02\x17\x00\x00\x00")));
+    const QJsonObject unsubSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("delete")},
+                {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_200")}
+            }
+        }}
+    };
+    client.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(unsubSync).toJson()));
+    QVERIFY(client.liveAudioUrls().isEmpty());
+    QVERIFY(client.liveWebcamUrl().isEmpty());
+    QVERIFY(client.activeStreams().isEmpty());
 }
 
 QTEST_MAIN(LiveTests)

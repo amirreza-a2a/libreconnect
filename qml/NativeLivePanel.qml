@@ -16,6 +16,16 @@ Rectangle {
     signal toastRequested(string message, bool isError)
 
     property int sidebarTab: 0 // 0 = chat, 1 = attendees
+    property bool webcamCollapsed: false
+    property bool webcamPipMode: true
+    readonly property bool hasWebcamPod: liveClient.liveWebcamUrl !== "" || liveClient.unsupportedWebcamNotice !== ""
+    readonly property bool webcamPromoted: root.hasWebcamPod && liveClient.liveVideoUrl === "" && !root.webcamCollapsed
+    readonly property bool webcamDocked: root.hasWebcamPod && !root.webcamPipMode && liveClient.liveVideoUrl !== "" && !root.webcamCollapsed
+    readonly property string activeWebcamSpeaker: (liveClient.liveWebcamStreams && liveClient.liveWebcamStreams.length > 0 && liveClient.liveWebcamStreams[0].speakerName)
+                                                ? String(liveClient.liveWebcamStreams[0].speakerName)
+                                                : ""
+    readonly property int activeVideoCount: (liveClient.liveVideoUrl !== "" ? 1 : 0)
+                                            + (liveClient.liveWebcamStreams ? liveClient.liveWebcamStreams.length : 0)
 
     color: "#0b0e14"
 
@@ -35,6 +45,7 @@ Rectangle {
 
     function streamKindLabel(kind) {
         if (kind === "screenshare") return qsTr("اشتراک صفحه")
+        if (kind === "cameraVoip") return qsTr("صدا و ویدیو")
         if (kind === "audio") return qsTr("صدا (VoIP)")
         return qsTr("ویدیو")
     }
@@ -58,8 +69,19 @@ Rectangle {
         }
     }
 
+    function syncWebcamPlayback() {
+        if (!root.webcamCollapsed && liveClient.liveWebcamUrl !== "") {
+            webcamMpv.loadLiveVideo(liveClient.liveWebcamUrl)
+        } else {
+            webcamMpv.stopLive()
+        }
+    }
+
+    onWebcamCollapsedChanged: root.syncWebcamPlayback()
+
     function disconnectRoom() {
         liveMpv.stopLive()
+        webcamMpv.stopLive()
         liveClient.disconnectFromRoom()
     }
 
@@ -71,6 +93,7 @@ Rectangle {
         onLiveMediaUrlsChanged: {
             liveMpv.loadLiveVideo(liveClient.liveVideoUrl)
             liveMpv.syncLiveAudioUrls(liveClient.liveAudioUrls)
+            root.syncWebcamPlayback()
         }
     }
 
@@ -258,12 +281,16 @@ Rectangle {
                         spacing: 0
 
                         Item {
+                            id: stageArea
                             Layout.fillWidth: true
                             Layout.fillHeight: true
 
                             MpvItem {
                                 id: liveMpv
-                                anchors.fill: parent
+                                x: 0
+                                y: 0
+                                width: root.webcamDocked ? Math.max(200, stageArea.width - 270) : stageArea.width
+                                height: stageArea.height
                                 liveMode: true
                                 visible: liveClient.liveVideoUrl !== ""
                                 deepFilterLadspaPath: root.deepFilterManager ? root.deepFilterManager.ladspaPluginPath : ""
@@ -283,11 +310,11 @@ Rectangle {
                                 }
                             }
 
-                            // Stage placeholder when no screenshare video is active
+                            // Stage placeholder when no screenshare or promoted webcam is active
                             ColumnLayout {
                                 anchors.centerIn: parent
                                 width: Math.min(parent.width - 48, 460)
-                                visible: liveClient.liveVideoUrl === ""
+                                visible: liveClient.liveVideoUrl === "" && !root.webcamPromoted
                                 spacing: 8
 
                                 Label {
@@ -323,6 +350,138 @@ Rectangle {
                                           : (liveClient.connected
                                              ? qsTr("به‌محض شروع اشتراک صفحه توسط استاد، تصویر به‌صورت خودکار با تأخیر کم در همین بخش پخش می‌شود.")
                                              : qsTr("ابتدا در «نمای وب» وارد کلاس شوید و سپس روی «اتصال زنده به کلاس» کلیک کنید."))
+                                }
+                            }
+
+                            // Collapsible Instructor Video Pod (FtStage)
+                            Rectangle {
+                                id: webcamPod
+                                visible: root.hasWebcamPod
+                                z: 5
+                                radius: root.webcamPromoted ? 0 : 10
+                                color: "#0b0f18"
+                                border.width: root.webcamPromoted ? 0 : 1
+                                border.color: "#243045"
+                                clip: true
+
+                                x: root.webcamPromoted
+                                   ? 0
+                                   : (root.webcamCollapsed
+                                      ? Math.max(10, stageArea.width - width - 10)
+                                      : (root.webcamPipMode
+                                         ? Math.max(12, stageArea.width - width - 12)
+                                         : Math.max(0, stageArea.width - width)))
+                                y: root.webcamPromoted
+                                   ? 0
+                                   : (root.webcamCollapsed
+                                      ? 10
+                                      : (root.webcamPipMode
+                                         ? Math.max(12, stageArea.height - height - 12)
+                                         : 0))
+                                width: root.webcamPromoted
+                                       ? stageArea.width
+                                       : (root.webcamCollapsed
+                                          ? Math.min(250, Math.max(160, stageArea.width - 20))
+                                          : (root.webcamPipMode
+                                             ? Math.min(280, Math.max(180, stageArea.width * 0.30))
+                                             : 262))
+                                height: root.webcamPromoted
+                                        ? stageArea.height
+                                        : (root.webcamCollapsed
+                                           ? 34
+                                           : (root.webcamPipMode
+                                              ? Math.min(Math.max(96, stageArea.height - 24), Math.round(width * 9 / 16) + 34)
+                                              : stageArea.height))
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 34
+                                        color: "#111622"
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 8
+                                            spacing: 6
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 8
+                                                Layout.preferredHeight: 8
+                                                radius: 4
+                                                color: liveClient.liveWebcamUrl !== "" ? "#22c55e" : "#f59e0b"
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                                color: "#f1f5f9"
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                text: root.activeWebcamSpeaker !== ""
+                                                      ? qsTr("ویدیوی استاد • %1").arg(root.activeWebcamSpeaker)
+                                                      : qsTr("ویدیوی استاد")
+                                            }
+
+                                            AppButton {
+                                                compact: true
+                                                visible: liveClient.liveVideoUrl !== "" && !root.webcamCollapsed
+                                                text: root.webcamPipMode ? "◧" : "❐"
+                                                ToolTip.visible: hovered
+                                                ToolTip.text: root.webcamPipMode
+                                                              ? qsTr("چسباندن به کنار صفحه")
+                                                              : qsTr("نمایش پنجرهٔ شناور (PiP)")
+                                                onClicked: root.webcamPipMode = !root.webcamPipMode
+                                            }
+
+                                            AppButton {
+                                                compact: true
+                                                text: root.webcamCollapsed ? "▾" : "▴"
+                                                ToolTip.visible: hovered
+                                                ToolTip.text: root.webcamCollapsed
+                                                              ? qsTr("باز کردن ویدیوی استاد")
+                                                              : qsTr("بستن موقت ویدیوی استاد")
+                                                onClicked: root.webcamCollapsed = !root.webcamCollapsed
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.bottom: parent.bottom
+                                            height: 1
+                                            color: "#1e2636"
+                                            visible: !root.webcamCollapsed
+                                        }
+                                    }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        visible: !root.webcamCollapsed
+
+                                        MpvItem {
+                                            id: webcamMpv
+                                            anchors.fill: parent
+                                            liveMode: true
+                                            visible: liveClient.liveWebcamUrl !== ""
+                                            Component.onCompleted: root.syncWebcamPlayback()
+                                        }
+
+                                        Label {
+                                            anchors.centerIn: parent
+                                            width: Math.max(120, parent.width - 24)
+                                            visible: liveClient.liveWebcamUrl === "" && liveClient.unsupportedWebcamNotice !== ""
+                                            horizontalAlignment: Text.AlignHCenter
+                                            wrapMode: Text.WordWrap
+                                            color: "#fbbf24"
+                                            font.pixelSize: 11
+                                            text: liveClient.unsupportedWebcamNotice
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -390,9 +549,9 @@ Rectangle {
 
                                 Rectangle {
                                     radius: 6
-                                    color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#052e16" : "#1e293b"
+                                    color: (liveClient.liveAudioUrls.length > 0 || root.activeVideoCount > 0) ? "#052e16" : "#1e293b"
                                     border.width: 1
-                                    border.color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#15803d" : "#334155"
+                                    border.color: (liveClient.liveAudioUrls.length > 0 || root.activeVideoCount > 0) ? "#15803d" : "#334155"
                                     implicitWidth: mediaBadgeLbl.implicitWidth + 14
                                     implicitHeight: 24
 
@@ -401,8 +560,8 @@ Rectangle {
                                         anchors.centerIn: parent
                                         text: qsTr("صدا: %1  •  ویدیو: %2")
                                               .arg(liveClient.liveAudioUrls.length)
-                                              .arg(liveClient.liveVideoUrl !== "" ? 1 : 0)
-                                        color: (liveClient.liveAudioUrls.length > 0 || liveClient.liveVideoUrl !== "") ? "#4ade80" : "#94a3b8"
+                                              .arg(root.activeVideoCount)
+                                        color: (liveClient.liveAudioUrls.length > 0 || root.activeVideoCount > 0) ? "#4ade80" : "#94a3b8"
                                         font.pixelSize: 10
                                     }
                                 }
@@ -459,7 +618,9 @@ Rectangle {
 
                                     Rectangle {
                                         radius: 5
-                                        color: streamDelegate.modelData.kind === "screenshare" ? "#1e3a8a" : "#064e3b"
+                                        color: streamDelegate.modelData.kind === "screenshare"
+                                               ? "#1e3a8a"
+                                               : (streamDelegate.modelData.kind === "cameraVoip" ? "#5b21b6" : "#064e3b")
                                         implicitWidth: kindLbl.implicitWidth + 10
                                         implicitHeight: 22
 

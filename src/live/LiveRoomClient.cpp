@@ -317,6 +317,7 @@ LiveRoomClient::LiveRoomClient(QObject *parent)
     m_statusText = tr("آمادهٔ اتصال نیتیو");
     m_telemetryTimer.setInterval(500);
     connect(&m_telemetryTimer, &QTimer::timeout, this, [this]() {
+        checkStaleWebcamStreams();
         if (m_telemetryDirty) {
             m_telemetryDirty = false;
             rebuildStreamsVariant();
@@ -372,6 +373,11 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
             delete it->muxer;
             it->muxer = nullptr;
         }
+        if (it->videoMuxer) {
+            it->videoMuxer->stop();
+            delete it->videoMuxer;
+            it->videoMuxer = nullptr;
+        }
     }
 
     m_bootstrapInfo = LibreConnect::LiveRoomBootstrapInfo{};
@@ -416,7 +422,10 @@ void LiveRoomClient::disconnectInternal(bool emitSignals, bool clearFallback)
     m_binaryBytesCount = 0;
     m_liveVideoUrl.clear();
     m_liveAudioUrls.clear();
+    m_liveWebcamUrl.clear();
+    m_liveWebcamStreams.clear();
     m_unsupportedVideoNotice.clear();
+    m_unsupportedWebcamNotice.clear();
     m_statusText = tr("اتصال نیتیو قطع است");
 
     if (emitSignals) {
@@ -883,9 +892,32 @@ void LiveRoomClient::discoverChatPodsFromValue(const QString &key, const QJsonVa
     }
 }
 
-void LiveRoomClient::subscribeStream(const QString &streamName)
+void LiveRoomClient::subscribeStream(const QString &streamName,
+                                     const QString &speakerId,
+                                     const QString &speakerName)
 {
-    if (streamName.isEmpty() || m_subscribedStreamNames.contains(streamName)) {
+    if (streamName.isEmpty()) {
+        return;
+    }
+    if (m_subscribedStreamNames.contains(streamName)) {
+        bool metadataUpdated = false;
+        for (auto it = m_streamsByNsId.begin(); it != m_streamsByNsId.end(); ++it) {
+            if (it->streamName == streamName) {
+                if (!speakerId.isEmpty() && it->speakerId.isEmpty()) {
+                    it->speakerId = speakerId;
+                    metadataUpdated = true;
+                }
+                if (!speakerName.isEmpty() && it->speakerName.isEmpty()) {
+                    it->speakerName = speakerName;
+                    metadataUpdated = true;
+                }
+                break;
+            }
+        }
+        if (metadataUpdated) {
+            rebuildStreamsVariant();
+            rebuildMediaUrls();
+        }
         return;
     }
     m_subscribedStreamNames.insert(streamName);
@@ -894,6 +926,8 @@ void LiveRoomClient::subscribeStream(const QString &streamName)
     StreamStats stats;
     stats.nsId = nsId;
     stats.streamName = streamName;
+    stats.speakerId = speakerId.trimmed();
+    stats.speakerName = speakerName.trimmed();
     if (streamName.contains(QLatin1String("screenshare"), Qt::CaseInsensitive)) {
         stats.kind = QStringLiteral("screenshare");
     } else if (streamName.contains(QLatin1String("Voip"), Qt::CaseInsensitive)
@@ -923,6 +957,85 @@ void LiveRoomClient::subscribeStream(const QString &streamName)
               {QStringLiteral("streamName"), streamName}});
 }
 
+void LiveRoomClient::stopStreamVideoMuxer(StreamStats &st)
+{
+    if (st.videoMuxer) {
+        st.videoMuxer->stop();
+        delete st.videoMuxer;
+        st.videoMuxer = nullptr;
+    }
+    st.hasVideoMedia = false;
+    st.lastVideoPacketMs = 0;
+    st.hasMedia = st.hasAudioMedia || (st.kind != QLatin1String("audio") && st.hasVideoMedia);
+}
+
+void LiveRoomClient::checkStaleWebcamStreams(qint64 nowMs)
+{
+    constexpr qint64 kWebcamInactivityMs = 11000;
+    const qint64 effectiveNow = (nowMs > 0) ? nowMs : QDateTime::currentMSecsSinceEpoch();
+    bool changed = false;
+    for (auto it = m_streamsByNsId.begin(); it != m_streamsByNsId.end(); ++it) {
+        if (it->videoMuxer && it->hasVideoMedia && it->lastVideoPacketMs > 0
+            && (effectiveNow - it->lastVideoPacketMs) >= kWebcamInactivityMs) {
+            stopStreamVideoMuxer(*it);
+            m_videoChunkBuffers.remove(it.key());
+            changed = true;
+        }
+    }
+    if (changed) {
+        rebuildStreamsVariant();
+        rebuildMediaUrls();
+    }
+}
+
+QString LiveRoomClient::resolveSpeakerName(const StreamStats &st) const
+{
+    if (!st.speakerName.isEmpty()) {
+        return st.speakerName;
+    }
+    if (!st.speakerId.isEmpty() && m_attendeeMap.contains(st.speakerId)) {
+        const QString n = m_attendeeMap.value(st.speakerId).value(QStringLiteral("name")).toString().trimmed();
+        if (!n.isEmpty()) {
+            return n;
+        }
+    }
+    static const QRegularExpression voipIdRe(QStringLiteral(R"(cameraVoip_(\d+))"));
+    const QRegularExpressionMatch m = voipIdRe.match(st.streamName);
+    if (m.hasMatch()) {
+        const QString candidateId = m.captured(1);
+        if (m_attendeeMap.contains(candidateId)) {
+            const QString n = m_attendeeMap.value(candidateId).value(QStringLiteral("name")).toString().trimmed();
+            if (!n.isEmpty()) {
+                return n;
+            }
+        }
+    }
+    return {};
+}
+
+QString LiveRoomClient::resolveSpeakerRole(const StreamStats &st) const
+{
+    if (!st.speakerId.isEmpty() && m_attendeeMap.contains(st.speakerId)) {
+        return m_attendeeMap.value(st.speakerId).value(QStringLiteral("role")).toString();
+    }
+    static const QRegularExpression voipIdRe(QStringLiteral(R"(cameraVoip_(\d+))"));
+    const QRegularExpressionMatch m = voipIdRe.match(st.streamName);
+    if (m.hasMatch()) {
+        const QString candidateId = m.captured(1);
+        if (m_attendeeMap.contains(candidateId)) {
+            return m_attendeeMap.value(candidateId).value(QStringLiteral("role")).toString();
+        }
+    }
+    if (!st.speakerName.isEmpty()) {
+        for (auto it = m_attendeeMap.cbegin(); it != m_attendeeMap.cend(); ++it) {
+            if (it.value().value(QStringLiteral("name")).toString() == st.speakerName) {
+                return it.value().value(QStringLiteral("role")).toString();
+            }
+        }
+    }
+    return {};
+}
+
 void LiveRoomClient::unsubscribeStream(const QString &streamNameOrKey)
 {
     if (streamNameOrKey.isEmpty()) {
@@ -943,6 +1056,7 @@ void LiveRoomClient::unsubscribeStream(const QString &streamNameOrKey)
     }
 
     StreamStats removed = m_streamsByNsId.take(targetNsId);
+    m_videoChunkBuffers.remove(targetNsId);
     m_pendingPlayByNsId.remove(targetNsId);
     m_subscribedStreamNames.remove(removed.streamName);
     if (removed.muxer) {
@@ -950,9 +1064,34 @@ void LiveRoomClient::unsubscribeStream(const QString &streamNameOrKey)
         delete removed.muxer;
         removed.muxer = nullptr;
     }
+    if (removed.videoMuxer) {
+        removed.videoMuxer->stop();
+        delete removed.videoMuxer;
+        removed.videoMuxer = nullptr;
+    }
+
+    bool noticeChanged = false;
+    if (removed.kind == QLatin1String("screenshare") && !m_unsupportedVideoNotice.isEmpty()) {
+        m_unsupportedVideoNotice.clear();
+        noticeChanged = true;
+    } else if (removed.kind != QLatin1String("screenshare") && !m_unsupportedWebcamNotice.isEmpty()) {
+        m_unsupportedWebcamNotice.clear();
+        noticeChanged = true;
+    }
 
     rebuildStreamsVariant();
+    const QString prevVideo = m_liveVideoUrl;
+    const QString prevWebcam = m_liveWebcamUrl;
+    const QStringList prevAudio = m_liveAudioUrls;
+    const QVariantList prevWebcams = m_liveWebcamStreams;
     rebuildMediaUrls();
+    if (noticeChanged
+        && prevVideo == m_liveVideoUrl
+        && prevWebcam == m_liveWebcamUrl
+        && prevAudio == m_liveAudioUrls
+        && prevWebcams == m_liveWebcamStreams) {
+        emit liveMediaUrlsChanged();
+    }
 }
 
 void LiveRoomClient::sendPlayForStream(const QString &nsId, const QString &streamName)
@@ -1442,6 +1581,16 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
         const QString descStreamName = newObj.value(QStringLiteral("streamName")).toString().trimmed();
         const QString descStreamType = firstNonEmptyString(
             newObj, {QStringLiteral("streamType"), QStringLiteral("type")});
+        const QString speakerId = firstNonEmptyString(
+            newObj,
+            {QStringLiteral("userID"), QStringLiteral("userId"),
+             QStringLiteral("speakerID"), QStringLiteral("speakerId"),
+             QStringLiteral("publisherID"), QStringLiteral("publisherId"),
+             QStringLiteral("ownerID"), QStringLiteral("ownerId")});
+        const QString speakerName = firstNonEmptyString(
+            newObj,
+            {QStringLiteral("speakerName"), QStringLiteral("fullName"),
+             QStringLiteral("userName"), QStringLiteral("displayName")});
         if (isStreamListSoName(soName)
             || key.contains(QLatin1String("cameraVoip_"))
             || key.contains(QLatin1String("screenshare_"))
@@ -1459,7 +1608,61 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
             if (code == QLatin1String("delete") || code == QLatin1String("remove")) {
                 unsubscribeStream(sName.isEmpty() ? key : sName);
             } else if (!sName.isEmpty()) {
-                subscribeStream(sName);
+                subscribeStream(sName, speakerId, speakerName);
+                const bool explicitVideoOff =
+                    (newObj.contains(QStringLiteral("hasVideo")) && !newObj.value(QStringLiteral("hasVideo")).toBool(true))
+                    || (newObj.contains(QStringLiteral("video")) && newObj.value(QStringLiteral("video")).isBool() && !newObj.value(QStringLiteral("video")).toBool())
+                    || (newObj.contains(QStringLiteral("camera")) && newObj.value(QStringLiteral("camera")).isBool() && !newObj.value(QStringLiteral("camera")).toBool());
+                if (explicitVideoOff) {
+                    bool stopped = false;
+                    for (auto stIt = m_streamsByNsId.begin(); stIt != m_streamsByNsId.end(); ++stIt) {
+                        if ((stIt->streamName == sName || stIt->streamName.endsWith(QLatin1Char('/') + key))
+                            && stIt->videoMuxer) {
+                            stopStreamVideoMuxer(*stIt);
+                            m_videoChunkBuffers.remove(stIt.key());
+                            stopped = true;
+                        }
+                    }
+                    if (stopped) {
+                        rebuildStreamsVariant();
+                        rebuildMediaUrls();
+                    }
+                }
+            }
+        }
+
+        // 3b. FtStage / Video pod video-stop updates
+        if (soName.contains(QLatin1String("FtStage"), Qt::CaseInsensitive)
+            || soName.contains(QLatin1String("Video"), Qt::CaseInsensitive)) {
+            const bool isStageStop = (code == QLatin1String("delete") || code == QLatin1String("remove"))
+                || (newObj.contains(QStringLiteral("hasVideo")) && !newObj.value(QStringLiteral("hasVideo")).toBool(true))
+                || (newObj.contains(QStringLiteral("video")) && newObj.value(QStringLiteral("video")).isBool() && !newObj.value(QStringLiteral("video")).toBool())
+                || (newObj.contains(QStringLiteral("playing")) && newObj.value(QStringLiteral("playing")).isBool() && !newObj.value(QStringLiteral("playing")).toBool())
+                || (newObj.contains(QStringLiteral("camera")) && newObj.value(QStringLiteral("camera")).isBool() && !newObj.value(QStringLiteral("camera")).toBool());
+            if (isStageStop) {
+                bool stopped = false;
+                for (auto stIt = m_streamsByNsId.begin(); stIt != m_streamsByNsId.end(); ++stIt) {
+                    if (!stIt->videoMuxer) {
+                        continue;
+                    }
+                    const bool matchStream = (!descStreamName.isEmpty()
+                                              && (stIt->streamName == descStreamName
+                                                  || stIt->streamName.endsWith(QLatin1Char('/') + descStreamName)))
+                        || (!key.isEmpty()
+                            && (stIt->streamName == key
+                                || stIt->streamName.endsWith(QLatin1Char('/') + key)
+                                || stIt->speakerId == key))
+                        || (!speakerId.isEmpty() && stIt->speakerId == speakerId);
+                    if (matchStream) {
+                        stopStreamVideoMuxer(*stIt);
+                        m_videoChunkBuffers.remove(stIt.key());
+                        stopped = true;
+                    }
+                }
+                if (stopped) {
+                    rebuildStreamsVariant();
+                    rebuildMediaUrls();
+                }
             }
         }
 
@@ -1487,6 +1690,9 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
     }
     if (attendeesUpdated) {
         rebuildAttendeesVariant();
+        if (!m_liveWebcamStreams.isEmpty()) {
+            rebuildMediaUrls();
+        }
     }
 }
 
@@ -1708,8 +1914,17 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
 
             const bool isAudioStream = (it->kind == QLatin1String("audio"));
             const bool isVideoStream = (it->kind == QLatin1String("screenshare") || it->kind == QLatin1String("video"));
+            const bool isAudioPacket = (frame.frameType == 0x08 || frame.frameType == 0x03)
+                || (isAudioStream
+                    && frame.frameType != 0x09
+                    && frame.frameType != 0x04
+                    && frame.frameType != 0x12
+                    && isValidFlvAudioPayload(frame.payload));
+            const bool isVideoPacket = !isAudioPacket
+                && (frame.frameType == 0x09 || frame.frameType == 0x04
+                    || (isVideoStream && frame.frameType != 0x12));
 
-            if (isLiveDebugEnabled() && isAudioStream && m_debugAudioBinaryCount < 3) {
+            if (isLiveDebugEnabled() && isAudioStream && isAudioPacket && m_debugAudioBinaryCount < 3) {
                 ++m_debugAudioBinaryCount;
                 qInfo().noquote() << QStringLiteral("[LiveDebug BinAudio #%1] nsId=%2 stream=%3 frameType=0x%4 ts=%5 payloadSize=%6 payloadHex=%7 rawHex=%8")
                                          .arg(m_debugAudioBinaryCount)
@@ -1732,9 +1947,8 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                                               QString::fromLatin1(data.left(32).toHex(' ')));
             }
 
-            // Route Audio Frames (frameType 0x08 / 0x03 or audio stream with valid FLV audio header)
-            if (frame.frameType == 0x08 || frame.frameType == 0x03
-                || (isAudioStream && isValidFlvAudioPayload(frame.payload))) {
+            // Route Audio Frames strictly by frameType (0x08 / 0x03) before stream heuristics
+            if (isAudioPacket) {
                 QByteArray audioPayload = frame.payload;
                 // Handle unexpected 2-byte zero chunk prefix if present on small audio frames
                 if (audioPayload.size() >= 4
@@ -1745,13 +1959,14 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                 }
                 if (it->muxer && isValidFlvAudioPayload(audioPayload)) {
                     it->muxer->pushMediaTag(0x08, frame.timestampMs, audioPayload);
-                    if (!it->hasMedia) {
+                    if (!it->hasAudioMedia || !it->hasMedia) {
+                        it->hasAudioMedia = true;
                         it->hasMedia = true;
                         rebuildMediaUrls();
                     }
                 }
-            } else if (frame.frameType == 0x09 || frame.frameType == 0x04 || isVideoStream) {
-                // Video/Screenshare frames with fragmentVideoPacket chunk reassembly
+            } else if (isVideoPacket) {
+                // Video/Screenshare/Webcam frames with fragmentVideoPacket chunk reassembly
                 constexpr qsizetype kMaxReassembledVideoBytes = 4 * 1024 * 1024;
                 QByteArray reassembled;
                 QByteArray &chunkBuf = m_videoChunkBuffers[frame.nsId];
@@ -1778,16 +1993,49 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                 }
 
                 if (!reassembled.isEmpty()) {
+                    const bool isScreenshare = (it->kind == QLatin1String("screenshare"));
                     if (isValidFlvVideoPayload(reassembled)) {
-                        if (!m_unsupportedVideoNotice.isEmpty()) {
-                            m_unsupportedVideoNotice.clear();
-                            emit liveMediaUrlsChanged();
-                        }
-                        if (it->muxer) {
-                            it->muxer->pushMediaTag(0x09, frame.timestampMs, reassembled);
-                            if (!it->hasMedia) {
-                                it->hasMedia = true;
-                                rebuildMediaUrls();
+                        if (isVideoStream) {
+                            if (isScreenshare && !m_unsupportedVideoNotice.isEmpty()) {
+                                m_unsupportedVideoNotice.clear();
+                                emit liveMediaUrlsChanged();
+                            } else if (!isScreenshare && !m_unsupportedWebcamNotice.isEmpty()) {
+                                m_unsupportedWebcamNotice.clear();
+                                emit liveMediaUrlsChanged();
+                            }
+                            if (it->muxer) {
+                                it->muxer->pushMediaTag(0x09, frame.timestampMs, reassembled);
+                                it->lastVideoPacketMs = QDateTime::currentMSecsSinceEpoch();
+                                if (!it->hasVideoMedia || !it->hasMedia) {
+                                    it->hasVideoMedia = true;
+                                    it->hasMedia = true;
+                                    rebuildMediaUrls();
+                                }
+                            }
+                        } else {
+                            // Webcam video multiplexed onto a cameraVoip_* stream
+                            if (!m_unsupportedWebcamNotice.isEmpty()) {
+                                m_unsupportedWebcamNotice.clear();
+                                emit liveMediaUrlsChanged();
+                            }
+                            if (!it->videoMuxer) {
+                                auto *vm = new LibreConnect::LiveFlvMuxer(
+                                    it->streamName + QStringLiteral("#video"), false, true, this);
+                                if (vm->start()) {
+                                    it->videoMuxer = vm;
+                                } else {
+                                    delete vm;
+                                }
+                            }
+                            if (it->videoMuxer) {
+                                it->videoMuxer->pushMediaTag(0x09, frame.timestampMs, reassembled);
+                                it->lastVideoPacketMs = QDateTime::currentMSecsSinceEpoch();
+                                if (!it->hasVideoMedia) {
+                                    it->hasVideoMedia = true;
+                                    it->hasMedia = true;
+                                    rebuildStreamsVariant();
+                                    rebuildMediaUrls();
+                                }
                             }
                         }
                     } else {
@@ -1799,12 +2047,23 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                                                      .arg(reassembled.size())
                                                      .arg(QString::fromLatin1(reassembled.left(32).toHex(' ')));
                         }
-                        const QString notice = reassembled.left(16).contains(QByteArrayLiteral("F0V0V"))
-                            ? tr("این کلاس از فرمت اختصاصی اشتراک صفحه (F0V0V) استفاده می‌کند که در پخش‌کنندهٔ نیتیو پشتیبانی نمی‌شود — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.")
-                            : tr("فرمت اشتراک صفحه در این کلاس توسط پخش‌کنندهٔ FLV قابل رمزگشایی نیست — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.");
-                        if (m_unsupportedVideoNotice != notice) {
-                            m_unsupportedVideoNotice = notice;
-                            emit liveMediaUrlsChanged();
+                        const bool isF0V0V = reassembled.left(16).contains(QByteArrayLiteral("F0V0V"));
+                        if (isScreenshare) {
+                            const QString notice = isF0V0V
+                                ? tr("این کلاس از فرمت اختصاصی اشتراک صفحه (F0V0V) استفاده می‌کند که در پخش‌کنندهٔ نیتیو پشتیبانی نمی‌شود — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.")
+                                : tr("فرمت اشتراک صفحه در این کلاس توسط پخش‌کنندهٔ FLV قابل رمزگشایی نیست — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.");
+                            if (m_unsupportedVideoNotice != notice) {
+                                m_unsupportedVideoNotice = notice;
+                                emit liveMediaUrlsChanged();
+                            }
+                        } else {
+                            const QString webcamNotice = isF0V0V
+                                ? tr("ویدیوی وب‌کم از فرمت اختصاصی F0V0V استفاده می‌کند که در پخش‌کنندهٔ نیتیو پشتیبانی نمی‌شود.")
+                                : tr("فرمت ویدیوی وب‌کم در پخش‌کنندهٔ نیتیو قابل رمزگشایی نیست.");
+                            if (m_unsupportedWebcamNotice != webcamNotice) {
+                                m_unsupportedWebcamNotice = webcamNotice;
+                                emit liveMediaUrlsChanged();
+                            }
                         }
                     }
                 }
@@ -1907,12 +2166,17 @@ void LiveRoomClient::rebuildStreamsVariant()
     list.reserve(m_streamsByNsId.size());
     for (auto it = m_streamsByNsId.cbegin(); it != m_streamsByNsId.cend(); ++it) {
         QVariantMap row;
+        const QString effectiveKind = (it->kind == QLatin1String("audio") && it->hasVideoMedia)
+            ? QStringLiteral("cameraVoip")
+            : it->kind;
         row.insert(QStringLiteral("nsId"), it->nsId);
         row.insert(QStringLiteral("streamName"), it->streamName);
-        row.insert(QStringLiteral("kind"), it->kind);
+        row.insert(QStringLiteral("kind"), effectiveKind);
         row.insert(QStringLiteral("packets"), it->packets);
         row.insert(QStringLiteral("bytes"), it->bytes);
         row.insert(QStringLiteral("streamUrl"), it->muxer ? it->muxer->streamUrl() : QString());
+        row.insert(QStringLiteral("videoUrl"), it->videoMuxer ? it->videoMuxer->streamUrl() : QString());
+        row.insert(QStringLiteral("speakerName"), resolveSpeakerName(*it));
         list.append(row);
     }
     m_activeStreams = list;
@@ -1921,42 +2185,93 @@ void LiveRoomClient::rebuildStreamsVariant()
 
 void LiveRoomClient::rebuildMediaUrls()
 {
+    struct WebcamCandidate {
+        int roleRank = 2;
+        QString nsId;
+        QString streamName;
+        QString speakerName;
+        QString url;
+    };
+
     QString nextVideoUrl;
-    QString fallbackVideoUrl;
     QStringList nextAudioUrls;
+    QList<WebcamCandidate> webcamCandidates;
 
     QStringList sortedNsIds = m_streamsByNsId.keys();
     std::sort(sortedNsIds.begin(), sortedNsIds.end());
 
     for (const QString &nsId : sortedNsIds) {
         const StreamStats &st = m_streamsByNsId.value(nsId);
-        if (!st.hasMedia || !st.muxer || !st.muxer->isListening()) {
-            continue;
-        }
-        const QString url = st.muxer->streamUrl();
-        if (url.isEmpty()) {
-            continue;
-        }
         if (st.kind == QLatin1String("screenshare")) {
-            if (nextVideoUrl.isEmpty()) {
-                nextVideoUrl = url;
+            if (st.hasMedia && st.muxer && st.muxer->isListening()) {
+                const QString url = st.muxer->streamUrl();
+                if (!url.isEmpty() && nextVideoUrl.isEmpty()) {
+                    nextVideoUrl = url;
+                }
             }
         } else if (st.kind == QLatin1String("video")) {
-            if (fallbackVideoUrl.isEmpty()) {
-                fallbackVideoUrl = url;
+            if (st.hasMedia && st.muxer && st.muxer->isListening()) {
+                const QString url = st.muxer->streamUrl();
+                if (!url.isEmpty()) {
+                    WebcamCandidate cand;
+                    cand.roleRank = roleSortRank(resolveSpeakerRole(st));
+                    cand.nsId = st.nsId;
+                    cand.streamName = st.streamName;
+                    cand.speakerName = resolveSpeakerName(st);
+                    cand.url = url;
+                    webcamCandidates.append(cand);
+                }
             }
         } else if (st.kind == QLatin1String("audio")) {
-            nextAudioUrls.append(url);
+            if (st.hasAudioMedia && st.muxer && st.muxer->isListening()) {
+                const QString url = st.muxer->streamUrl();
+                if (!url.isEmpty()) {
+                    nextAudioUrls.append(url);
+                }
+            }
+            if (st.hasVideoMedia && st.videoMuxer && st.videoMuxer->isListening()) {
+                const QString vurl = st.videoMuxer->streamUrl();
+                if (!vurl.isEmpty()) {
+                    WebcamCandidate cand;
+                    cand.roleRank = roleSortRank(resolveSpeakerRole(st));
+                    cand.nsId = st.nsId;
+                    cand.streamName = st.streamName;
+                    cand.speakerName = resolveSpeakerName(st);
+                    cand.url = vurl;
+                    webcamCandidates.append(cand);
+                }
+            }
         }
     }
 
-    if (nextVideoUrl.isEmpty()) {
-        nextVideoUrl = fallbackVideoUrl;
-    }
+    std::stable_sort(webcamCandidates.begin(), webcamCandidates.end(),
+                     [](const WebcamCandidate &a, const WebcamCandidate &b) {
+                         if (a.roleRank != b.roleRank) {
+                             return a.roleRank < b.roleRank;
+                         }
+                         return a.nsId < b.nsId;
+                     });
 
-    if (nextVideoUrl != m_liveVideoUrl || nextAudioUrls != m_liveAudioUrls) {
+    QVariantList nextWebcamStreams;
+    nextWebcamStreams.reserve(webcamCandidates.size());
+    for (const WebcamCandidate &cand : webcamCandidates) {
+        QVariantMap item;
+        item.insert(QStringLiteral("nsId"), cand.nsId);
+        item.insert(QStringLiteral("streamName"), cand.streamName);
+        item.insert(QStringLiteral("speakerName"), cand.speakerName);
+        item.insert(QStringLiteral("url"), cand.url);
+        nextWebcamStreams.append(item);
+    }
+    const QString nextWebcamUrl = webcamCandidates.isEmpty() ? QString() : webcamCandidates.constFirst().url;
+
+    if (nextVideoUrl != m_liveVideoUrl
+        || nextAudioUrls != m_liveAudioUrls
+        || nextWebcamUrl != m_liveWebcamUrl
+        || nextWebcamStreams != m_liveWebcamStreams) {
         m_liveVideoUrl = nextVideoUrl;
         m_liveAudioUrls = nextAudioUrls;
+        m_liveWebcamUrl = nextWebcamUrl;
+        m_liveWebcamStreams = nextWebcamStreams;
         emit liveMediaUrlsChanged();
     }
 }

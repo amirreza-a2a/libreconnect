@@ -50,7 +50,10 @@ class LiveRoomClient : public QObject
     Q_PROPERTY(qint64 binaryBytesCount READ binaryBytesCount NOTIFY telemetryChanged)
     Q_PROPERTY(QString liveVideoUrl READ liveVideoUrl NOTIFY liveMediaUrlsChanged)
     Q_PROPERTY(QStringList liveAudioUrls READ liveAudioUrls NOTIFY liveMediaUrlsChanged)
+    Q_PROPERTY(QString liveWebcamUrl READ liveWebcamUrl NOTIFY liveMediaUrlsChanged)
+    Q_PROPERTY(QVariantList liveWebcamStreams READ liveWebcamStreams NOTIFY liveMediaUrlsChanged)
     Q_PROPERTY(QString unsupportedVideoNotice READ unsupportedVideoNotice NOTIFY liveMediaUrlsChanged)
+    Q_PROPERTY(QString unsupportedWebcamNotice READ unsupportedWebcamNotice NOTIFY liveMediaUrlsChanged)
 
 public:
     explicit LiveRoomClient(QObject *parent = nullptr);
@@ -73,7 +76,10 @@ public:
     qint64 binaryBytesCount() const { return m_binaryBytesCount; }
     QString liveVideoUrl() const { return m_liveVideoUrl; }
     QStringList liveAudioUrls() const { return m_liveAudioUrls; }
+    QString liveWebcamUrl() const { return m_liveWebcamUrl; }
+    QVariantList liveWebcamStreams() const { return m_liveWebcamStreams; }
     QString unsupportedVideoNotice() const { return m_unsupportedVideoNotice; }
+    QString unsupportedWebcamNotice() const { return m_unsupportedWebcamNotice; }
 
     Q_INVOKABLE void connectToRoom(const QString &roomUrl, QObject *webSessionObj);
     Q_INVOKABLE bool connectWithBootstrap(const QVariantMap &bootstrapMap,
@@ -89,6 +95,7 @@ public:
     void setTestOutgoingHook(std::function<void(const QJsonObject &)> hook) { m_testOutgoingHook = std::move(hook); }
     QSet<QString> subscribedSharedObjectsForTest() const { return m_subscribedSoNames; }
     QSet<QString> subscribedChatPodsForTest() const { return m_subscribedChatPods; }
+    void pruneStaleWebcamStreamsForTest(qint64 nowMs) { checkStaleWebcamStreams(nowMs); }
 
 signals:
     void stateChanged();
@@ -108,7 +115,13 @@ private:
         qint64 packets = 0;
         qint64 bytes = 0;
         bool hasMedia = false;
+        bool hasAudioMedia = false;
+        bool hasVideoMedia = false;
+        qint64 lastVideoPacketMs = 0;
+        QString speakerId;
+        QString speakerName;
         LibreConnect::LiveFlvMuxer *muxer = nullptr;
+        LibreConnect::LiveFlvMuxer *videoMuxer = nullptr;
     };
 
     static bool isValidFlvVideoPayload(const QByteArray &payload);
@@ -128,8 +141,14 @@ private:
     void subscribeCoreSharedObjects();
     void subscribeChatPod(const QString &podId, const QString &explicitSoName = QString());
     void discoverChatPodsFromValue(const QString &key, const QJsonValue &val);
-    void subscribeStream(const QString &streamName);
+    void subscribeStream(const QString &streamName,
+                         const QString &speakerId = QString(),
+                         const QString &speakerName = QString());
     void unsubscribeStream(const QString &streamNameOrKey);
+    void stopStreamVideoMuxer(StreamStats &st);
+    void checkStaleWebcamStreams(qint64 nowMs = 0);
+    QString resolveSpeakerName(const StreamStats &st) const;
+    QString resolveSpeakerRole(const StreamStats &st) const;
     void sendPlayForStream(const QString &nsId, const QString &streamName);
     void appendChatMessage(const QString &sender,
                            const QString &text,
@@ -208,6 +227,9 @@ private:
     bool m_telemetryDirty = false;
     QString m_liveVideoUrl;
     QStringList m_liveAudioUrls;
+    QString m_liveWebcamUrl;
+    QVariantList m_liveWebcamStreams;
     QString m_unsupportedVideoNotice;
+    QString m_unsupportedWebcamNotice;
     std::function<void(const QJsonObject &)> m_testOutgoingHook;
 };
