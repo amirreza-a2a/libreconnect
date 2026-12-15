@@ -250,6 +250,10 @@ qt_add_qml_module(libreconnect
 
         src/core/DeepLinkParser.cpp
 
+        src/core/FfmpegLocator.h
+
+        src/core/FfmpegLocator.cpp
+
         src/core/SingleInstanceGuard.h
 
         src/core/SingleInstanceGuard.cpp
@@ -300,9 +304,17 @@ qt_add_qml_module(libreconnect
 
         src/live/LiveFlvMuxer.cpp
 
+        src/live/LiveFlvTagReader.h
+
+        src/live/LiveFlvTagReader.cpp
+
         src/live/LiveFrameDemuxer.h
 
         src/live/LiveFrameDemuxer.cpp
+
+        src/live/LiveMediaPublisher.h
+
+        src/live/LiveMediaPublisher.cpp
 
         src/live/LiveRoomBootstrap.h
 
@@ -502,6 +514,8 @@ if(Qt6Test_FOUND)
 
         src/core/DeepLinkParser.cpp
 
+        src/core/FfmpegLocator.cpp
+
         src/core/FormatUtils.cpp
 
         src/core/LibraryModel.cpp
@@ -514,7 +528,11 @@ if(Qt6Test_FOUND)
 
         src/live/LiveFlvMuxer.cpp
 
+        src/live/LiveFlvTagReader.cpp
+
         src/live/LiveFrameDemuxer.cpp
+
+        src/live/LiveMediaPublisher.cpp
 
         src/live/LiveRoomBootstrap.cpp
 

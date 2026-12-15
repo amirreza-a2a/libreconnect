@@ -23,6 +23,12 @@ public:
     // Parses an Adobe Connect HTML5 WebSocket binary frame:
     //   [uint8 frameType][uint32 BE timestamp][uint32 BE nsIdLen][ASCII nsId][payload]
     static DemuxedLiveFrame demux(const QByteArray &frame);
+
+    // Frames an outbound Adobe Connect HTML5 WebSocket binary frame in the exact wire format.
+    static QByteArray mux(std::uint8_t frameType,
+                          quint32 timestampMs,
+                          const QString &nsId,
+                          const QByteArray &payload);
 };
 
 } // namespace LibreConnect

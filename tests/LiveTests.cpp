@@ -30,10 +30,13 @@
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
+#include "FfmpegLocator.h"
 #include "FfmpegPlanBuilder.h"
 #include "LibraryModel.h"
 #include "LiveFlvMuxer.h"
+#include "LiveFlvTagReader.h"
 #include "LiveFrameDemuxer.h"
+#include "LiveMediaPublisher.h"
 #include "LiveRoomBootstrap.h"
 #include "LiveRoomClient.h"
 #include "WebSessionManager.h"
@@ -86,6 +89,8 @@ private slots:
     void testOnResponderChatHistorySortingAndDedup();
     void testCameraVoipVideoDemuxAlongsideScreenshare();
     void testCameraVoipWebcamStopAndUnsubscribe();
+    void testFlvTagReaderIncrementalParsing();
+    void testFfmpegPublishArgBuilderAndLavfiRoundTrip();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -2126,6 +2131,218 @@ void LiveTests::testCameraVoipWebcamStopAndUnsubscribe()
     QVERIFY(client.liveAudioUrls().isEmpty());
     QVERIFY(client.liveWebcamUrl().isEmpty());
     QVERIFY(client.activeStreams().isEmpty());
+}
+
+void LiveTests::testFlvTagReaderIncrementalParsing()
+{
+    LibreConnect::LiveFlvTagReader reader;
+    QList<std::tuple<quint8, quint32, QByteArray>> parsed;
+    QObject::connect(&reader, &LibreConnect::LiveFlvTagReader::tagParsed, &reader,
+                     [&parsed](quint8 tagType, quint32 ts, const QByteArray &payload) {
+                         parsed.append({tagType, ts, payload});
+                     });
+
+    const QByteArray scriptPayload = QByteArrayLiteral("\x02\x00\x0AonMetaData\x08\x00\x00\x00\x00");
+    const QByteArray audioPayload1 = QByteArrayLiteral("\x62\x11\x22\x33\x44");
+    const QByteArray videoPayload = QByteArrayLiteral("\x17\x00\x00\x00\x00\x01\x42\x00\x1E");
+    const QByteArray audioPayload2 = QByteArrayLiteral("\x62\xAA\xBB\xCC");
+
+    QByteArray stream;
+    stream.append(LibreConnect::LiveFlvMuxer::flvHeader(true, true));
+    stream.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x12, 0, scriptPayload));
+    stream.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 42, audioPayload1));
+    stream.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 0x01020304U, videoPayload));
+    stream.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0x01020320U, audioPayload2));
+
+    // Feed 1 byte at a time for header + script tag + first audio tag
+    const int splitPoint = 13 + (15 + scriptPayload.size()) + 7;
+    for (int i = 0; i < splitPoint; ++i) {
+        reader.feed(stream.mid(i, 1));
+    }
+    QVERIFY(reader.headerSkipped());
+    QCOMPARE(parsed.size(), 0); // audio tag 1 not complete yet
+
+    // Feed remaining in uneven chunks (3, 7, rest)
+    reader.feed(stream.mid(splitPoint, 3));
+    reader.feed(stream.mid(splitPoint + 3, 7));
+    reader.feed(stream.mid(splitPoint + 10));
+
+    QVERIFY(!reader.hasError());
+    QCOMPARE(reader.bufferedBytes(), 0);
+    QCOMPARE(parsed.size(), 3); // 0x12 script tag ignored
+
+    QCOMPARE(std::get<0>(parsed.at(0)), static_cast<quint8>(0x08));
+    QCOMPARE(std::get<1>(parsed.at(0)), static_cast<quint32>(42));
+    QCOMPARE(std::get<2>(parsed.at(0)), audioPayload1);
+
+    QCOMPARE(std::get<0>(parsed.at(1)), static_cast<quint8>(0x09));
+    QCOMPARE(std::get<1>(parsed.at(1)), static_cast<quint32>(0x01020304U));
+    QCOMPARE(std::get<2>(parsed.at(1)), videoPayload);
+
+    QCOMPARE(std::get<0>(parsed.at(2)), static_cast<quint8>(0x08));
+    QCOMPARE(std::get<1>(parsed.at(2)), static_cast<quint32>(0x01020320U));
+    QCOMPARE(std::get<2>(parsed.at(2)), audioPayload2);
+
+    // Invalid header sets error flag cleanly
+    reader.reset();
+    reader.feed(QByteArrayLiteral("NOT_FLV_1234567890"));
+    QVERIFY(reader.hasError());
+}
+
+void LiveTests::testFfmpegPublishArgBuilderAndLavfiRoundTrip()
+{
+    // 1) FfmpegLocator parsers: Windows dshow, Linux pulse/alsa, V4L2 formats
+    const QString sampleDshow = QStringLiteral(
+        "[dshow @ 000001] \"Integrated Webcam\" (video)\n"
+        "[dshow @ 000001]   Alternative name \"@device_pnp_\\\\?\\usb#vid_046d#{65e8773d}\\global\"\n"
+        "[dshow @ 000001] \"Microphone (Realtek Audio)\" (audio)\n"
+        "[dshow @ 000001]   Alternative name \"@device_cm_{33d9a762}\\wave_{abcd}\"\n");
+    const auto dshowVideo = LibreConnect::FfmpegLocator::parseDshowDevicesOutput(sampleDshow, true);
+    QCOMPARE(dshowVideo.size(), 1);
+    QCOMPARE(dshowVideo.at(0).label, QStringLiteral("Integrated Webcam"));
+    QVERIFY(dshowVideo.at(0).id.startsWith(QStringLiteral("@device_pnp_")));
+
+    const auto dshowAudio = LibreConnect::FfmpegLocator::parseDshowDevicesOutput(sampleDshow, false);
+    QCOMPARE(dshowAudio.size(), 1);
+    QCOMPARE(dshowAudio.at(0).label, QStringLiteral("Microphone (Realtek Audio)"));
+    QVERIFY(dshowAudio.at(0).id.startsWith(QStringLiteral("@device_cm_")));
+
+    const QString samplePulse = QStringLiteral(
+        "Auto-detected sources for pulse:\n"
+        "  alsa_output.pci.monitor [Monitor of Built-in Audio] (none)\n"
+        "* alsa_input.pci [Built-in Audio Analog Stereo] (none)\n");
+    const auto pulseDevs = LibreConnect::FfmpegLocator::parseSourcesOutput(samplePulse, QStringLiteral("pulse"));
+    QCOMPARE(pulseDevs.size(), 2);
+    QCOMPARE(pulseDevs.at(0).id, QStringLiteral("alsa_input.pci")); // default real mic prioritized before .monitor
+    QVERIFY(pulseDevs.at(0).isDefault);
+
+    const QString sampleProcPcm = QStringLiteral(
+        "00-00: ALC256 Analog : ALC256 Analog : playback 1 : capture 1\n"
+        "01-03: HDMI 0 : HDMI 0 : playback 1\n");
+    const auto alsaPcm = LibreConnect::FfmpegLocator::parseAlsaPcmOutput(sampleProcPcm);
+    QCOMPARE(alsaPcm.size(), 1);
+    QCOMPARE(alsaPcm.at(0).id, QStringLiteral("plughw:0,0"));
+
+    bool hasMjpeg = false;
+    QVERIFY(LibreConnect::FfmpegLocator::v4l2OutputHasCaptureFormats(
+        QStringLiteral("[video4linux2,v4l2 @ 0x1] Compressed: mjpeg : Motion-JPEG : 640x480\n"), &hasMjpeg));
+    QVERIFY(hasMjpeg);
+    QVERIFY(!LibreConnect::FfmpegLocator::v4l2OutputHasCaptureFormats(
+        QStringLiteral("[video4linux2,v4l2 @ 0x1] Not a video capture device.\n"), &hasMjpeg));
+
+    // 2) Arg builder checks across Linux/Windows and encoder fallback chains
+    LibreConnect::CaptureCapabilities linuxCaps;
+    linuxCaps.platform = LibreConnect::CapturePlatform::Linux;
+    linuxCaps.hasPulse = true;
+    linuxCaps.hasAlsa = true;
+    linuxCaps.hasV4l2 = true;
+    linuxCaps.hasNellymoser = true;
+    linuxCaps.hasAac = true;
+    linuxCaps.hasLibx264 = true;
+    linuxCaps.hasLibopenh264 = true;
+    linuxCaps.hasFlvVideo = true;
+
+    const QStringList pulseAudioArgs = LibreConnect::LiveMediaPublisher::buildAudioArgs(
+        {QStringLiteral("alsa_input.pci"), QString(), true, false}, linuxCaps);
+    QVERIFY(pulseAudioArgs.contains(QStringLiteral("pulse")));
+    QVERIFY(pulseAudioArgs.contains(QStringLiteral("nellymoser")));
+    QVERIFY(pulseAudioArgs.contains(QStringLiteral("22050")));
+    QCOMPARE(pulseAudioArgs.last(), QStringLiteral("pipe:1"));
+
+    // ALSA fallback + AAC fallback
+    LibreConnect::CaptureCapabilities alsaAacCaps = linuxCaps;
+    alsaAacCaps.hasPulse = false;
+    alsaAacCaps.hasNellymoser = false;
+    const QStringList alsaAacArgs = LibreConnect::LiveMediaPublisher::buildAudioArgs(
+        {QString(), QString(), true, false}, alsaAacCaps);
+    QVERIFY(alsaAacArgs.contains(QStringLiteral("alsa")));
+    QVERIFY(alsaAacArgs.contains(QStringLiteral("default")));
+    QVERIFY(alsaAacArgs.contains(QStringLiteral("aac")));
+    QVERIFY(alsaAacArgs.contains(QStringLiteral("44100")));
+
+    // V4L2 MJPEG vs no-MJPEG fallback + encoder priority libx264 -> libopenh264 -> flv
+    const QStringList v4lMjpegArgs = LibreConnect::LiveMediaPublisher::buildVideoArgs(
+        {QStringLiteral("/dev/video0"), QString(), true, false}, linuxCaps);
+    QVERIFY(v4lMjpegArgs.contains(QStringLiteral("video4linux2")));
+    QVERIFY(v4lMjpegArgs.contains(QStringLiteral("mjpeg")));
+    QVERIFY(v4lMjpegArgs.contains(QStringLiteral("libx264")));
+
+    LibreConnect::CaptureCapabilities openh264Caps = linuxCaps;
+    openh264Caps.hasLibx264 = false;
+    const QStringList v4lFallbackArgs = LibreConnect::LiveMediaPublisher::buildVideoArgs(
+        {QStringLiteral("/dev/video2"), QString(), false, false}, openh264Caps);
+    QVERIFY(!v4lFallbackArgs.contains(QStringLiteral("mjpeg")));
+    QVERIFY(v4lFallbackArgs.contains(QStringLiteral("libopenh264")));
+
+    LibreConnect::CaptureCapabilities flvOnlyCaps = openh264Caps;
+    flvOnlyCaps.hasLibopenh264 = false;
+    QCOMPARE(LibreConnect::LiveMediaPublisher::selectVideoEncoder(flvOnlyCaps), QStringLiteral("flv"));
+
+    // Windows dshow args
+    LibreConnect::CaptureCapabilities winCaps;
+    winCaps.platform = LibreConnect::CapturePlatform::Windows;
+    winCaps.hasDshow = true;
+    winCaps.hasNellymoser = true;
+    winCaps.hasLibx264 = true;
+    const QStringList winVideoArgs = LibreConnect::LiveMediaPublisher::buildVideoArgs(
+        {QStringLiteral("@device_pnp_cam0"), QString(), true, false}, winCaps);
+    QVERIFY(winVideoArgs.contains(QStringLiteral("dshow")));
+    QVERIFY(winVideoArgs.contains(QStringLiteral("video=@device_pnp_cam0")));
+
+    // 3) Live FFmpeg lavfi round-trip + monotonic timestamp continuity across mic restart
+    const QString ffmpegExe = LibreConnect::FfmpegLocator::findFfmpegExecutable();
+    if (ffmpegExe.isEmpty()) {
+        return;
+    }
+
+    LibreConnect::LiveMediaPublisher pub;
+    pub.setDummyModeForTest(true);
+
+    QList<QPair<quint32, QByteArray>> audioTags;
+    QList<QPair<quint32, QByteArray>> videoTags;
+    QObject::connect(&pub, &LibreConnect::LiveMediaPublisher::audioTagReady, &pub,
+                     [&audioTags](quint32 ts, const QByteArray &payload) {
+                         audioTags.append({ts, payload});
+                     });
+    QObject::connect(&pub, &LibreConnect::LiveMediaPublisher::videoTagReady, &pub,
+                     [&videoTags](quint32 ts, const QByteArray &payload) {
+                         videoTags.append({ts, payload});
+                     });
+
+    QVERIFY(pub.startAudio());
+    QVERIFY(pub.startVideo());
+    QVERIFY(pub.isAudioRunning());
+    QVERIFY(pub.isVideoRunning());
+
+    QTRY_VERIFY_WITH_TIMEOUT(audioTags.size() >= 3 && videoTags.size() >= 2, 5000);
+
+    // Verify LiveFrameDemuxer::mux -> demux round trip on captured FLV tags
+    const QByteArray muxedAudio = LibreConnect::LiveFrameDemuxer::mux(
+        0x03, audioTags.first().first, QStringLiteral("nsID_7"), audioTags.first().second);
+    const auto demuxedAudio = LibreConnect::LiveFrameDemuxer::demux(muxedAudio);
+    QVERIFY(demuxedAudio.valid);
+    QCOMPARE(demuxedAudio.frameType, static_cast<std::uint8_t>(0x03));
+    QCOMPARE(demuxedAudio.nsId, QStringLiteral("nsID_7"));
+    QCOMPARE(demuxedAudio.timestampMs, audioTags.first().first);
+    QCOMPARE(demuxedAudio.payload, audioTags.first().second);
+
+    // Stop audio (simulating mute) and restart -> timestamps must stay monotonic (>= lastPreMuteTs)
+    const quint32 lastPreMuteTs = audioTags.last().first;
+    const int preCount = audioTags.size();
+    pub.stopAudio();
+    QVERIFY(!pub.isAudioRunning());
+    QVERIFY(pub.isVideoRunning()); // independent pipeline unaffected
+
+    QVERIFY(pub.startAudio());
+    QTRY_VERIFY_WITH_TIMEOUT(audioTags.size() >= preCount + 2, 5000);
+    QVERIFY(audioTags.at(preCount).first >= lastPreMuteTs);
+    for (int i = 1; i < audioTags.size(); ++i) {
+        QVERIFY(audioTags.at(i).first >= audioTags.at(i - 1).first);
+    }
+
+    pub.stopAll();
+    QVERIFY(!pub.isAudioRunning());
+    QVERIFY(!pub.isVideoRunning());
 }
 
 QTEST_MAIN(LiveTests)
