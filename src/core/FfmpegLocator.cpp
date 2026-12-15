@@ -19,6 +19,7 @@ struct FfmpegProbeCache
     QHash<QString, QString> encodersByExe;
     QHash<QString, QString> sourcesByExeAndFormat;
     QHash<QString, QString> dshowByExe;
+    QHash<QString, QString> v4l2ByExeAndNode;
 };
 
 FfmpegProbeCache &probeCache()
@@ -176,18 +177,32 @@ QString FfmpegLocator::queryDshowDevicesOutput(const QString &ffmpegExe, bool us
     return out;
 }
 
-QString FfmpegLocator::queryV4l2FormatsOutput(const QString &ffmpegExe, const QString &deviceNode)
+QString FfmpegLocator::queryV4l2FormatsOutput(const QString &ffmpegExe, const QString &deviceNode, bool useCache)
 {
     if (ffmpegExe.isEmpty() || deviceNode.isEmpty()) {
         return {};
     }
-    return runFfmpegProbe(
+    const QString key = ffmpegExe + QLatin1Char('|') + deviceNode;
+    auto &cache = probeCache();
+    if (useCache) {
+        QMutexLocker locker(&cache.mutex);
+        const auto it = cache.v4l2ByExeAndNode.constFind(key);
+        if (it != cache.v4l2ByExeAndNode.cend()) {
+            return *it;
+        }
+    }
+    const QString out = runFfmpegProbe(
         ffmpegExe,
         {QStringLiteral("-hide_banner"),
          QStringLiteral("-f"), QStringLiteral("v4l2"),
          QStringLiteral("-list_formats"), QStringLiteral("all"),
          QStringLiteral("-i"), deviceNode},
         2500);
+    {
+        QMutexLocker locker(&cache.mutex);
+        cache.v4l2ByExeAndNode.insert(key, out);
+    }
+    return out;
 }
 
 bool FfmpegLocator::hasInputDeviceInOutput(const QString &devicesOutput, const QString &deviceName)
@@ -432,6 +447,7 @@ void FfmpegLocator::clearCacheForTest()
     cache.encodersByExe.clear();
     cache.sourcesByExeAndFormat.clear();
     cache.dshowByExe.clear();
+    cache.v4l2ByExeAndNode.clear();
 }
 
 } // namespace LibreConnect

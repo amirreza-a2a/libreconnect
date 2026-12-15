@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -207,7 +208,6 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateVideoDevices(const QString &
     const QString dshowOut = FfmpegLocator::queryDshowDevicesOutput(ffmpegExe, !refresh);
     out = FfmpegLocator::parseDshowDevicesOutput(dshowOut, true);
 #else
-    Q_UNUSED(refresh);
     QDir v4lDir(QStringLiteral("/sys/class/video4linux"));
     if (!v4lDir.exists()) {
         return out;
@@ -222,7 +222,7 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateVideoDevices(const QString &
         if (!QFileInfo::exists(devPath)) {
             continue;
         }
-        const QString fmtOut = FfmpegLocator::queryV4l2FormatsOutput(ffmpegExe, devPath);
+        const QString fmtOut = FfmpegLocator::queryV4l2FormatsOutput(ffmpegExe, devPath, !refresh);
         bool supportsMjpeg = false;
         if (!FfmpegLocator::v4l2OutputHasCaptureFormats(fmtOut, &supportsMjpeg)) {
             continue; // Skip metadata-only / non-capture V4L2 nodes (e.g. UVC metadata nodes)
@@ -420,32 +420,46 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
     spec.dummyLavfi = effectiveDummyMode() || inputFormat == QLatin1String("lavfi")
         || deviceId.startsWith(QLatin1String("lavfi:"));
 
+    if (!spec.dummyLavfi && spec.deviceId.isEmpty()
+        && (caps.platform == CapturePlatform::Windows || spec.inputFormat == QLatin1String("dshow"))) {
+        const auto devs = enumerateAudioDevices(ffmpegExe, false);
+        if (!devs.isEmpty()) {
+            spec.deviceId = devs.constFirst().id;
+        }
+    }
+
     auto scoped = std::make_unique<ScopedFfmpegProcess>();
     QProcess &proc = scoped->process();
+    QProcess *rawProc = &proc;
 
-    connect(&proc, &QProcess::readyReadStandardOutput, this, [this]() {
-        if (!m_audioProcess) {
+    connect(&proc, &QProcess::readyReadStandardOutput, this, [this, rawProc]() {
+        if (!m_audioProcess || &m_audioProcess->process() != rawProc) {
             return;
         }
-        const QByteArray data = m_audioProcess->process().readAllStandardOutput();
+        const QByteArray data = rawProc->readAllStandardOutput();
         if (!data.isEmpty()) {
             m_audioTagReader.feed(data);
+            if (m_audioTagReader.hasError()) {
+                stopAudio();
+                emit audioError(tr("جریان FLV خروجی میکروفون معتبر نیست."));
+            }
         }
     });
-    connect(&proc, &QProcess::readyReadStandardError, this, [this]() {
-        if (!m_audioProcess) {
+    connect(&proc, &QProcess::readyReadStandardError, this, [this, rawProc]() {
+        if (!m_audioProcess || &m_audioProcess->process() != rawProc) {
             return;
         }
-        appendTail(m_audioStderrTail, m_audioProcess->process().readAllStandardError());
+        appendTail(m_audioStderrTail, rawProc->readAllStandardError());
     });
     connect(&proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this](int exitCode, QProcess::ExitStatus exitStatus) {
-                if (!m_audioProcess) {
+            [this, rawProc](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (!m_audioProcess || &m_audioProcess->process() != rawProc) {
                     return;
                 }
                 const QString errTail = QString::fromUtf8(m_audioStderrTail).trimmed();
-                m_audioProcess->process().disconnect(this);
-                m_audioProcess.reset();
+                rawProc->disconnect(this);
+                auto finishedProc = std::shared_ptr<ScopedFfmpegProcess>(std::move(m_audioProcess));
+                QTimer::singleShot(0, this, [finishedProc]() {});
                 emit stateChanged();
                 if (exitStatus != QProcess::NormalExit || exitCode != 0) {
                     emit audioError(errTail.isEmpty()
@@ -500,6 +514,14 @@ bool LiveMediaPublisher::startVideo(const QString &deviceId,
     spec.dummyLavfi = effectiveDummyMode() || inputFormat == QLatin1String("lavfi")
         || deviceId.startsWith(QLatin1String("lavfi:"));
 
+    if (!spec.dummyLavfi && spec.deviceId.isEmpty()
+        && (caps.platform == CapturePlatform::Windows || spec.inputFormat == QLatin1String("dshow"))) {
+        const auto devs = enumerateVideoDevices(ffmpegExe, false);
+        if (!devs.isEmpty()) {
+            spec.deviceId = devs.constFirst().id;
+        }
+    }
+
     m_videoMjpegFallbackUsed = false;
     return startVideoInternal(spec, caps);
 }
@@ -527,25 +549,30 @@ bool LiveMediaPublisher::startVideoInternal(const VideoCaptureSpec &spec, const 
 
     auto scoped = std::make_unique<ScopedFfmpegProcess>();
     QProcess &proc = scoped->process();
+    QProcess *rawProc = &proc;
 
-    connect(&proc, &QProcess::readyReadStandardOutput, this, [this]() {
-        if (!m_videoProcess) {
+    connect(&proc, &QProcess::readyReadStandardOutput, this, [this, rawProc]() {
+        if (!m_videoProcess || &m_videoProcess->process() != rawProc) {
             return;
         }
-        const QByteArray data = m_videoProcess->process().readAllStandardOutput();
+        const QByteArray data = rawProc->readAllStandardOutput();
         if (!data.isEmpty()) {
             m_videoTagReader.feed(data);
+            if (m_videoTagReader.hasError()) {
+                stopVideo();
+                emit videoError(tr("جریان FLV خروجی وب‌کم معتبر نیست."));
+            }
         }
     });
-    connect(&proc, &QProcess::readyReadStandardError, this, [this]() {
-        if (!m_videoProcess) {
+    connect(&proc, &QProcess::readyReadStandardError, this, [this, rawProc]() {
+        if (!m_videoProcess || &m_videoProcess->process() != rawProc) {
             return;
         }
-        appendTail(m_videoStderrTail, m_videoProcess->process().readAllStandardError());
+        appendTail(m_videoStderrTail, rawProc->readAllStandardError());
     });
     connect(&proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this](int exitCode, QProcess::ExitStatus exitStatus) {
-                if (!m_videoProcess) {
+            [this, rawProc](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (!m_videoProcess || &m_videoProcess->process() != rawProc) {
                     return;
                 }
                 const QString errTail = QString::fromUtf8(m_videoStderrTail).trimmed();
@@ -556,8 +583,9 @@ bool LiveMediaPublisher::startVideoInternal(const VideoCaptureSpec &spec, const 
                     && m_videoTagsThisRun == 0
                     && (exitStatus != QProcess::NormalExit || exitCode != 0);
 
-                m_videoProcess->process().disconnect(this);
-                m_videoProcess.reset();
+                rawProc->disconnect(this);
+                auto finishedProc = std::shared_ptr<ScopedFfmpegProcess>(std::move(m_videoProcess));
+                QTimer::singleShot(0, this, [finishedProc]() {});
 
                 if (shouldRetryWithoutMjpeg) {
                     m_videoMjpegFallbackUsed = true;

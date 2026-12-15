@@ -2024,6 +2024,23 @@ void LiveTests::testCameraVoipVideoDemuxAlongsideScreenshare()
     client.ingestBinaryMessageForTest(buildWsFrame(0x04, 310, "nsID_0", QByteArrayLiteral("\x00\x00\x14\x00\x44\x46\x30\x56\x30\x56\x03\x04")));
     QVERIFY(!client.unsupportedVideoNotice().isEmpty());
     QVERIFY(!client.unsupportedWebcamNotice().isEmpty());
+
+    // 6) Unchunked F0V0V (no 0x00 0x00 chunk header) must also trigger notice immediately without stalling
+    LiveRoomClient unchunkedClient;
+    const QJsonObject unchunkedSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_200")}},
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/screenshare_10")}}
+        }}
+    };
+    unchunkedClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(unchunkedSync).toJson()));
+    unchunkedClient.ingestBinaryMessageForTest(buildWsFrame(0x04, 100, "nsID_0", QByteArrayLiteral("\x14\x00\x44\x46\x30\x56\x30\x56\x01\x02")));
+    QVERIFY(!unchunkedClient.unsupportedWebcamNotice().isEmpty());
+    QVERIFY(unchunkedClient.unsupportedVideoNotice().isEmpty());
+    unchunkedClient.ingestBinaryMessageForTest(buildWsFrame(0x04, 110, "nsID_1", QByteArrayLiteral("\x14\x00\x44\x46\x30\x56\x30\x56\x03\x04")));
+    QVERIFY(!unchunkedClient.unsupportedVideoNotice().isEmpty());
 }
 
 void LiveTests::testCameraVoipWebcamStopAndUnsubscribe()
@@ -2345,6 +2362,18 @@ void LiveTests::testFfmpegPublishArgBuilderAndLavfiRoundTrip()
     pub.stopAll();
     QVERIFY(!pub.isAudioRunning());
     QVERIFY(!pub.isVideoRunning());
+
+    // 4) Process exit / error cleanup (deferred QProcess destruction must not UAF and must emit error cleanly)
+    LibreConnect::LiveMediaPublisher failPub;
+    failPub.setDummyModeForTest(false);
+    QSignalSpy audioErrSpy(&failPub, &LibreConnect::LiveMediaPublisher::audioError);
+    QSignalSpy videoErrSpy(&failPub, &LibreConnect::LiveMediaPublisher::videoError);
+    failPub.startAudio(QStringLiteral("/dev/nonexistent_lc_audio_test"), QStringLiteral("alsa"), true);
+    failPub.startVideo(QStringLiteral("/dev/nonexistent_lc_video_test"), QStringLiteral("v4l2"), false);
+    QTRY_VERIFY_WITH_TIMEOUT(audioErrSpy.count() >= 1 && videoErrSpy.count() >= 1, 5000);
+    QCoreApplication::processEvents(); // Flush deferred QTimer::singleShot process cleanup
+    QVERIFY(!failPub.isAudioRunning());
+    QVERIFY(!failPub.isVideoRunning());
 }
 
 void LiveTests::testPublishRightsDetectionFromSoSync()
@@ -2369,6 +2398,39 @@ void LiveTests::testPublishRightsDetectionFromSoSync()
     QVERIFY(scriptOn.contains(QStringLiteral("var lcWireDebug = true;")));
     QVERIFY(scriptOn.contains(QStringLiteral("[LiveDebug WSOut Text]")));
     QVERIFY(scriptOn.contains(QStringLiteral("[LiveDebug WSOut Bin]")));
+
+    // Verify observerScriptSource executes cleanly in QJSEngine and redacts tokens/tickets
+    {
+        QQmlEngine jsEngine;
+        const QString harness = QStringLiteral(
+            "(function() {"
+            "  var logs = [];"
+            "  var window = { location: { origin: 'https://vc2.shirazu.ac.ir', hostname: 'vc2.shirazu.ac.ir', href: 'https://vc2.shirazu.ac.ir/r1' }, addEventListener: function(){} };"
+            "  var document = { title: 'Test', addEventListener: function(){} };"
+            "  var console = { info: function(m) { logs.push(String(m)); } };"
+            "  var sent = [];"
+            "  function WebSocket(u) { this.url = u; }"
+            "  WebSocket.CONNECTING = 0; WebSocket.OPEN = 1; WebSocket.CLOSING = 2; WebSocket.CLOSED = 3;"
+            "  WebSocket.prototype.send = function(d) { sent.push(d); };"
+            "  window.WebSocket = WebSocket;"
+            "  %1\n"
+            "  var ws = new window.WebSocket('wss://vc2.shirazu.ac.ir:1443/');"
+            "  ws.send(JSON.stringify({ type: 'NCFunc', params: { ticket: 'SECRET_TKT', sessionToken: 'SECRET_TOK' } }));"
+            "  ws.send('ticket=START_TKT&BREEZESESSION=BRZ123&ok=1');"
+            "  ws.send(new Uint8Array([0x04, 0x00, 0x00, 0x00, 0x64, 0xAA, 0xBB]).buffer);"
+            "  return logs.join('\\n');"
+            "})();").arg(scriptOn);
+        const QJSValue res = jsEngine.evaluate(harness);
+        QVERIFY2(!res.isError(), qPrintable(res.toString()));
+        const QString logged = res.toString();
+        QVERIFY(logged.contains(QStringLiteral("[LiveDebug WSOut Text]")));
+        QVERIFY(logged.contains(QStringLiteral("[LiveDebug WSOut Bin] len=7 hex=04 00 00 00 64 aa bb")));
+        QVERIFY(!logged.contains(QStringLiteral("SECRET_TKT")));
+        QVERIFY(!logged.contains(QStringLiteral("SECRET_TOK")));
+        QVERIFY(!logged.contains(QStringLiteral("START_TKT")));
+        QVERIFY(!logged.contains(QStringLiteral("BRZ123")));
+        QVERIFY(logged.contains(QStringLiteral("<REDACTED>")));
+    }
 
     // 2) Presenter defaults to canPublishAudio=true, canPublishVideo=true
     {
@@ -2431,6 +2493,23 @@ void LiveTests::testPublishRightsDetectionFromSoSync()
     studentClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(stagePodSync).toJson()));
     QVERIFY(studentClient.subscribedSharedObjectsForTest().contains(QStringLiteral("public/all/FtStage1")));
     QVERIFY(studentClient.subscribedSharedObjectsForTest().contains(QStringLiteral("public/all/FtStage")));
+
+    // FtStage generic playback state ("video": true/false without userID/rights keys) must NOT grant/revoke student publish rights
+    const QJsonObject stagePlaybackTrue{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("soName"), QStringLiteral("public/all/FtStage1")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{
+                {QStringLiteral("code"), QStringLiteral("change")},
+                {QStringLiteral("name"), QStringLiteral("200")},
+                {QStringLiteral("newValue"), QJsonObject{
+                    {QStringLiteral("video"), true}
+                }}
+            }
+        }}
+    };
+    studentClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(stagePlaybackTrue).toJson()));
+    QVERIFY(!studentClient.canPublishVideo());
 
     // Per-user audioRights grant in gShell_users
     const QJsonObject userGrantSync{
@@ -2717,6 +2796,37 @@ void LiveTests::testOutboundPublishProtocolAndSelfEchoGuard()
     QVERIFY(!client.publishError().isEmpty());
     QVERIFY(!client.publishingAudio());
     QVERIFY(client.publishStreamName().isEmpty());
+
+    // 8) Self-stream echo guard must NOT collide when userID is a numeric prefix of another user (77 vs 777)
+    LiveRoomClient prefixClient;
+    const QJsonObject login77{
+        {QStringLiteral("type"), QStringLiteral("NCSink")},
+        {QStringLiteral("method"), QStringLiteral("onCommand")},
+        {QStringLiteral("command"), QStringLiteral("loginHandler2")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("arg_0"), QJsonObject{
+                {QStringLiteral("command"), QStringLiteral("accepted")},
+                {QStringLiteral("userName"), QStringLiteral("Student77")},
+                {QStringLiteral("role"), QStringLiteral("viewer")},
+                {QStringLiteral("userID"), 77},
+                {QStringLiteral("canPublishAudio"), true}
+            }}
+        }}
+    };
+    prefixClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(login77).toJson()));
+    prefixClient.togglePublishAudio();
+    const QJsonObject prefixEchoSync{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("name"), QStringLiteral("public/all/streamList")},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_77")}},
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")}, {QStringLiteral("name"), QStringLiteral("public/v1/cameraVoip_777")}}
+        }}
+    };
+    prefixClient.ingestTextMessageForTest(QString::fromUtf8(QJsonDocument(prefixEchoSync).toJson()));
+    QCOMPARE(prefixClient.activeStreams().size(), 1);
+    QCOMPARE(prefixClient.activeStreams().at(0).toMap().value(QStringLiteral("streamName")).toString(),
+             QStringLiteral("public/v1/cameraVoip_777"));
 }
 
 QTEST_MAIN(LiveTests)

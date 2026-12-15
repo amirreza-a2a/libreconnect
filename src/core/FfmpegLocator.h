@@ -44,7 +44,7 @@ public:
     static QString queryEncodersOutput(const QString &ffmpegExe, bool useCache = true);
     static QString querySourcesOutput(const QString &ffmpegExe, const QString &inputFormat, bool useCache = true);
     static QString queryDshowDevicesOutput(const QString &ffmpegExe, bool useCache = true);
-    static QString queryV4l2FormatsOutput(const QString &ffmpegExe, const QString &deviceNode);
+    static QString queryV4l2FormatsOutput(const QString &ffmpegExe, const QString &deviceNode, bool useCache = true);
 
     static bool hasInputDeviceInOutput(const QString &devicesOutput, const QString &deviceName);
     static bool hasEncoderInOutput(const QString &encodersOutput, const QString &encoderName);

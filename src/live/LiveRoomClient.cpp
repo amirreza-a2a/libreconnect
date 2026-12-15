@@ -187,24 +187,29 @@ std::optional<bool> firstOptionalBool(const QJsonObject &obj, const QStringList 
 void extractRightsFlags(const QJsonObject &obj,
                         std::optional<bool> &audioOut,
                         std::optional<bool> &videoOut,
-                        bool includeRoomKeys)
+                        bool includeRoomKeys,
+                        bool includeBareMediaKeys)
 {
     QStringList audioKeys{
         QStringLiteral("canPublishAudio"), QStringLiteral("audioRights"),
         QStringLiteral("hasAudioRights"), QStringLiteral("micRights"),
         QStringLiteral("allowAudio"), QStringLiteral("enableAudio"),
-        QStringLiteral("canSpeak"), QStringLiteral("microphone"),
-        QStringLiteral("audioEnabled"), QStringLiteral("micEnabled"),
-        QStringLiteral("audio")
+        QStringLiteral("canSpeak"),
+        QStringLiteral("audioEnabled"), QStringLiteral("micEnabled")
     };
     QStringList videoKeys{
         QStringLiteral("canPublishVideo"), QStringLiteral("videoRights"),
         QStringLiteral("hasVideoRights"), QStringLiteral("camRights"),
         QStringLiteral("cameraRights"), QStringLiteral("allowVideo"),
         QStringLiteral("enableVideo"), QStringLiteral("canShareCamera"),
-        QStringLiteral("cameraEnabled"), QStringLiteral("videoEnabled"),
-        QStringLiteral("camera"), QStringLiteral("video")
+        QStringLiteral("cameraEnabled"), QStringLiteral("videoEnabled")
     };
+    if (includeBareMediaKeys) {
+        audioKeys << QStringLiteral("microphone")
+                  << QStringLiteral("audio");
+        videoKeys << QStringLiteral("camera")
+                  << QStringLiteral("video");
+    }
     if (includeRoomKeys) {
         audioKeys << QStringLiteral("allParticipantsAudio")
                   << QStringLiteral("participantsAudio")
@@ -228,9 +233,26 @@ void extractRightsFlags(const QJsonObject &obj,
     for (const QString &nestedKey : {QStringLiteral("rights"), QStringLiteral("permissions")}) {
         const QJsonValue nested = obj.value(nestedKey);
         if (nested.isObject()) {
-            extractRightsFlags(nested.toObject(), audioOut, videoOut, includeRoomKeys);
+            extractRightsFlags(nested.toObject(), audioOut, videoOut, includeRoomKeys, includeBareMediaKeys);
         }
     }
+}
+
+bool streamNameMatchesUserId(const QString &streamName, const QString &userId)
+{
+    if (streamName.isEmpty() || userId.isEmpty()) {
+        return false;
+    }
+    const QString needle = QStringLiteral("cameraVoip_") + userId;
+    const qsizetype idx = streamName.indexOf(needle);
+    if (idx < 0) {
+        return false;
+    }
+    if (idx > 0 && streamName.at(idx - 1) != QLatin1Char('/')) {
+        return false;
+    }
+    const qsizetype afterIdx = idx + needle.size();
+    return afterIdx == streamName.size() || !streamName.at(afterIdx).isDigit();
 }
 
 bool isStreamListSoName(const QString &soName)
@@ -1782,8 +1804,7 @@ void LiveRoomClient::handleSoSync(const QJsonObject &obj)
                      && (sName == m_publishStreamName
                          || sName.endsWith(QLatin1Char('/') + m_publishStreamName)
                          || m_publishStreamName.endsWith(QLatin1Char('/') + sName)))
-                    || (!m_userId.isEmpty()
-                        && sName.contains(QStringLiteral("cameraVoip_%1").arg(m_userId))));
+                    || streamNameMatchesUserId(sName, m_userId));
 
             if (code == QLatin1String("delete") || code == QLatin1String("remove")) {
                 if (!isOwnPublishStream) {
@@ -2038,7 +2059,7 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             {
                 std::optional<bool> initAudio;
                 std::optional<bool> initVideo;
-                extractRightsFlags(arg0, initAudio, initVideo, false);
+                extractRightsFlags(arg0, initAudio, initVideo, false, true);
                 if (initAudio.has_value() && *initAudio) {
                     m_hasUserAudioOverride = true;
                     m_userAudioAllowed = true;
@@ -2114,7 +2135,9 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         } else if (paramsVal.isArray() && !paramsVal.toArray().isEmpty() && paramsVal.toArray().first().isObject()) {
             targetObj = paramsVal.toArray().first().toObject();
         }
-        if (!targetObj.isEmpty()) {
+        if (!targetObj.isEmpty()
+            && !targetObj.contains(QStringLiteral("streamName"))
+            && !targetObj.contains(QStringLiteral("podID"))) {
             const QString targetUid = firstNonEmptyString(
                 targetObj, {QStringLiteral("userID"), QStringLiteral("userId"), QStringLiteral("id")});
             if (targetUid.isEmpty() || targetUid == m_userId) {
@@ -2127,7 +2150,15 @@ void LiveRoomClient::handleTextMessage(const QString &message)
                         emit roomInfoChanged();
                     }
                 }
-                updatePublishRightsFromUserObj(targetObj, targetUid, command);
+                if (targetUid.isEmpty()) {
+                    updatePublishRightsFromRoomOrStage(targetObj, command);
+                    if (command.contains(QLatin1String("right"), Qt::CaseInsensitive)
+                        || command.contains(QLatin1String("permission"), Qt::CaseInsensitive)) {
+                        updatePublishRightsFromUserObj(targetObj, targetUid, command);
+                    }
+                } else {
+                    updatePublishRightsFromUserObj(targetObj, targetUid, command);
+                }
                 recomputePublishRights();
             }
         }
@@ -2238,8 +2269,11 @@ void LiveRoomClient::handleBinaryMessage(const QByteArray &data)
                         (static_cast<quint16>(static_cast<quint8>(frame.payload.at(0))) << 8)
                         | static_cast<quint16>(static_cast<quint8>(frame.payload.at(1)));
 
-                    if (chunkBuf.isEmpty() && remainingChunks > 1000 && isValidFlvVideoPayload(frame.payload)) {
-                        // Unfragmented FLV video tag directly
+                    if (chunkBuf.isEmpty()
+                        && remainingChunks > 1000
+                        && (isValidFlvVideoPayload(frame.payload)
+                            || frame.payload.left(16).contains(QByteArrayLiteral("F0V0V")))) {
+                        // Unfragmented FLV video tag (or unfragmented F0V0V) directly
                         reassembled = frame.payload;
                     } else if (remainingChunks <= 10000) {
                         chunkBuf.append(frame.payload.constData() + 2, frame.payload.size() - 2);
@@ -2606,7 +2640,7 @@ void LiveRoomClient::updatePublishRightsFromUserObj(const QJsonObject &userObj,
     Q_UNUSED(soName);
     std::optional<bool> audioFlag;
     std::optional<bool> videoFlag;
-    extractRightsFlags(userObj, audioFlag, videoFlag, false);
+    extractRightsFlags(userObj, audioFlag, videoFlag, false, true);
     if (audioFlag.has_value()) {
         m_hasUserAudioOverride = true;
         m_userAudioAllowed = *audioFlag;
@@ -2624,7 +2658,7 @@ void LiveRoomClient::updatePublishRightsFromRoomOrStage(const QJsonObject &obj, 
         || soName.contains(QLatin1String("Video"), Qt::CaseInsensitive);
     std::optional<bool> audioFlag;
     std::optional<bool> videoFlag;
-    extractRightsFlags(obj, audioFlag, videoFlag, true);
+    extractRightsFlags(obj, audioFlag, videoFlag, true, false);
 
     if (audioFlag.has_value() && !isStage) {
         m_roomAllowsAudio = *audioFlag;

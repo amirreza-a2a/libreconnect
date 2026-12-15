@@ -83,6 +83,7 @@ Rectangle {
         if (deviceSettingsPopup.opened) {
             deviceSettingsPopup.close()
         }
+        root.webcamCollapsed = false
         liveClient.stopPublishing()
         liveMpv.stopLive()
         webcamMpv.stopLive()
@@ -490,10 +491,10 @@ Rectangle {
                             }
                         }
 
-                        // Live Audio Control Strip (Mute / Volume / Voice Boost)
+                        // Live Audio Control Strip (Mute / Volume / Voice Boost / Mic & Webcam Publish)
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 46
+                            Layout.preferredHeight: Math.max(46, audioBarRow.implicitHeight + 14)
                             color: "#111622"
 
                             Rectangle {
@@ -505,121 +506,137 @@ Rectangle {
                             }
 
                             RowLayout {
+                                id: audioBarRow
                                 anchors.fill: parent
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
+                                anchors.topMargin: 7
+                                anchors.bottomMargin: 7
                                 spacing: 10
 
-                                AppButton {
-                                    compact: true
-                                    text: liveMpv.muted ? "🔇" : "🔊"
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: liveMpv.muted ? qsTr("وصل صدا") : qsTr("قطع صدا")
-                                    onClicked: liveMpv.toggleMute()
-                                }
+                                Flow {
+                                    id: audioControlsFlow
+                                    Layout.fillWidth: true
+                                    spacing: 8
 
-                                VolumeSlider {
-                                    id: liveVolSlider
-                                    Layout.preferredWidth: 110
-                                    value: liveMpv.volume
-                                    boosted: liveMpv.volume > 100
-                                    onMoved: {
-                                        if (liveMpv.muted && value > 0) {
-                                            liveMpv.muted = false
+                                    RowLayout {
+                                        spacing: 8
+                                        height: 30
+
+                                        AppButton {
+                                            compact: true
+                                            text: liveMpv.muted ? "🔇" : "🔊"
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: liveMpv.muted ? qsTr("وصل صدا") : qsTr("قطع صدا")
+                                            onClicked: liveMpv.toggleMute()
                                         }
-                                        liveMpv.volume = value
+
+                                        VolumeSlider {
+                                            id: liveVolSlider
+                                            Layout.preferredWidth: 110
+                                            value: liveMpv.volume
+                                            boosted: liveMpv.volume > 100
+                                            onMoved: {
+                                                if (liveMpv.muted && value > 0) {
+                                                    liveMpv.muted = false
+                                                }
+                                                liveMpv.volume = value
+                                            }
+                                        }
+
+                                        Label {
+                                            text: liveMpv.muted ? qsTr("بی‌صدا") : (Math.round(liveMpv.volume) + "%")
+                                            color: liveMpv.volume > 100 ? "#f59e0b" : "#94a3b8"
+                                            font.pixelSize: 11
+                                            Layout.preferredWidth: 42
+                                        }
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        primary: liveMpv.voiceEnhanceMode > 0
+                                        text: liveMpv.voiceEnhanceMode === 0
+                                              ? qsTr("🎙 تقویت صدا")
+                                              : (liveMpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو"))
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("چرخهٔ بهبود صدای زنده: خاموش ← شفاف ← استودیو")
+                                        onClicked: liveMpv.cycleVoiceEnhanceMode()
+                                    }
+
+                                    // Student / Presenter Mic & Webcam publish controls
+                                    Rectangle {
+                                        width: 1
+                                        height: 22
+                                        color: "#243045"
+                                        visible: liveClient.connected
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        primary: liveClient.publishingAudio
+                                        visible: liveClient.connected && liveClient.canPublishAudio
+                                        text: liveClient.publishingAudio ? qsTr("🎙 قطع میکروفون") : qsTr("🎙 میکروفون")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: liveClient.publishingAudio
+                                                      ? qsTr("توقف ارسال صدای میکروفون")
+                                                      : qsTr("شروع ارسال صدای میکروفون به کلاس")
+                                        onClicked: liveClient.togglePublishAudio()
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        visible: liveClient.connected && liveClient.publishingAudio
+                                        text: liveClient.micMuted ? qsTr("🔇 بی‌صدا") : qsTr("🎤 فعال")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: liveClient.micMuted
+                                                      ? qsTr("وصل مجدد میکروفون")
+                                                      : qsTr("بی‌صدا کردن موقت میکروفون")
+                                        onClicked: liveClient.toggleMicMute()
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        primary: liveClient.publishingVideo
+                                        visible: liveClient.connected && liveClient.canPublishVideo
+                                        text: liveClient.publishingVideo ? qsTr("📷 قطع وب‌کم") : qsTr("📷 وب‌کم")
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: liveClient.publishingVideo
+                                                      ? qsTr("توقف ارسال تصویر وب‌کم")
+                                                      : qsTr("شروع ارسال تصویر وب‌کم به کلاس")
+                                        onClicked: liveClient.togglePublishVideo()
+                                    }
+
+                                    Label {
+                                        visible: liveClient.connected && !liveClient.canPublishAudio && !liveClient.canPublishVideo
+                                        height: 30
+                                        width: Math.min(implicitWidth, audioControlsFlow.width)
+                                        verticalAlignment: Text.AlignVCenter
+                                        color: "#64748b"
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        text: qsTr("در انتظار مجوز میکروفون/وب‌کم از استاد")
+                                    }
+
+                                    AppButton {
+                                        id: deviceSettingsBtn
+                                        compact: true
+                                        visible: liveClient.connected && (liveClient.canPublishAudio || liveClient.canPublishVideo)
+                                        text: "⚙"
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: qsTr("انتخاب میکروفون و وب‌کم")
+                                        onClicked: {
+                                            liveClient.refreshMediaDevices()
+                                            if (deviceSettingsPopup.opened) {
+                                                deviceSettingsPopup.close()
+                                            } else {
+                                                deviceSettingsPopup.open()
+                                            }
+                                        }
                                     }
                                 }
 
-                                Label {
-                                    text: liveMpv.muted ? qsTr("بی‌صدا") : (Math.round(liveMpv.volume) + "%")
-                                    color: liveMpv.volume > 100 ? "#f59e0b" : "#94a3b8"
-                                    font.pixelSize: 11
-                                    Layout.preferredWidth: 42
-                                }
-
-                                AppButton {
-                                    compact: true
-                                    primary: liveMpv.voiceEnhanceMode > 0
-                                    text: liveMpv.voiceEnhanceMode === 0
-                                          ? qsTr("🎙 تقویت صدا")
-                                          : (liveMpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو"))
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("چرخهٔ بهبود صدای زنده: خاموش ← شفاف ← استودیو")
-                                    onClicked: liveMpv.cycleVoiceEnhanceMode()
-                                }
-
-                                // Student / Presenter Mic & Webcam publish controls
                                 Rectangle {
-                                    Layout.preferredWidth: 1
-                                    Layout.preferredHeight: 22
-                                    color: "#243045"
-                                    visible: liveClient.connected
-                                }
-
-                                AppButton {
-                                    compact: true
-                                    primary: liveClient.publishingAudio
-                                    visible: liveClient.connected && liveClient.canPublishAudio
-                                    text: liveClient.publishingAudio ? qsTr("🎙 قطع میکروفون") : qsTr("🎙 میکروفون")
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: liveClient.publishingAudio
-                                                  ? qsTr("توقف ارسال صدای میکروفون")
-                                                  : qsTr("شروع ارسال صدای میکروفون به کلاس")
-                                    onClicked: liveClient.togglePublishAudio()
-                                }
-
-                                AppButton {
-                                    compact: true
-                                    visible: liveClient.connected && liveClient.publishingAudio
-                                    text: liveClient.micMuted ? qsTr("🔇 بی‌صدا") : qsTr("🎤 فعال")
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: liveClient.micMuted
-                                                  ? qsTr("وصل مجدد میکروفون")
-                                                  : qsTr("بی‌صدا کردن موقت میکروفون")
-                                    onClicked: liveClient.toggleMicMute()
-                                }
-
-                                AppButton {
-                                    compact: true
-                                    primary: liveClient.publishingVideo
-                                    visible: liveClient.connected && liveClient.canPublishVideo
-                                    text: liveClient.publishingVideo ? qsTr("📷 قطع وب‌کم") : qsTr("📷 وب‌کم")
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: liveClient.publishingVideo
-                                                  ? qsTr("توقف ارسال تصویر وب‌کم")
-                                                  : qsTr("شروع ارسال تصویر وب‌کم به کلاس")
-                                    onClicked: liveClient.togglePublishVideo()
-                                }
-
-                                Label {
-                                    visible: liveClient.connected && !liveClient.canPublishAudio && !liveClient.canPublishVideo
-                                    color: "#64748b"
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
-                                    text: qsTr("در انتظار مجوز میکروفون/وب‌کم از استاد")
-                                }
-
-                                AppButton {
-                                    id: deviceSettingsBtn
-                                    compact: true
-                                    visible: liveClient.connected && (liveClient.canPublishAudio || liveClient.canPublishVideo)
-                                    text: "⚙"
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("انتخاب میکروفون و وب‌کم")
-                                    onClicked: {
-                                        liveClient.refreshMediaDevices()
-                                        if (deviceSettingsPopup.opened) {
-                                            deviceSettingsPopup.close()
-                                        } else {
-                                            deviceSettingsPopup.open()
-                                        }
-                                    }
-                                }
-
-                                Item { Layout.fillWidth: true }
-
-                                Rectangle {
+                                    Layout.alignment: Qt.AlignVCenter
                                     radius: 6
                                     color: (liveClient.liveAudioUrls.length > 0 || root.activeVideoCount > 0) ? "#052e16" : "#1e293b"
                                     border.width: 1

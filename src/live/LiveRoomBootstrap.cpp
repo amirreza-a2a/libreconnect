@@ -293,8 +293,8 @@ QString LiveRoomBootstrap::observerScriptSource()
         var lcWireDebug = __LC_WIRE_DEBUG__;
         function lcRedactWireText(txt) {
             return String(txt)
-                .replace(/("(?:ticket|session|BREEZESESSION)"\s*:\s*")[^"]*"/gi, '$1<REDACTED>"')
-                .replace(/([?&;](?:ticket|session|BREEZESESSION)=)[^&\s"']*/gi, '$1<REDACTED>');
+                .replace(/("(?:ticket|session|sessionToken|sessionId|breezeSession|authToken|token|BREEZESESSION)"\s*:\s*")[^"]*"/gi, '$1<REDACTED>"')
+                .replace(/((?:^|[?&;])(?:ticket|session|sessionToken|sessionId|breezeSession|authToken|token|BREEZESESSION)=)[^&\s"']*/gi, '$1<REDACTED>');
         }
         function lcBytesToHex(buf, maxBytes) {
             var u8 = null;
