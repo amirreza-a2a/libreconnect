@@ -16,6 +16,7 @@
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 
+#include "AudioFilterChain.h"
 #include "TimelineEngine.h"
 #include "TimelineModels.h"
 
@@ -128,6 +129,9 @@ private:
         bool paused = true;
         qint64 lastSeekMs = 0;
         qint64 filterPrimeUntilMs = 0;
+        LibreConnect::VoiceEnhanceMode appliedEnhanceMode = LibreConnect::VoiceEnhanceMode::Off;
+        int appliedEnhanceBackend = 0;
+        bool filterApplied = false;
     };
 
     static void onMpvRenderUpdate(void *ctx);
@@ -135,6 +139,9 @@ private:
     static void applyLiveOptions(mpv_handle *h);
     UniqueMpvHandle createHeadlessAudioMpv(bool live = false) const;
     void destroyAudioTracks();
+    bool isTrackActiveAtPosition(const AudioTrack &track) const;
+    void applyEnhanceFilterToTrack(AudioTrack &track);
+    void clearHandleAudioFilter(AudioTrack &track);
     void syncAllTracks(bool forceSeek);
     void syncSingleHandle(mpv_handle *h,
                           double targetLocal,
@@ -142,12 +149,17 @@ private:
                           qint64 nowMs,
                           bool &pausedState,
                           qint64 &lastSeekMs,
-                          qint64 filterPrimeUntilMs = 0);
+                          qint64 &filterPrimeUntilMs,
+                          int appliedEnhanceBackend = 0,
+                          const QString &debugTrackName = QString());
     void setHandlePause(mpv_handle *h, bool paused);
     void setHandleSpeed(mpv_handle *h, double rate);
     void setHandleVolume(mpv_handle *h, double percent);
     void setHandleMute(mpv_handle *h, bool muted);
-    void setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilMs = nullptr);
+    void setHandleVoiceEnhanceMode(mpv_handle *h,
+                                   qint64 *filterPrimeUntilMs = nullptr,
+                                   int *appliedEnhanceBackend = nullptr,
+                                   bool *filterApplied = nullptr);
     void triggerRuntimeFallback(int failedBackend, const QString &reason);
     void applyEnhanceModeToAllAudioTracks(bool reloadTracks);
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);

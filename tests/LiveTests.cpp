@@ -1202,7 +1202,7 @@ void LiveTests::testAudioFilterChainAndEscaping()
     QVERIFY(ladRes.filterExpression.startsWith(
         QStringLiteral("highpass=f=100,aresample=48000,aformat=channel_layouts=mono,ladspa=f=")));
     QVERIFY(ladRes.filterExpression.contains(QStringLiteral(":p=deep_filter_mono:c=c0=100,lowpass=f=10000,")));
-    QVERIFY(ladRes.filterExpression.contains(QStringLiteral("dynaudnorm=f=150:g=13:m=2.5:r=0.5:p=0.92")));
+    QVERIFY(ladRes.filterExpression.contains(QStringLiteral("dynaudnorm=f=100:g=5:m=2.5:r=0.5:p=0.92")));
 }
 
 void LiveTests::testBundledModelExtraction()

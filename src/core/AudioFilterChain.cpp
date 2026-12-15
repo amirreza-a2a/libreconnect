@@ -158,13 +158,13 @@ AudioFilterResult buildVoiceFilterChain(const AudioFilterOptions &opts)
     }
 
     // Shared vocal clarity EQ + capped RMS-targeted speech dynamics + lookahead ceiling
-    const QString dynMaxGain = (result.activeBackend == StudioBackend::DeepFilterLadspa)
-        ? QStringLiteral("2.5")
-        : QStringLiteral("4");
+    const QString dynFilter = (result.activeBackend == StudioBackend::DeepFilterLadspa)
+        ? QStringLiteral("dynaudnorm=f=100:g=5:m=2.5:r=0.5:p=0.92")
+        : QStringLiteral("dynaudnorm=f=150:g=13:m=4:r=0.5:p=0.92");
     filters << QStringLiteral("equalizer=f=300:t=q:w=1.2:g=-3")
             << QStringLiteral("equalizer=f=3000:t=q:w=1.2:g=3.5")
             << QStringLiteral("acompressor=threshold=-20dB:ratio=3:attack=15:release=150")
-            << QStringLiteral("dynaudnorm=f=150:g=13:m=%1:r=0.5:p=0.92").arg(dynMaxGain)
+            << dynFilter
             << QStringLiteral("alimiter=limit=0.95");
 
     if (opts.forExport) {

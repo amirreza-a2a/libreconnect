@@ -421,7 +421,8 @@ void MpvItem::syncLiveAudioUrls(const QStringList &urls)
         }
         setHandleVolume(track.handle.get(), m_volume);
         setHandleMute(track.handle.get(), m_muted);
-        setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
+        track.isLive = true;
+        applyEnhanceFilterToTrack(track);
 
         int pauseFlag = 0;
         mpv_set_property(track.handle.get(), "pause", MPV_FORMAT_FLAG, &pauseFlag);
@@ -435,7 +436,6 @@ void MpvItem::syncLiveAudioUrls(const QStringList &urls)
                                      .arg(m_muted);
         }
 
-        track.isLive = true;
         track.loaded = true;
         track.paused = false;
         m_audioTracks.push_back(std::move(track));
@@ -744,25 +744,81 @@ void MpvItem::onMasterTick()
     syncAllTracks(false);
 }
 
+bool MpvItem::isTrackActiveAtPosition(const AudioTrack &track) const
+{
+    if (m_liveMode || track.isLive) {
+        return true;
+    }
+    return (m_position >= track.seg.recordingOffsetSec) && (m_position < track.seg.endSec());
+}
+
+void MpvItem::applyEnhanceFilterToTrack(AudioTrack &track)
+{
+    if (!track.handle) {
+        clearHandleAudioFilter(track);
+        return;
+    }
+    const LibreConnect::VoiceEnhanceMode targetMode = LibreConnect::clampVoiceEnhanceMode(m_voiceEnhanceMode);
+    setHandleVoiceEnhanceMode(track.handle.get(),
+                              &track.filterPrimeUntilMs,
+                              &track.appliedEnhanceBackend,
+                              &track.filterApplied);
+    track.appliedEnhanceMode = track.filterApplied ? targetMode : LibreConnect::VoiceEnhanceMode::Off;
+}
+
+void MpvItem::clearHandleAudioFilter(AudioTrack &track)
+{
+    if (track.handle && track.filterApplied) {
+        mpv_set_property_string(track.handle.get(), "af", "");
+    }
+    track.filterApplied = false;
+    track.appliedEnhanceMode = LibreConnect::VoiceEnhanceMode::Off;
+    track.appliedEnhanceBackend = static_cast<int>(LibreConnect::StudioBackend::None);
+    track.filterPrimeUntilMs = 0;
+}
+
 void MpvItem::syncSingleHandle(mpv_handle *h,
                                double targetLocal,
                                bool forceSeek,
                                qint64 nowMs,
                                bool &pausedState,
                                qint64 &lastSeekMs,
-                               qint64 filterPrimeUntilMs)
+                               qint64 &filterPrimeUntilMs,
+                               int appliedEnhanceBackend,
+                               const QString &debugTrackName)
 {
+    const bool hasHeavyFilter =
+        (appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa)
+         || appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn));
+    const double driftThresholdSec =
+        (appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa))
+            ? 1.0
+            : 0.5;
     const bool primingFilter = (filterPrimeUntilMs > 0 && nowMs < filterPrimeUntilMs);
     const bool cooldownElapsed = (nowMs - lastSeekMs) >= kSeekCooldownMs;
     if (forceSeek) {
         seekHandle(h, targetLocal);
         lastSeekMs = nowMs;
+        if (hasHeavyFilter) {
+            filterPrimeUntilMs = nowMs + kFilterPrimeGraceMs;
+        }
     } else if (!primingFilter && cooldownElapsed) {
         double curPos = -1.0;
         const bool hasPos = (mpv_get_property(h, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
-        if (hasPos && std::abs(curPos - targetLocal) > 0.5) {
+        const double drift = curPos - targetLocal;
+        if (hasPos && std::abs(drift) > driftThresholdSec) {
+            if (!debugTrackName.isEmpty() && isMpvLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral("[AudioSync] drift-seek track=%1 audioPos=%2 targetPos=%3 drift=%4")
+                                         .arg(debugTrackName)
+                                         .arg(curPos, 0, 'f', 3)
+                                         .arg(targetLocal, 0, 'f', 3)
+                                         .arg(drift, 0, 'f', 3);
+            }
             seekHandle(h, targetLocal);
             lastSeekMs = nowMs;
+            if (hasHeavyFilter) {
+                filterPrimeUntilMs = nowMs + kFilterPrimeGraceMs;
+            }
         }
     }
     const bool wantPaused = !m_playing;
@@ -779,55 +835,76 @@ void MpvItem::syncAllTracks(bool forceSeek)
     }
     const qint64 nowMs = m_monotonic.elapsed();
     QStringList activeNames;
+    const LibreConnect::VoiceEnhanceMode targetMode = LibreConnect::clampVoiceEnhanceMode(m_voiceEnhanceMode);
 
     drainMpvEvents(m_videoMpv.get(), false);
 
-    // 1. Parallel multi-track audio sync
+    // 1a. Park inactive audio tracks and clear heavy Studio filters BEFORE activating new tracks
+    // so peak concurrent DeepFilterLadspa/RNNoise instances remain bounded to active tracks.
     for (auto &track : m_audioTracks) {
         drainMpvEvents(track.handle.get(), true);
         if (track.isLive) {
             continue;
         }
-
-        const bool inRange = (m_position >= track.seg.recordingOffsetSec)
-                             && (m_position < track.seg.endSec());
-        if (inRange) {
-            activeNames.append(track.seg.fileName);
-            const double targetLocal = std::max(0.0, m_position - track.seg.recordingOffsetSec);
-
-            if (!track.handle) {
-                track.handle = createHeadlessAudioMpv();
-                if (!track.handle) {
-                    continue;
-                }
-                setHandleSpeed(track.handle.get(), m_speed);
-                setHandleVolume(track.handle.get(), m_volume);
-                setHandleMute(track.handle.get(), m_muted);
-                setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
-            }
-
-            if (!track.loaded) {
-                loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
-                track.loaded = true;
-                track.paused = !m_playing;
-                track.lastSeekMs = nowMs;
-                if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
-                    track.filterPrimeUntilMs = std::max(track.filterPrimeUntilMs, nowMs + kFilterPrimeGraceMs);
-                }
-            } else {
-                syncSingleHandle(track.handle.get(),
-                                 targetLocal,
-                                 forceSeek,
-                                 nowMs,
-                                 track.paused,
-                                 track.lastSeekMs,
-                                 track.filterPrimeUntilMs);
-            }
-        } else {
+        if (!isTrackActiveAtPosition(track)) {
             if (track.handle && !track.paused) {
                 setHandlePause(track.handle.get(), true);
                 track.paused = true;
             }
+            if (track.filterApplied) {
+                clearHandleAudioFilter(track);
+            }
+        }
+    }
+
+    // 1b. Activate/sync in-range audio tracks and lazily attach filters only while active.
+    for (qsizetype idx = 0; idx < static_cast<qsizetype>(m_audioTracks.size()); ++idx) {
+        auto &track = m_audioTracks[static_cast<size_t>(idx)];
+        if (track.isLive || !isTrackActiveAtPosition(track)) {
+            continue;
+        }
+
+        activeNames.append(track.seg.fileName);
+        const double targetLocal = std::max(0.0, m_position - track.seg.recordingOffsetSec);
+
+        if (!track.handle) {
+            track.handle = createHeadlessAudioMpv();
+            if (!track.handle) {
+                continue;
+            }
+            setHandleSpeed(track.handle.get(), m_speed);
+            setHandleVolume(track.handle.get(), m_volume);
+            setHandleMute(track.handle.get(), m_muted);
+            applyEnhanceFilterToTrack(track);
+        } else {
+            const bool wantFilter = (targetMode != LibreConnect::VoiceEnhanceMode::Off);
+            if (wantFilter && (!track.filterApplied || track.appliedEnhanceMode != targetMode)) {
+                applyEnhanceFilterToTrack(track);
+            } else if (!wantFilter && track.filterApplied) {
+                clearHandleAudioFilter(track);
+            }
+        }
+
+        if (!track.loaded) {
+            loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
+            track.loaded = true;
+            track.paused = !m_playing;
+            track.lastSeekMs = nowMs;
+            if (track.appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa)
+                || track.appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn)) {
+                track.filterPrimeUntilMs = std::max(track.filterPrimeUntilMs, nowMs + kFilterPrimeGraceMs);
+            }
+        } else {
+            const QString debugLabel = QStringLiteral("#%1:%2").arg(idx).arg(track.seg.fileName);
+            syncSingleHandle(track.handle.get(),
+                             targetLocal,
+                             forceSeek,
+                             nowMs,
+                             track.paused,
+                             track.lastSeekMs,
+                             track.filterPrimeUntilMs,
+                             track.appliedEnhanceBackend,
+                             debugLabel);
         }
     }
 
@@ -853,7 +930,14 @@ void MpvItem::syncAllTracks(bool forceSeek)
             m_videoPaused = !m_playing;
             m_lastVideoSeekMs = nowMs;
         } else {
-            syncSingleHandle(m_videoMpv.get(), targetLocal, forceSeek, nowMs, m_videoPaused, m_lastVideoSeekMs);
+            qint64 videoPrimeUntilMs = 0;
+            syncSingleHandle(m_videoMpv.get(),
+                             targetLocal,
+                             forceSeek,
+                             nowMs,
+                             m_videoPaused,
+                             m_lastVideoSeekMs,
+                             videoPrimeUntilMs);
         }
 
         if (!m_videoActive) {
@@ -906,12 +990,40 @@ void MpvItem::setHandleMute(mpv_handle *h, bool muted)
 
 void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
 {
+    const LibreConnect::VoiceEnhanceMode targetMode = LibreConnect::clampVoiceEnhanceMode(m_voiceEnhanceMode);
+
+    // Keep effectiveEnhanceBackend up to date even when tracks are currently inactive/gap.
+    {
+        LibreConnect::AudioFilterOptions opts;
+        opts.mode = targetMode;
+        opts.rnnModelPath = m_rnnModelPath;
+        opts.deepFilterLadspaPath = m_deepFilterLadspaPath;
+        opts.allowArnndn = !m_arnndnRuntimeFailed;
+        opts.allowLadspa = m_deepFilterLadspaEnabled && !m_ladspaRuntimeFailed;
+        opts.forExport = false;
+        const int previewBackend = static_cast<int>(LibreConnect::buildVoiceFilterChain(opts).activeBackend);
+        if (m_effectiveEnhanceBackend != previewBackend) {
+            m_effectiveEnhanceBackend = previewBackend;
+            emit effectiveEnhanceBackendChanged();
+        }
+    }
+
     for (auto &track : m_audioTracks) {
         if (!track.handle) {
             continue;
         }
-        setHandleVoiceEnhanceMode(track.handle.get(), &track.filterPrimeUntilMs);
-        if (reloadTracks && track.loaded) {
+        const bool isActive = isTrackActiveAtPosition(track);
+        if (targetMode == LibreConnect::VoiceEnhanceMode::Studio && !isActive) {
+            clearHandleAudioFilter(track);
+            continue;
+        }
+        if (targetMode == LibreConnect::VoiceEnhanceMode::Off) {
+            clearHandleAudioFilter(track);
+        } else {
+            applyEnhanceFilterToTrack(track);
+        }
+
+        if (reloadTracks && track.loaded && isActive) {
             if (m_liveMode || track.isLive) {
                 const QByteArray urlUtf8 = track.seg.filePath.toUtf8();
                 const char *cmd[] = {"loadfile", urlUtf8.constData(), "replace", nullptr};
@@ -921,7 +1033,8 @@ void MpvItem::applyEnhanceModeToAllAudioTracks(bool reloadTracks)
                 loadHandleAt(track.handle.get(), track.seg.filePath, targetLocal, !m_playing);
                 track.paused = !m_playing;
                 track.lastSeekMs = m_monotonic.elapsed();
-                if (m_voiceEnhanceMode == static_cast<int>(LibreConnect::VoiceEnhanceMode::Studio)) {
+                if (track.appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa)
+                    || track.appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn)) {
                     track.filterPrimeUntilMs = std::max(track.filterPrimeUntilMs, track.lastSeekMs + kFilterPrimeGraceMs);
                 }
             }
@@ -955,9 +1068,21 @@ void MpvItem::triggerRuntimeFallback(int failedBackend, const QString &reason)
     applyEnhanceModeToAllAudioTracks(true);
 }
 
-void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilMs)
+void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h,
+                                        qint64 *filterPrimeUntilMs,
+                                        int *appliedEnhanceBackend,
+                                        bool *filterApplied)
 {
     if (!h) {
+        if (filterPrimeUntilMs) {
+            *filterPrimeUntilMs = 0;
+        }
+        if (appliedEnhanceBackend) {
+            *appliedEnhanceBackend = static_cast<int>(LibreConnect::StudioBackend::None);
+        }
+        if (filterApplied) {
+            *filterApplied = false;
+        }
         return;
     }
 
@@ -986,6 +1111,12 @@ void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilM
         if (filterPrimeUntilMs) {
             *filterPrimeUntilMs = 0;
         }
+        if (appliedEnhanceBackend) {
+            *appliedEnhanceBackend = static_cast<int>(LibreConnect::StudioBackend::None);
+        }
+        if (filterApplied) {
+            *filterApplied = false;
+        }
         return;
     }
 
@@ -997,14 +1128,20 @@ void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilM
                                     .arg(rc);
         if (res.activeBackend == LibreConnect::StudioBackend::DeepFilterLadspa && !m_ladspaRuntimeFailed) {
             m_ladspaRuntimeFailed = true;
-            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs);
+            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs, appliedEnhanceBackend, filterApplied);
         } else if (res.activeBackend == LibreConnect::StudioBackend::NeuralArnndn && !m_arnndnRuntimeFailed) {
             m_arnndnRuntimeFailed = true;
-            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs);
+            setHandleVoiceEnhanceMode(h, filterPrimeUntilMs, appliedEnhanceBackend, filterApplied);
         } else {
             mpv_set_property_string(h, "af", "");
             if (filterPrimeUntilMs) {
                 *filterPrimeUntilMs = 0;
+            }
+            if (appliedEnhanceBackend) {
+                *appliedEnhanceBackend = static_cast<int>(LibreConnect::StudioBackend::None);
+            }
+            if (filterApplied) {
+                *filterApplied = false;
             }
         }
         return;
@@ -1014,6 +1151,12 @@ void MpvItem::setHandleVoiceEnhanceMode(mpv_handle *h, qint64 *filterPrimeUntilM
         const bool needsPrime = (res.activeBackend == LibreConnect::StudioBackend::DeepFilterLadspa
                                  || res.activeBackend == LibreConnect::StudioBackend::NeuralArnndn);
         *filterPrimeUntilMs = needsPrime ? (m_monotonic.elapsed() + kFilterPrimeGraceMs) : 0;
+    }
+    if (appliedEnhanceBackend) {
+        *appliedEnhanceBackend = newBackend;
+    }
+    if (filterApplied) {
+        *filterApplied = true;
     }
 }
 
