@@ -81,7 +81,7 @@ Item {
         property string oldFolderName: ""
         property string inlineError: ""
 
-        parent: T.Overlay.overlay ? T.Overlay.overlay : root.overlayHost
+        parent: root.T.Overlay.overlay ? root.T.Overlay.overlay : root.overlayHost
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -192,7 +192,7 @@ Item {
         property string targetFilePath: ""
         property string inlineError: ""
 
-        parent: T.Overlay.overlay ? T.Overlay.overlay : root.overlayHost
+        parent: root.T.Overlay.overlay ? root.T.Overlay.overlay : root.overlayHost
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -299,7 +299,7 @@ Item {
         property string currentCourse: ""
         property string inlineError: ""
 
-        parent: T.Overlay.overlay ? T.Overlay.overlay : root.overlayHost
+        parent: root.T.Overlay.overlay ? root.T.Overlay.overlay : root.overlayHost
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -538,7 +538,7 @@ Item {
         property string bodyText: ""
         property string confirmLabel: ""
 
-        parent: T.Overlay.overlay ? T.Overlay.overlay : root.overlayHost
+        parent: root.T.Overlay.overlay ? root.T.Overlay.overlay : root.overlayHost
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside

@@ -101,6 +101,7 @@ private slots:
     void testLiveSessionRecorderRoundTrip();
     void testLibraryCourseManagementAndRouting();
     void testLibraryPanelQmlSmoke();
+    void testLibraryPanelLayoutAndMenus();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -3662,6 +3663,139 @@ void LiveTests::testLibraryPanelQmlSmoke()
     auto *item = qobject_cast<QQuickItem *>(obj.get());
     QVERIFY(item != nullptr);
     QCoreApplication::processEvents();
+}
+
+void LiveTests::testLibraryPanelLayoutAndMenus()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    {
+        QFile f(QDir(dlDir.path()).filePath(QStringLiteral("Session1.zip")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'Z'));
+    }
+
+    LibraryModel library;
+    library.setDownloadsDir(dlDir.path());
+    QVERIFY(library.createCourseFolder(QStringLiteral("میدانها و امواج")).value(QStringLiteral("ok")).toBool());
+
+    qmlRegisterUncreatableType<LibraryModel>(
+        "LibreConnect", 1, 0, "LibraryModel", QStringLiteral("Owned by test"));
+
+    QQmlEngine qmlEngine;
+    qmlEngine.rootContext()->setContextProperty(QStringLiteral("testLibraryModel"), &library);
+
+    const QByteArray qmlSrc = QByteArrayLiteral(
+        "import QtQuick\n"
+        "import QtQuick.Controls.Basic\n"
+        "import LibreConnect\n"
+        "ApplicationWindow {\n"
+        "    id: win\n"
+        "    width: 900\n"
+        "    height: 640\n"
+        "    visible: true\n"
+        "    LayoutMirroring.enabled: true\n"
+        "    LayoutMirroring.childrenInherit: true\n"
+        "    LibraryPanel {\n"
+        "        id: panel\n"
+        "        anchors.left: parent.left\n"
+        "        anchors.top: parent.top\n"
+        "        anchors.bottom: parent.bottom\n"
+        "        width: 260\n"
+        "        libraryModel: testLibraryModel\n"
+        "    }\n"
+        "}\n");
+
+    QQmlComponent comp(&qmlEngine);
+    comp.setData(qmlSrc, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestLibraryHost.qml")));
+    QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+    std::unique_ptr<QObject> winObj(comp.create());
+    QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+    QCoreApplication::processEvents();
+    QTest::qWait(30);
+
+    // 1) Check header title label is not truncated at narrow sidebar width (260px)
+    QQuickItem *titleLabel = nullptr;
+    for (QQuickItem *child : winObj->findChildren<QQuickItem *>()) {
+        if (child->property("text").toString() == QStringLiteral("کتابخانهٔ دروس")) {
+            titleLabel = child;
+            break;
+        }
+    }
+    QVERIFY(titleLabel != nullptr);
+    QVERIFY2(!titleLabel->property("truncated").toBool(),
+             "Header title 'کتابخانهٔ دروس' is truncated in 260px sidebar");
+    QVERIFY(titleLabel->width() >= titleLabel->implicitWidth());
+
+    // 2) Check Open-Folder button does not rely on missing emoji glyph
+    for (QObject *child : winObj->findChildren<QObject *>()) {
+        if (child->property("text").toString() == QStringLiteral("📁")) {
+            QFAIL("Open-Folder button still uses raw 📁 emoji text");
+        }
+    }
+
+    // 3) Check every Menu has explicit non-collapsed width (>= 150px) and full-width MenuItems
+    int menuCount = 0;
+    for (QObject *child : winObj->findChildren<QObject *>()) {
+        if (!child->inherits("QQuickMenu")) {
+            continue;
+        }
+        ++menuCount;
+        QVERIFY(QMetaObject::invokeMethod(child, "open"));
+        QCoreApplication::processEvents();
+        QTest::qWait(15);
+
+        const double menuW = child->property("width").toDouble();
+        const double menuX = child->property("x").toDouble();
+        QVERIFY2(menuW >= 150.0, qPrintable(QStringLiteral("Menu collapsed to width=%1").arg(menuW)));
+        QVERIFY2(menuX >= 0.0 && menuX + menuW <= 900.0,
+                 qPrintable(QStringLiteral("Menu clipped outside window: x=%1 w=%2").arg(menuX).arg(menuW)));
+
+        const int itemCount = child->property("count").toInt();
+        QVERIFY(itemCount >= 2);
+        for (int i = 0; i < itemCount; ++i) {
+            QQuickItem *menuItem = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(
+                child, "itemAt", Q_RETURN_ARG(QQuickItem *, menuItem), Q_ARG(int, i)));
+            QVERIFY(menuItem != nullptr);
+            QVERIFY2(menuItem->width() >= menuW - 16.0,
+                     qPrintable(QStringLiteral("MenuItem width=%1 menuW=%2").arg(menuItem->width()).arg(menuW)));
+            QVERIFY2(menuItem->height() >= 34.0,
+                     qPrintable(QStringLiteral("MenuItem height=%1").arg(menuItem->height())));
+        }
+
+        QMetaObject::invokeMethod(child, "close");
+        QCoreApplication::processEvents();
+    }
+    QCOMPARE(menuCount, 3);
+
+    // 4) Trigger sort button click to exercise popupMenuSafely() left-edge clamping
+    QObject *sortBtn = nullptr;
+    for (QObject *child : winObj->findChildren<QObject *>()) {
+        if (child->inherits("QQuickAbstractButton")
+            && child->property("text").toString().contains(QStringLiteral("▾"))) {
+            sortBtn = child;
+            break;
+        }
+    }
+    QVERIFY(sortBtn != nullptr);
+    QVERIFY(QMetaObject::invokeMethod(sortBtn, "clicked"));
+    QCoreApplication::processEvents();
+    QTest::qWait(15);
+    bool sortMenuOpened = false;
+    for (QObject *child : winObj->findChildren<QObject *>()) {
+        if (child->inherits("QQuickMenu") && child->property("opened").toBool()) {
+            sortMenuOpened = true;
+            const double mx = child->property("x").toDouble();
+            const double mw = child->property("width").toDouble();
+            QVERIFY2(mx >= 8.0 && mx + mw <= 900.0,
+                     qPrintable(QStringLiteral("Sort menu out of bounds: x=%1 w=%2").arg(mx).arg(mw)));
+            QMetaObject::invokeMethod(child, "close");
+        }
+    }
+    QVERIFY(sortMenuOpened);
 }
 
 QTEST_MAIN(LiveTests)

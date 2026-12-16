@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import LibreConnect
 
 Rectangle {
@@ -47,11 +48,35 @@ Rectangle {
         root.feedbackRequested(msg, Boolean(isError))
     }
 
+    function popupMenuSafely(menu, anchorItem) {
+        if (!anchorItem) {
+            menu.open()
+            return
+        }
+        const overlay = root.T.Overlay.overlay
+        if (!overlay) {
+            menu.popup(anchorItem, 0, anchorItem.height + 4)
+            return
+        }
+        const pt = anchorItem.mapToItem(overlay, 0, anchorItem.height + 4)
+        const minX = 8
+        const maxX = Math.max(minX, overlay.width - menu.width - 8)
+        const preferredX = pt.x + anchorItem.width - menu.width
+        const clampedX = Math.max(minX, Math.min(maxX, preferredX))
+        const estHeight = Math.max(80, menu.implicitHeight)
+        const maxY = Math.max(8, overlay.height - estHeight - 8)
+        const clampedY = Math.max(8, Math.min(maxY, pt.y))
+        menu.parent = overlay
+        menu.x = clampedX
+        menu.y = clampedY
+        menu.open()
+    }
+
     function openSessionMenu(anchorItem, filePath, title, courseName) {
         sessionContextMenu.targetFilePath = filePath
         sessionContextMenu.targetTitle = title
         sessionContextMenu.targetCourse = courseName
-        sessionContextMenu.popup(anchorItem, 0, anchorItem.height + 4)
+        root.popupMenuSafely(sessionContextMenu, anchorItem)
     }
 
     Timer {
@@ -70,17 +95,24 @@ Rectangle {
     component DarkMenuItem: MenuItem {
         id: menuItemControl
         property bool destructive: false
-        implicitHeight: 34
+        width: parent ? parent.width : 200
+        implicitWidth: Math.max(150, itemLabel.implicitWidth + leftPadding + rightPadding)
+        implicitHeight: 36
         leftPadding: 12
         rightPadding: 12
+        hoverEnabled: true
 
         contentItem: Text {
+            id: itemLabel
+            width: Math.max(0, menuItemControl.availableWidth)
             text: menuItemControl.text
             font.pixelSize: 12
             color: menuItemControl.destructive
                    ? "#fca5a5"
                    : (menuItemControl.highlighted ? "#ffffff" : "#e2e8f0")
+            horizontalAlignment: Text.AlignRight
             verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
         }
 
         background: Rectangle {
@@ -93,6 +125,7 @@ Rectangle {
 
     Menu {
         id: sortMenu
+        width: 150
         padding: 6
         background: Rectangle {
             radius: 10
@@ -118,6 +151,7 @@ Rectangle {
     Menu {
         id: courseContextMenu
         property string targetCourseName: ""
+        width: 200
         padding: 6
         background: Rectangle {
             radius: 10
@@ -142,6 +176,7 @@ Rectangle {
         property string targetFilePath: ""
         property string targetTitle: ""
         property string targetCourse: ""
+        width: 200
         padding: 6
         background: Rectangle {
             radius: 10
@@ -213,23 +248,51 @@ Rectangle {
                 }
 
                 AppButton {
+                    id: openFolderBtn
                     compact: true
-                    leftPadding: 8
-                    rightPadding: 8
-                    text: qsTr("+ پوشه جدید")
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("ایجاد پوشهٔ درس جدید")
-                    onClicked: dialogs.openNewFolder()
-                }
-
-                AppButton {
-                    compact: true
-                    leftPadding: 7
-                    rightPadding: 7
-                    text: "📁"
+                    implicitWidth: 30
+                    leftPadding: 0
+                    rightPadding: 0
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("باز کردن پوشهٔ کتابخانه")
                     onClicked: root.libraryModel.openDownloadsFolder()
+
+                    contentItem: Item {
+                        implicitWidth: 16
+                        implicitHeight: 14
+
+                        Item {
+                            anchors.centerIn: parent
+                            width: 15
+                            height: 12
+                            LayoutMirroring.enabled: false
+                            LayoutMirroring.childrenInherit: false
+
+                            Rectangle {
+                                x: 0
+                                y: 0
+                                width: 7
+                                height: 4
+                                radius: 1.5
+                                color: "transparent"
+                                border.width: 1.4
+                                border.color: "#e2e8f0"
+                            }
+
+                            Rectangle {
+                                x: 0
+                                y: 2.5
+                                width: 15
+                                height: 9.5
+                                radius: 2
+                                color: openFolderBtn.down
+                                       ? "#273142"
+                                       : (openFolderBtn.hovered ? "#242d3d" : "#1b2230")
+                                border.width: 1.4
+                                border.color: "#e2e8f0"
+                            }
+                        }
+                    }
                 }
 
                 AppButton {
@@ -367,16 +430,15 @@ Rectangle {
                 text: root.sortModeLabel(root.libraryModel.sortMode) + " ▾"
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("ترتیب نمایش جلسات")
-                onClicked: sortMenu.popup(sortButton, 0, sortButton.height + 4)
+                onClicked: root.popupMenuSafely(sortMenu, sortButton)
             }
         }
 
-        // Wrapping RTL Course Filter Chips
+        // Wrapping RTL Course Filter Chips + "+ پوشه جدید"
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(courseFlow.implicitHeight + 14, 118)
             color: "#0d121c"
-            visible: root.libraryModel.courseChips.length > 1
 
             Flickable {
                 id: courseFlickable
@@ -424,10 +486,21 @@ Rectangle {
                                 enabled: courseChip.isCustomCourse
                                 onClicked: {
                                     courseContextMenu.targetCourseName = courseChip.modelData.name
-                                    courseContextMenu.popup(courseChip, 0, courseChip.height + 4)
+                                    root.popupMenuSafely(courseContextMenu, courseChip)
                                 }
                             }
                         }
+                    }
+
+                    AppButton {
+                        compact: true
+                        implicitHeight: 28
+                        leftPadding: 9
+                        rightPadding: 9
+                        text: qsTr("+ پوشه جدید")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("ایجاد پوشهٔ درس جدید")
+                        onClicked: dialogs.openNewFolder()
                     }
                 }
             }
