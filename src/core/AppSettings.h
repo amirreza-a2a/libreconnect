@@ -86,6 +86,9 @@ public:
     Q_INVOKABLE QVariantList addBookmark(const QString &zipPath, double timeSec, const QString &label = QString());
     Q_INVOKABLE QVariantList removeBookmark(const QString &zipPath, int index);
 
+    static void migrateSessionMetadata(const QString &oldZipPath, const QString &newZipPath);
+    static void migrateCourseFolderMetadata(const QString &oldFolderPath, const QString &newFolderPath);
+
 signals:
     void chatPanelVisibleChanged();
     void libraryPanelVisibleChanged();

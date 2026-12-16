@@ -64,6 +64,7 @@ public:
     std::shared_ptr<QTemporaryDir> tempDirHandle() const { return m_tempDir; }
 
     Q_INVOKABLE void openZip(const QString &zipPathOrUrl);
+    Q_INVOKABLE void updateArchivePathIfMatching(const QString &oldPath, const QString &newPath);
 
     static bool extractZip(const QString &zipPath, const QString &destDir, QString &errorOut);
     static QDateTime parseStartTimeFromXml(const QString &xmlPath);

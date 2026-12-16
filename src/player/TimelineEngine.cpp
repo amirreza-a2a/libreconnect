@@ -501,6 +501,22 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
     return entries;
 }
 
+void TimelineEngine::updateArchivePathIfMatching(const QString &oldPath, const QString &newPath)
+{
+    const QString cleanOld = QDir::cleanPath(oldPath.trimmed());
+    const QString cleanNew = QDir::cleanPath(newPath.trimmed());
+    if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld == cleanNew) {
+        return;
+    }
+    if (QDir::cleanPath(m_archivePath) != cleanOld) {
+        return;
+    }
+    const QFileInfo info(cleanNew);
+    m_archivePath = cleanNew;
+    m_archiveName = info.fileName();
+    emit loadedChanged();
+}
+
 QVariantList TimelineEngine::buildMarkers(const QVector<LibreConnect::MediaSegment> &segments, double totalDuration)
 {
     QVariantList list;

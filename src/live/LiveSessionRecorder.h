@@ -64,6 +64,7 @@ public:
     bool hasMediaPayload() const noexcept { return m_hasMediaPayload; }
     QString stagingDirPath() const { return m_stagingDirPath; }
 
+    static QString resolveCourseTargetDir(const QString &downloadsDir, const QString &roomName);
     static QString buildUniqueZipPath(const QString &downloadsDir,
                                       const QString &roomName,
                                       const QDateTime &startDt);

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import LibreConnect
 
@@ -7,12 +7,170 @@ Rectangle {
     id: root
 
     required property LibraryModel libraryModel
-    readonly property bool searchFocused: searchInput.activeFocus
+    readonly property bool searchFocused: searchInput.activeFocus || dialogs.anyOpen
+    readonly property bool modalOpen: dialogs.anyOpen
+
+    property string bannerText: ""
+    property bool bannerIsError: false
 
     signal openSessionRequested(string filePath)
     signal closeRequested()
+    signal feedbackRequested(string message, bool isError)
 
     color: "#0f141e"
+
+    function toPersianDigits(value) {
+        const s = String(value)
+        const map = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"]
+        let out = ""
+        for (let i = 0; i < s.length; ++i) {
+            const code = s.charCodeAt(i)
+            out += (code >= 48 && code <= 57) ? map[code - 48] : s.charAt(i)
+        }
+        return out
+    }
+
+    function sortModeLabel(mode) {
+        if (mode === LibraryModel.SortName) {
+            return qsTr("نام")
+        }
+        if (mode === LibraryModel.SortUnwatchedFirst) {
+            return qsTr("دیده‌نشده‌ها")
+        }
+        return qsTr("جدیدترین")
+    }
+
+    function showBanner(msg, isError) {
+        root.bannerText = msg
+        root.bannerIsError = Boolean(isError)
+        bannerTimer.restart()
+        root.feedbackRequested(msg, Boolean(isError))
+    }
+
+    function openSessionMenu(anchorItem, filePath, title, courseName) {
+        sessionContextMenu.targetFilePath = filePath
+        sessionContextMenu.targetTitle = title
+        sessionContextMenu.targetCourse = courseName
+        sessionContextMenu.popup(anchorItem, 0, anchorItem.height + 4)
+    }
+
+    Timer {
+        id: bannerTimer
+        interval: 4500
+        onTriggered: root.bannerText = ""
+    }
+
+    LibraryDialogs {
+        id: dialogs
+        libraryModel: root.libraryModel
+        overlayHost: root
+        onOperationFeedback: (msg, isError) => root.showBanner(msg, isError)
+    }
+
+    component DarkMenuItem: MenuItem {
+        id: menuItemControl
+        property bool destructive: false
+        implicitHeight: 34
+        leftPadding: 12
+        rightPadding: 12
+
+        contentItem: Text {
+            text: menuItemControl.text
+            font.pixelSize: 12
+            color: menuItemControl.destructive
+                   ? "#fca5a5"
+                   : (menuItemControl.highlighted ? "#ffffff" : "#e2e8f0")
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        background: Rectangle {
+            radius: 6
+            color: menuItemControl.highlighted
+                   ? (menuItemControl.destructive ? "#7f1d1d" : "#1e293b")
+                   : "transparent"
+        }
+    }
+
+    Menu {
+        id: sortMenu
+        padding: 6
+        background: Rectangle {
+            radius: 10
+            color: "#111622"
+            border.width: 1
+            border.color: "#283244"
+        }
+
+        DarkMenuItem {
+            text: (root.libraryModel.sortMode === LibraryModel.SortNewest ? "✓  " : "    ") + qsTr("جدیدترین")
+            onTriggered: root.libraryModel.sortMode = LibraryModel.SortNewest
+        }
+        DarkMenuItem {
+            text: (root.libraryModel.sortMode === LibraryModel.SortName ? "✓  " : "    ") + qsTr("نام")
+            onTriggered: root.libraryModel.sortMode = LibraryModel.SortName
+        }
+        DarkMenuItem {
+            text: (root.libraryModel.sortMode === LibraryModel.SortUnwatchedFirst ? "✓  " : "    ") + qsTr("دیده‌نشده‌ها")
+            onTriggered: root.libraryModel.sortMode = LibraryModel.SortUnwatchedFirst
+        }
+    }
+
+    Menu {
+        id: courseContextMenu
+        property string targetCourseName: ""
+        padding: 6
+        background: Rectangle {
+            radius: 10
+            color: "#111622"
+            border.width: 1
+            border.color: "#283244"
+        }
+
+        DarkMenuItem {
+            text: qsTr("تغییر نام پوشه")
+            onTriggered: dialogs.openRenameFolder(courseContextMenu.targetCourseName)
+        }
+        DarkMenuItem {
+            destructive: true
+            text: qsTr("حذف پوشه")
+            onTriggered: dialogs.openDeleteFolder(courseContextMenu.targetCourseName)
+        }
+    }
+
+    Menu {
+        id: sessionContextMenu
+        property string targetFilePath: ""
+        property string targetTitle: ""
+        property string targetCourse: ""
+        padding: 6
+        background: Rectangle {
+            radius: 10
+            color: "#111622"
+            border.width: 1
+            border.color: "#283244"
+        }
+
+        DarkMenuItem {
+            text: qsTr("تغییر نام جلسه")
+            onTriggered: dialogs.openRenameSession(sessionContextMenu.targetFilePath, sessionContextMenu.targetTitle)
+        }
+        DarkMenuItem {
+            text: qsTr("انتقال به پوشه...")
+            onTriggered: dialogs.openMoveSession(
+                             sessionContextMenu.targetFilePath,
+                             sessionContextMenu.targetTitle,
+                             sessionContextMenu.targetCourse)
+        }
+        DarkMenuItem {
+            text: qsTr("نمایش در پوشه")
+            onTriggered: root.libraryModel.revealInFileManager(sessionContextMenu.targetFilePath)
+        }
+        DarkMenuItem {
+            destructive: true
+            text: qsTr("انتقال به سطل زباله")
+            onTriggered: dialogs.openTrashSession(sessionContextMenu.targetFilePath, sessionContextMenu.targetTitle)
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -26,15 +184,17 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                spacing: 8
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 6
 
                 Label {
+                    Layout.fillWidth: true
                     text: qsTr("کتابخانهٔ دروس")
-                    font.pixelSize: 14
+                    font.pixelSize: 13
                     font.bold: true
                     color: "#f8fafc"
+                    elide: Text.ElideRight
                 }
 
                 Rectangle {
@@ -46,17 +206,36 @@ Rectangle {
                     Label {
                         id: countBadge
                         anchors.centerIn: parent
-                        text: root.libraryModel.totalCount
+                        text: root.toPersianDigits(root.libraryModel.totalCount)
                         color: "#93c5fd"
                         font.pixelSize: 11
-                        font.family: "monospace"
                     }
                 }
 
-                Item { Layout.fillWidth: true }
+                AppButton {
+                    compact: true
+                    leftPadding: 8
+                    rightPadding: 8
+                    text: qsTr("+ پوشه جدید")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("ایجاد پوشهٔ درس جدید")
+                    onClicked: dialogs.openNewFolder()
+                }
 
                 AppButton {
                     compact: true
+                    leftPadding: 7
+                    rightPadding: 7
+                    text: "📁"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("باز کردن پوشهٔ کتابخانه")
+                    onClicked: root.libraryModel.openDownloadsFolder()
+                }
+
+                AppButton {
+                    compact: true
+                    leftPadding: 7
+                    rightPadding: 7
                     text: "↻"
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("به‌روزرسانی فهرست جلسات")
@@ -65,6 +244,8 @@ Rectangle {
 
                 AppButton {
                     compact: true
+                    leftPadding: 7
+                    rightPadding: 7
                     text: "✕"
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("بستن کتابخانه (K)")
@@ -81,17 +262,55 @@ Rectangle {
             }
         }
 
-        // Search input
-        Item {
+        // Non-blocking inline feedback banner
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
+            Layout.margins: 8
+            Layout.bottomMargin: 0
+            visible: root.bannerText !== ""
+            implicitHeight: bannerRow.implicitHeight + 12
+            radius: 8
+            color: root.bannerIsError ? "#3b1116" : "#0b2919"
+            border.width: 1
+            border.color: root.bannerIsError ? "#ef4444" : "#22c55e"
+
+            RowLayout {
+                id: bannerRow
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 6
+
+                Label {
+                    Layout.fillWidth: true
+                    text: root.bannerText
+                    color: root.bannerIsError ? "#fecaca" : "#bbf7d0"
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                }
+
+                AppButton {
+                    compact: true
+                    implicitHeight: 22
+                    leftPadding: 6
+                    rightPadding: 6
+                    text: "✕"
+                    onClicked: root.bannerText = ""
+                }
+            }
+        }
+
+        // Search & Sort bar
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.topMargin: 8
+            Layout.bottomMargin: 6
+            spacing: 6
 
             Rectangle {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                anchors.topMargin: 8
-                anchors.bottomMargin: 6
+                Layout.fillWidth: true
+                implicitHeight: 32
                 radius: 8
                 color: "#0b0e14"
                 border.width: 1
@@ -99,9 +318,9 @@ Rectangle {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 6
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 6
+                    spacing: 4
 
                     TextInput {
                         id: searchInput
@@ -118,13 +337,17 @@ Rectangle {
                             verticalAlignment: Text.AlignVCenter
                             text: qsTr("جست‌وجو در جلسات و دروس...")
                             color: "#475569"
-                            font.pixelSize: 12
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
                             visible: searchInput.text === "" && !searchInput.activeFocus
                         }
                     }
 
                     AppButton {
                         compact: true
+                        implicitHeight: 22
+                        leftPadding: 6
+                        rightPadding: 6
                         visible: searchInput.text !== ""
                         text: "✕"
                         onClicked: {
@@ -134,39 +357,76 @@ Rectangle {
                     }
                 }
             }
+
+            AppButton {
+                id: sortButton
+                compact: true
+                implicitHeight: 32
+                leftPadding: 8
+                rightPadding: 8
+                text: root.sortModeLabel(root.libraryModel.sortMode) + " ▾"
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("ترتیب نمایش جلسات")
+                onClicked: sortMenu.popup(sortButton, 0, sortButton.height + 4)
+            }
         }
 
-        // Course filter pills
+        // Wrapping RTL Course Filter Chips
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
+            Layout.preferredHeight: Math.min(courseFlow.implicitHeight + 14, 118)
             color: "#0d121c"
-            visible: root.libraryModel.courseNames.length > 1
+            visible: root.libraryModel.courseChips.length > 1
 
             Flickable {
+                id: courseFlickable
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
-                contentWidth: courseRow.implicitWidth
-                contentHeight: height
+                contentWidth: width
+                contentHeight: courseFlow.implicitHeight + 14
                 clip: true
-                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
 
-                Row {
-                    id: courseRow
-                    anchors.verticalCenter: parent.verticalCenter
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                }
+
+                Flow {
+                    id: courseFlow
+                    width: courseFlickable.width
+                    y: 7
                     spacing: 6
 
                     Repeater {
-                        model: root.libraryModel.courseNames
+                        model: root.libraryModel.courseChips
 
                         AppButton {
-                            required property string modelData
-                            anchors.verticalCenter: parent.verticalCenter
+                            id: courseChip
+                            required property var modelData
+                            readonly property bool isCustomCourse: !modelData.isAll && !modelData.isGeneral
+
                             compact: true
-                            active: root.libraryModel.selectedCourse === modelData
-                            text: modelData
-                            onClicked: root.libraryModel.selectedCourse = modelData
+                            implicitHeight: 28
+                            leftPadding: 9
+                            rightPadding: 9
+                            active: root.libraryModel.selectedCourse === modelData.name
+                            text: qsTr("%1 (%2)")
+                                      .arg(modelData.isAll ? qsTr("همه") : modelData.name)
+                                      .arg(root.toPersianDigits(modelData.count))
+                            ToolTip.visible: hovered && isCustomCourse
+                            ToolTip.text: qsTr("کلیک راست برای تغییر نام یا حذف پوشه")
+                            onClicked: root.libraryModel.selectedCourse = modelData.name
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                enabled: courseChip.isCustomCourse
+                                onClicked: {
+                                    courseContextMenu.targetCourseName = courseChip.modelData.name
+                                    courseContextMenu.popup(courseChip, 0, courseChip.height + 4)
+                                }
+                            }
                         }
                     }
                 }
@@ -190,7 +450,7 @@ Rectangle {
                 id: sessionList
                 anchors.fill: parent
                 anchors.margins: 8
-                spacing: 6
+                spacing: 7
                 clip: true
                 model: root.libraryModel
                 boundsBehavior: Flickable.StopAtBounds
@@ -206,7 +466,9 @@ Rectangle {
                     required property string title
                     required property string courseName
                     required property string sizeText
+                    required property string modifiedDateText
                     required property double resumeProgress
+                    required property bool isWatched
                     required property bool isCurrent
 
                     width: sessionList.width
@@ -224,8 +486,15 @@ Rectangle {
                         id: cardArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openSessionRequested(card.filePath)
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.RightButton) {
+                                root.openSessionMenu(card, card.filePath, card.title, card.courseName)
+                            } else {
+                                root.openSessionRequested(card.filePath)
+                            }
+                        }
                     }
 
                     ColumnLayout {
@@ -236,7 +505,7 @@ Rectangle {
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
                         anchors.topMargin: 8
-                        spacing: 4
+                        spacing: 6
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -254,6 +523,25 @@ Rectangle {
                             }
 
                             Rectangle {
+                                visible: card.isWatched
+                                radius: 4
+                                color: "#052e16"
+                                border.width: 1
+                                border.color: "#16a34a"
+                                implicitWidth: watchedLbl.implicitWidth + 8
+                                implicitHeight: 18
+
+                                Label {
+                                    id: watchedLbl
+                                    anchors.centerIn: parent
+                                    text: qsTr("دیده‌شده")
+                                    color: "#86efac"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                }
+                            }
+
+                            Rectangle {
                                 visible: card.isCurrent
                                 radius: 4
                                 color: "#2563eb"
@@ -263,11 +551,24 @@ Rectangle {
                                 Label {
                                     id: playingLbl
                                     anchors.centerIn: parent
-                                    text: qsTr("پخش")
+                                    text: qsTr("در حال پخش")
                                     color: "#ffffff"
-                                    font.pixelSize: 10
+                                    font.pixelSize: 9
                                     font.bold: true
                                 }
+                            }
+
+                            AppButton {
+                                id: cardMenuBtn
+                                compact: true
+                                implicitWidth: 26
+                                implicitHeight: 24
+                                leftPadding: 0
+                                rightPadding: 0
+                                text: "⋮"
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("گزینه‌های جلسه")
+                                onClicked: root.openSessionMenu(cardMenuBtn, card.filePath, card.title, card.courseName)
                             }
                         }
 
@@ -275,19 +576,52 @@ Rectangle {
                             Layout.fillWidth: true
                             spacing: 6
 
+                            Rectangle {
+                                radius: 5
+                                color: "#172033"
+                                border.width: 1
+                                border.color: "#23314d"
+                                implicitWidth: Math.min(courseLbl.implicitWidth + 10, 120)
+                                implicitHeight: 20
+
+                                Label {
+                                    id: courseLbl
+                                    anchors.centerIn: parent
+                                    width: parent.width - 8
+                                    text: card.courseName
+                                    color: "#60a5fa"
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                            }
+
                             Label {
                                 Layout.fillWidth: true
-                                text: card.courseName
-                                color: "#60a5fa"
+                                text: {
+                                    let parts = [card.sizeText]
+                                    if (card.modifiedDateText !== "") {
+                                        parts.push(card.modifiedDateText)
+                                    }
+                                    if (card.resumeProgress > 0.02) {
+                                        parts.push(root.toPersianDigits(Math.round(card.resumeProgress * 100)) + "٪")
+                                    }
+                                    return parts.join(" · ")
+                                }
+                                color: "#64748b"
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                             }
 
-                            Label {
-                                text: card.sizeText
-                                color: "#64748b"
-                                font.pixelSize: 10
-                                font.family: "monospace"
+                            AppButton {
+                                compact: true
+                                implicitHeight: 24
+                                leftPadding: 10
+                                rightPadding: 10
+                                primary: !card.isCurrent
+                                active: card.isCurrent
+                                text: qsTr("پخش")
+                                onClicked: root.openSessionRequested(card.filePath)
                             }
                         }
                     }
@@ -311,7 +645,7 @@ Rectangle {
                             width: Math.max(4, parent.width * Math.min(1.0, card.resumeProgress))
                             height: parent.height
                             radius: 1.5
-                            color: card.resumeProgress >= 0.95 ? "#22c55e" : "#3b82f6"
+                            color: card.resumeProgress >= 0.90 ? "#22c55e" : "#3b82f6"
                         }
                     }
                 }

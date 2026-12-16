@@ -364,6 +364,8 @@ qt_add_qml_module(libreconnect
 
         qml/PlayerOverlays.qml
 
+        qml/LibraryDialogs.qml
+
         qml/LibraryPanel.qml
 
         qml/PlayerView.qml
@@ -639,6 +641,10 @@ if(Qt6Test_FOUND)
             qml/AppButton.qml
 
             qml/BatchDownloadDialog.qml
+
+            qml/LibraryDialogs.qml
+
+            qml/LibraryPanel.qml
 
     )
 

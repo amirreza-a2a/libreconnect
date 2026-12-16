@@ -37,6 +37,8 @@ ApplicationWindow {
                                       || root.showSettings
                                       || root.showBatchDownload
                                       || root.showExportDialog
+                                      || libraryPanel.modalOpen
+                                      || (overlayLibraryLoader.item ? overlayLibraryLoader.item.modalOpen : false)
 
     readonly property bool anyLibrarySearchFocused: libraryPanel.searchFocused
                                                     || (overlayLibraryLoader.item ? overlayLibraryLoader.item.searchFocused : false)
@@ -256,6 +258,10 @@ ApplicationWindow {
         id: libraryStore
         downloadsDir: sessionManager.downloadsDir
         currentFilePath: engine.archivePath
+        onSessionPathMigrated: (oldPath, newPath) => {
+            engine.updateArchivePathIfMatching(oldPath, newPath)
+            settingsStore.refreshRememberedPdfCount()
+        }
     }
 
     Connections {
@@ -368,9 +374,9 @@ ApplicationWindow {
                     id: libraryPanel
                     visible: settingsStore.libraryPanelVisible && !root.fullscreenMode && !root.overlayDrawerMode
                     clip: true
-                    SplitView.preferredWidth: 250
-                    SplitView.minimumWidth: 190
-                    SplitView.maximumWidth: 380
+                    SplitView.preferredWidth: 300
+                    SplitView.minimumWidth: 230
+                    SplitView.maximumWidth: 420
                     SplitView.fillHeight: true
                     libraryModel: libraryStore
                     onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)

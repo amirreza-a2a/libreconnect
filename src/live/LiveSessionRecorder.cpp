@@ -491,16 +491,72 @@ void LiveSessionRecorder::cleanupStagingDir()
     }
 }
 
+QString LiveSessionRecorder::resolveCourseTargetDir(const QString &downloadsDir, const QString &roomName)
+{
+    const QString cleanBase = QDir::cleanPath(downloadsDir.trimmed());
+    if (cleanBase.isEmpty()) {
+        return cleanBase;
+    }
+
+    const QDir baseDir(cleanBase);
+    if (!baseDir.exists()) {
+        return cleanBase;
+    }
+
+    const QString safeRoom = FormatUtils::sanitizeFileComponent(roomName, QStringLiteral("LiveClass"));
+    const QString normRoomSpaced = FormatUtils::normalizeForCourseMatch(safeRoom, true);
+    const QString normRoomJoined = FormatUtils::normalizeForCourseMatch(safeRoom, false);
+    if (normRoomSpaced.isEmpty() && normRoomJoined.isEmpty()) {
+        return cleanBase;
+    }
+
+    auto matchesCleanPrefix = [](const QString &roomNorm, const QString &folderNorm) {
+        if (folderNorm.isEmpty() || !roomNorm.startsWith(folderNorm)) {
+            return false;
+        }
+        return (roomNorm.size() == folderNorm.size())
+            || !roomNorm.at(folderNorm.size()).isLetterOrNumber();
+    };
+
+    QString bestSubdirPath;
+    qsizetype bestNormLen = -1;
+
+    const QFileInfoList subDirs = baseDir.entryInfoList(
+        QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable, QDir::Name);
+    for (const QFileInfo &sub : subDirs) {
+        const QString folderName = sub.fileName();
+        if (folderName.startsWith(QLatin1Char('.')) || sub.isHidden()) {
+            continue;
+        }
+        const QString normFolderSpaced = FormatUtils::normalizeForCourseMatch(folderName, true);
+        const QString normFolderJoined = FormatUtils::normalizeForCourseMatch(folderName, false);
+        qsizetype matchedLen = -1;
+        if (matchesCleanPrefix(normRoomSpaced, normFolderSpaced)) {
+            matchedLen = std::max(matchedLen, normFolderSpaced.size());
+        }
+        if (matchesCleanPrefix(normRoomJoined, normFolderJoined)) {
+            matchedLen = std::max(matchedLen, normFolderJoined.size());
+        }
+        if (matchedLen > bestNormLen) {
+            bestNormLen = matchedLen;
+            bestSubdirPath = QDir::cleanPath(sub.absoluteFilePath());
+        }
+    }
+
+    return bestSubdirPath.isEmpty() ? cleanBase : bestSubdirPath;
+}
+
 QString LiveSessionRecorder::buildUniqueZipPath(const QString &downloadsDir,
                                                 const QString &roomName,
                                                 const QDateTime &startDt)
 {
+    const QString targetDir = resolveCourseTargetDir(downloadsDir, roomName);
     const QString safeRoom = FormatUtils::sanitizeFileComponent(roomName, QStringLiteral("LiveClass"));
     const QDateTime dt = startDt.isValid() ? startDt.toLocalTime() : QDateTime::currentDateTime();
     const QString stamp = dt.toString(QStringLiteral("yyyy-MM-dd_HH-mm"));
     const QString base = QStringLiteral("%1_%2").arg(safeRoom, stamp);
 
-    const QDir dir(downloadsDir);
+    const QDir dir(targetDir);
     QString candidate = dir.filePath(base + QStringLiteral(".zip"));
     int suffix = 2;
     while (QFileInfo::exists(candidate)) {

@@ -1,6 +1,8 @@
 #include "AppSettings.h"
 #include "FormatUtils.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -425,4 +427,93 @@ QVariantList AppSettings::removeBookmark(const QString &zipPath, int index)
 
     saveBookmarksList(key, list);
     return list;
+}
+
+void AppSettings::migrateSessionMetadata(const QString &oldZipPath, const QString &newZipPath)
+{
+    const QString cleanOld = QDir::cleanPath(oldZipPath.trimmed());
+    const QString cleanNew = QDir::cleanPath(newZipPath.trimmed());
+    if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld == cleanNew) {
+        return;
+    }
+
+    const QString oldKey = LibreConnect::FormatUtils::resumeKeyHash(cleanOld);
+    const QString newKey = LibreConnect::FormatUtils::resumeKeyHash(cleanNew);
+    if (oldKey.isEmpty() || newKey.isEmpty() || oldKey == newKey) {
+        return;
+    }
+
+    QSettings s;
+    s.beginGroup(QStringLiteral("resumePositions"));
+    const QString oldPosKey = oldKey + QStringLiteral("_pos");
+    const QString oldProgKey = oldKey + QStringLiteral("_prog");
+    if (s.contains(oldPosKey)) {
+        s.setValue(newKey + QStringLiteral("_pos"), s.value(oldPosKey));
+        s.remove(oldPosKey);
+    }
+    if (s.contains(oldProgKey)) {
+        s.setValue(newKey + QStringLiteral("_prog"), s.value(oldProgKey));
+        s.remove(oldProgKey);
+    }
+    s.endGroup();
+
+    s.beginGroup(QStringLiteral("bookmarks"));
+    if (s.contains(oldKey)) {
+        s.setValue(newKey, s.value(oldKey));
+        s.remove(oldKey);
+    }
+    s.endGroup();
+
+    s.beginGroup(QStringLiteral("pdfMappings"));
+    const QStringList pdfKeys = s.childKeys();
+    for (const QString &k : pdfKeys) {
+        const QString val = s.value(k).toString();
+        if (!val.isEmpty() && QDir::cleanPath(val) == cleanOld) {
+            s.setValue(k, cleanNew);
+        }
+    }
+    if (s.contains(oldKey)) {
+        s.setValue(newKey, s.value(oldKey));
+        s.remove(oldKey);
+    }
+    if (s.contains(cleanOld)) {
+        s.setValue(cleanNew, s.value(cleanOld));
+        s.remove(cleanOld);
+    }
+    s.endGroup();
+
+    s.sync();
+}
+
+void AppSettings::migrateCourseFolderMetadata(const QString &oldFolderPath, const QString &newFolderPath)
+{
+    const QString cleanOldDir = QDir::cleanPath(oldFolderPath.trimmed());
+    const QString cleanNewDir = QDir::cleanPath(newFolderPath.trimmed());
+    if (cleanOldDir.isEmpty() || cleanNewDir.isEmpty() || cleanOldDir == cleanNewDir) {
+        return;
+    }
+
+    const QDir newDir(cleanNewDir);
+    if (newDir.exists()) {
+        const QFileInfoList files = newDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+        for (const QFileInfo &fi : files) {
+            const QString oldFile = QDir::cleanPath(QDir(cleanOldDir).filePath(fi.fileName()));
+            const QString newFile = QDir::cleanPath(fi.absoluteFilePath());
+            migrateSessionMetadata(oldFile, newFile);
+        }
+    }
+
+    const QString oldPrefix = cleanOldDir + QLatin1Char('/');
+    QSettings s;
+    s.beginGroup(QStringLiteral("pdfMappings"));
+    const QStringList pdfKeys = s.childKeys();
+    for (const QString &k : pdfKeys) {
+        const QString val = QDir::cleanPath(s.value(k).toString());
+        if (val.startsWith(oldPrefix)) {
+            s.setValue(k, cleanNewDir + QLatin1Char('/') + val.mid(oldPrefix.size()));
+        }
+    }
+    s.endGroup();
+
+    s.sync();
 }

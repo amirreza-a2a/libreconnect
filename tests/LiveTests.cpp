@@ -99,6 +99,8 @@ private slots:
     void testWebViewBootstrapFallbackAndHtmlConnect();
     void testAppSettingsAutoRecordLiveSessions();
     void testLiveSessionRecorderRoundTrip();
+    void testLibraryCourseManagementAndRouting();
+    void testLibraryPanelQmlSmoke();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -3429,6 +3431,237 @@ void LiveTests::testLiveSessionRecorderRoundTrip()
         QVERIFY(QDir(shutdownExtract.path()).exists(QStringLiteral("cameraVoip_0.flv")));
         QVERIFY(QDir(shutdownExtract.path()).exists(QStringLiteral("cameraVoip_0.xml")));
     }
+}
+
+void LiveTests::testLibraryCourseManagementAndRouting()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    auto createDummyZip = [](const QString &path, const QDateTime &mtime = QDateTime()) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return false;
+        }
+        const QByteArray payload = QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'A');
+        const bool ok = (f.write(payload) == payload.size());
+        f.flush();
+        if (ok && mtime.isValid()) {
+            f.setFileTime(mtime, QFileDevice::FileModificationTime);
+        }
+        f.close();
+        return ok;
+    };
+
+    // Create a hidden dot-directory like LiveSessionRecorder staging dir (must be ignored)
+    QVERIFY(QDir(dlDir.path()).mkdir(QStringLiteral(".lc_rec_hidden")));
+
+    AppSettings settings;
+    LibraryModel library;
+    library.setDownloadsDir(dlDir.path());
+
+    // 1) Folder name validation & empty folder visibility in courseChips
+    QVERIFY(!library.createCourseFolder(QStringLiteral("")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("../escape")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("a/b")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("a\\b")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("bad:name")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("bad*name")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("عمومی")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.createCourseFolder(QStringLiteral("همه")).value(QStringLiteral("ok")).toBool());
+
+    const QVariantMap createRes = library.createCourseFolder(QStringLiteral("میدانها و امواج"));
+    QVERIFY2(createRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(createRes.value(QStringLiteral("error")).toString()));
+    QVERIFY(!library.createCourseFolder(QStringLiteral("میدانها و امواج")).value(QStringLiteral("ok")).toBool());
+
+    QCOMPARE(library.totalCount(), 0);
+    const QVariantList emptyChips = library.courseChips();
+    QCOMPARE(emptyChips.size(), 2);
+    QCOMPARE(emptyChips.at(0).toMap().value(QStringLiteral("isAll")).toBool(), true);
+    QCOMPARE(emptyChips.at(0).toMap().value(QStringLiteral("count")).toInt(), 0);
+    QCOMPARE(emptyChips.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("میدانها و امواج"));
+    QCOMPARE(emptyChips.at(1).toMap().value(QStringLiteral("count")).toInt(), 0);
+
+    // 2) Populate sessions with distinct modification times & resume progress
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString rootPath = QDir(dlDir.path()).filePath(QStringLiteral("BetaRoot.zip"));
+    const QString s1Path = QDir(dlDir.path()).filePath(QStringLiteral("میدانها و امواج/AlphaSession.zip"));
+    const QString s2Path = QDir(dlDir.path()).filePath(QStringLiteral("میدانها و امواج/GammaSession.zip"));
+    QVERIFY(createDummyZip(rootPath, now.addSecs(-3600)));
+    QVERIFY(createDummyZip(s1Path, now.addSecs(-120)));
+    QVERIFY(createDummyZip(s2Path, now));
+
+    settings.saveResumePosition(s1Path, 95.0, 100.0); // >= 0.90 -> watched
+    settings.saveResumePosition(s2Path, 35.0, 100.0); // < 0.90 -> unwatched
+    settings.addBookmark(s1Path, 42.0, QStringLiteral("نکته مهم"));
+
+    {
+        QSettings rawSettings;
+        rawSettings.setValue(QStringLiteral("pdfMappings/slides.pdf"),
+                             QDir(dlDir.path()).filePath(QStringLiteral("میدانها و امواج/slides.pdf")));
+        rawSettings.sync();
+    }
+
+    library.refresh();
+    QCOMPARE(library.totalCount(), 3);
+    QCOMPARE(library.courseChips().size(), 3); // همه, عمومی, میدانها و امواج
+    QCOMPARE(library.courseChips().at(0).toMap().value(QStringLiteral("count")).toInt(), 3);
+    QCOMPARE(library.courseChips().at(1).toMap().value(QStringLiteral("isGeneral")).toBool(), true);
+    QCOMPARE(library.courseChips().at(1).toMap().value(QStringLiteral("count")).toInt(), 1);
+    QCOMPARE(library.courseChips().at(2).toMap().value(QStringLiteral("count")).toInt(), 2);
+
+    // 3) Sort modes & new metadata roles
+    library.setSortMode(LibraryModel::SortNewest);
+    QCOMPARE(library.data(library.index(0), LibraryModel::TitleRole).toString(), QStringLiteral("GammaSession"));
+    QVERIFY(!library.data(library.index(0), LibraryModel::ModifiedDateTextRole).toString().isEmpty());
+    QCOMPARE(library.data(library.index(0), LibraryModel::IsWatchedRole).toBool(), false);
+    QCOMPARE(library.data(library.index(1), LibraryModel::IsWatchedRole).toBool(), true);
+
+    library.setSortMode(LibraryModel::SortName);
+    QCOMPARE(library.data(library.index(0), LibraryModel::TitleRole).toString(), QStringLiteral("AlphaSession"));
+    QCOMPARE(library.data(library.index(1), LibraryModel::TitleRole).toString(), QStringLiteral("BetaRoot"));
+    QCOMPARE(library.data(library.index(2), LibraryModel::TitleRole).toString(), QStringLiteral("GammaSession"));
+    {
+        QSettings rawSettings;
+        QCOMPARE(rawSettings.value(QStringLiteral("library/sortMode")).toInt(),
+                 static_cast<int>(LibraryModel::SortName));
+    }
+
+    library.setSortMode(LibraryModel::SortUnwatchedFirst);
+    // AlphaSession (watched 95%) must be placed last after unwatched GammaSession & BetaRoot
+    QCOMPARE(library.data(library.index(2), LibraryModel::TitleRole).toString(), QStringLiteral("AlphaSession"));
+
+    // 4) Rename session (refuses invalid/duplicate, migrates resumeProgress & bookmarks, updates currentFilePath)
+    library.setCurrentFilePath(s1Path);
+    QVERIFY(!library.renameSession(s1Path, QStringLiteral("../evil")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(!library.renameSession(s1Path, QStringLiteral("GammaSession")).value(QStringLiteral("ok")).toBool());
+
+    QSignalSpy migratedSpy(&library, &LibraryModel::sessionPathMigrated);
+    const QVariantMap renameRes = library.renameSession(s1Path, QStringLiteral("جلسه اول"));
+    QVERIFY2(renameRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(renameRes.value(QStringLiteral("error")).toString()));
+    const QString renamedS1Path = renameRes.value(QStringLiteral("filePath")).toString();
+    QVERIFY(renamedS1Path.endsWith(QStringLiteral("/جلسه اول.zip")));
+    QVERIFY(!QFileInfo::exists(s1Path));
+    QVERIFY(QFileInfo::exists(renamedS1Path));
+    QCOMPARE(QDir::cleanPath(library.currentFilePath()), renamedS1Path);
+    QCOMPARE(migratedSpy.count(), 1);
+    QVERIFY(settings.loadResumeProgress(renamedS1Path) >= 0.94);
+    QCOMPARE(settings.loadBookmarks(renamedS1Path).size(), 1);
+
+    // 5) Move session to new course folder and back to عمومی
+    const QVariantMap moveNewRes = library.moveSessionToCourse(renamedS1Path, QStringLiteral("فیزیک جدید"));
+    QVERIFY2(moveNewRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(moveNewRes.value(QStringLiteral("error")).toString()));
+    const QString movedCoursePath = moveNewRes.value(QStringLiteral("filePath")).toString();
+    QVERIFY(movedCoursePath.endsWith(QStringLiteral("/فیزیک جدید/جلسه اول.zip")));
+    QVERIFY(QFileInfo::exists(movedCoursePath));
+    QVERIFY(settings.loadResumeProgress(movedCoursePath) >= 0.94);
+
+    const QVariantMap moveRootRes = library.moveSessionToCourse(movedCoursePath, QStringLiteral("عمومی"));
+    QVERIFY(moveRootRes.value(QStringLiteral("ok")).toBool());
+    const QString movedRootPath = moveRootRes.value(QStringLiteral("filePath")).toString();
+    QCOMPARE(QDir::cleanPath(QFileInfo(movedRootPath).absolutePath()), QDir::cleanPath(dlDir.path()));
+    QVERIFY(settings.loadResumeProgress(movedRootPath) >= 0.94);
+
+    // 6) Rename & delete course folders (non-empty refused, empty succeeds, selectedCourse + metadata migrated)
+    const QVariantMap nonEmptyDel = library.deleteCourseFolder(QStringLiteral("میدانها و امواج"));
+    QVERIFY(!nonEmptyDel.value(QStringLiteral("ok")).toBool());
+    QVERIFY(!nonEmptyDel.value(QStringLiteral("error")).toString().isEmpty());
+
+    library.setSelectedCourse(QStringLiteral("میدانها و امواج"));
+    const QVariantMap renameDirRes =
+        library.renameCourseFolder(QStringLiteral("میدانها و امواج"), QStringLiteral("الکترومغناطیس"));
+    QVERIFY2(renameDirRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(renameDirRes.value(QStringLiteral("error")).toString()));
+    QCOMPARE(library.selectedCourse(), QStringLiteral("الکترومغناطیس"));
+    const QString migratedS2Path = QDir(dlDir.path()).filePath(QStringLiteral("الکترومغناطیس/GammaSession.zip"));
+    QVERIFY(QFileInfo::exists(migratedS2Path));
+    QVERIFY(qAbs(settings.loadResumeProgress(migratedS2Path) - 0.35) < 0.02);
+    {
+        QSettings rawSettings;
+        QCOMPARE(rawSettings.value(QStringLiteral("pdfMappings/slides.pdf")).toString(),
+                 QDir::cleanPath(QDir(dlDir.path()).filePath(QStringLiteral("الکترومغناطیس/slides.pdf"))));
+    }
+
+    // Empty folder deletion
+    QVERIFY(library.createCourseFolder(QStringLiteral("پوشه خالی")).value(QStringLiteral("ok")).toBool());
+    const QVariantMap emptyDelRes = library.deleteCourseFolder(QStringLiteral("پوشه خالی"));
+    QVERIFY2(emptyDelRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(emptyDelRes.value(QStringLiteral("error")).toString()));
+    QVERIFY(!QFileInfo::exists(QDir(dlDir.path()).filePath(QStringLiteral("پوشه خالی"))));
+
+    // 7) Trash session (non-destructive)
+    const QVariantMap trashRes = library.trashSession(movedRootPath);
+    QVERIFY2(trashRes.value(QStringLiteral("ok")).toBool(),
+             qPrintable(trashRes.value(QStringLiteral("error")).toString()));
+    QVERIFY(!QFileInfo::exists(movedRootPath));
+
+    // 8) LiveSessionRecorder course auto-routing
+    QVERIFY(library.createCourseFolder(QStringLiteral("میدانها")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(library.createCourseFolder(QStringLiteral("میدانها و امواج")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(library.createCourseFolder(QStringLiteral("فیزیک")).value(QStringLiteral("ok")).toBool());
+    QVERIFY(library.createCourseFolder(QStringLiteral("فیزیک\u200Cکوانتوم")).value(QStringLiteral("ok")).toBool());
+
+    const QDateTime recDt = QDateTime::currentDateTime();
+    // Longest matching prefix wins ("میدانها و امواج" over "میدانها")
+    const QString routed1 = LibreConnect::LiveSessionRecorder::buildUniqueZipPath(
+        dlDir.path(), QStringLiteral("میدانها و امواج-s14051-290232031-1"), recDt);
+    QCOMPARE(QFileInfo(routed1).dir().dirName(), QStringLiteral("میدانها و امواج"));
+
+    // ZWNJ + Arabic yeh/kaf normalization
+    const QString routed2 = LibreConnect::LiveSessionRecorder::buildUniqueZipPath(
+        dlDir.path(), QStringLiteral("فيزيك كوانتوم-s1405"), recDt);
+    QCOMPARE(QFileInfo(routed2).dir().dirName(), QStringLiteral("فیزیک\u200Cکوانتوم"));
+
+    // Word boundary prevents partial-word match ("فیزیک" must not match "فیزیکال")
+    const QString unrouted = LibreConnect::LiveSessionRecorder::buildUniqueZipPath(
+        dlDir.path(), QStringLiteral("فیزیکال-s999"), recDt);
+    QCOMPARE(QDir::cleanPath(QFileInfo(unrouted).absolutePath()), QDir::cleanPath(dlDir.path()));
+
+    // Full recorder round-trip routes finalized ZIP into matching course folder
+    {
+        LibreConnect::LiveSessionRecorder recorder;
+        QString startErr;
+        QVERIFY2(recorder.start(dlDir.path(), QStringLiteral("میدانها و امواج-s14051-290232031-1"), &startErr),
+                 qPrintable(startErr));
+        recorder.pushAudioTag(QStringLiteral("ns1"), 1000, QByteArrayLiteral("\x62\xAA\xBB\xCC"));
+        QSignalSpy savedSpy(&recorder, &LibreConnect::LiveSessionRecorder::finishedSaved);
+        recorder.stopAsync();
+        QTRY_COMPARE_WITH_TIMEOUT(savedSpy.count(), 1, 5000);
+        const QString savedPath = savedSpy.at(0).at(0).toString();
+        QCOMPARE(QFileInfo(savedPath).dir().dirName(), QStringLiteral("میدانها و امواج"));
+        QVERIFY(QFileInfo::exists(savedPath));
+    }
+}
+
+void LiveTests::testLibraryPanelQmlSmoke()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    LibraryModel library;
+    library.setDownloadsDir(dlDir.path());
+    QVERIFY(library.createCourseFolder(QStringLiteral("میدانها و امواج")).value(QStringLiteral("ok")).toBool());
+
+    qmlRegisterUncreatableType<LibraryModel>(
+        "LibreConnect", 1, 0, "LibraryModel", QStringLiteral("Owned by test"));
+
+    QQmlEngine qmlEngine;
+    QQmlComponent comp(&qmlEngine, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/LibraryPanel.qml")));
+    QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+    std::unique_ptr<QObject> obj(comp.createWithInitialProperties({
+        {QStringLiteral("libraryModel"), QVariant::fromValue(&library)},
+        {QStringLiteral("width"), 300},
+        {QStringLiteral("height"), 640},
+    }));
+    QVERIFY2(obj != nullptr, qPrintable(comp.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(obj.get());
+    QVERIFY(item != nullptr);
+    QCoreApplication::processEvents();
 }
 
 QTEST_MAIN(LiveTests)

@@ -1,5 +1,6 @@
 #include "FormatUtils.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QRegularExpression>
@@ -77,6 +78,91 @@ QString sanitizeFileComponent(const QString &raw, const QString &fallback)
     }
 
     return s;
+}
+
+QString normalizeForCourseMatch(const QString &raw, bool zwnjToSpace)
+{
+    QString s = raw;
+    // Normalize Arabic yeh/alef-maksura and kaf to Persian yeh/kaf
+    s.replace(QChar(0x064A), QChar(0x06CC));
+    s.replace(QChar(0x0649), QChar(0x06CC));
+    s.replace(QChar(0x0643), QChar(0x06A9));
+    // Normalize zero-width non-joiner / zero-width space
+    if (zwnjToSpace) {
+        s.replace(QChar(0x200C), QLatin1Char(' '));
+        s.replace(QChar(0x200B), QLatin1Char(' '));
+    } else {
+        s.remove(QChar(0x200C));
+        s.remove(QChar(0x200B));
+    }
+
+    static const QRegularExpression multiSpaceRe(QStringLiteral(R"(\s+)"));
+    s.replace(multiSpaceRe, QStringLiteral(" "));
+    return s.trimmed().toLower();
+}
+
+bool validateLibraryEntryName(const QString &raw,
+                              bool stripZipExt,
+                              QString *cleanOut,
+                              QString *errorOut)
+{
+    auto fail = [errorOut](const QString &msg) {
+        if (errorOut) {
+            *errorOut = msg;
+        }
+        return false;
+    };
+
+    QString s = raw.trimmed();
+    if (stripZipExt && s.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+        s.chop(4);
+        s = s.trimmed();
+    }
+
+    if (s.isEmpty()) {
+        return fail(QCoreApplication::translate("FormatUtils", "نام نمی‌تواند خالی باشد."));
+    }
+    if (s == QLatin1String(".") || s == QLatin1String("..")) {
+        return fail(QCoreApplication::translate("FormatUtils", "نام واردشده معتبر نیست."));
+    }
+    if (s.contains(QLatin1Char('/')) || s.contains(QLatin1Char('\\'))) {
+        return fail(QCoreApplication::translate("FormatUtils", "نام نباید شامل جداکنندهٔ مسیر (/ یا \\) باشد."));
+    }
+
+    for (const QChar ch : s) {
+        const ushort u = ch.unicode();
+        if (u <= 0x1F || u == 0x7F) {
+            return fail(QCoreApplication::translate("FormatUtils", "نام شامل کاراکترهای کنترلی نامعتبر است."));
+        }
+    }
+
+    static const QRegularExpression winIllegalRe(QStringLiteral(R"([<>:"|?*])"));
+    if (winIllegalRe.match(s).hasMatch()) {
+        return fail(QCoreApplication::translate("FormatUtils", "نام نباید شامل کاراکترهای غیرمجاز (< > : \" | ? *) باشد."));
+    }
+
+    if (s.endsWith(QLatin1Char('.'))) {
+        return fail(QCoreApplication::translate("FormatUtils", "نام نباید به نقطه ختم شود."));
+    }
+
+    static const QRegularExpression reservedRe(
+        QStringLiteral(R"(^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$))"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (reservedRe.match(s).hasMatch()) {
+        return fail(QCoreApplication::translate("FormatUtils", "این نام جزو نام‌های رزروشدهٔ سیستم‌عامل است."));
+    }
+
+    if (s.size() > 120) {
+        return fail(QCoreApplication::translate("FormatUtils", "طول نام بیش از ۱۲۰ کاراکتر است."));
+    }
+
+    if (cleanOut) {
+        *cleanOut = s;
+    }
+    if (errorOut) {
+        errorOut->clear();
+    }
+    return true;
 }
 
 QString extractRecordingSlug(const QString &urlStr)
