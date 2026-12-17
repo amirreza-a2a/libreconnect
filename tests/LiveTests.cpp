@@ -830,7 +830,8 @@ void LiveTests::testPdfHttpsUpgradeAndSecureCookieDownload()
     QVERIFY(completedSpy.wait(4000));
     QCOMPARE(completedSpy.count(), 1);
     QCOMPARE(seenRequests.size(), 2);
-    QVERIFY(seenRequests.at(0).contains(QStringLiteral("Cookie: BREEZESESSION=loopback_sess")));
+    QVERIFY2(seenRequests.at(0).contains(QStringLiteral("Cookie: BREEZESESSION=loopback_sess"), Qt::CaseInsensitive),
+             qPrintable(seenRequests.at(0)));
     QVERIFY(seenRequests.at(1).contains(QStringLiteral("session=loopback_sess")));
 
     const QString savedPath = completedSpy.at(0).at(0).toString();
@@ -1137,6 +1138,7 @@ void LiveTests::testPdfDownloadFormInterstitial()
     QObject::connect(&srvFallback, &QTcpServer::newConnection, &srvFallback, [&srvFallback, &fbReqs, fakePdf]() {
         while (srvFallback.hasPendingConnections()) {
             QTcpSocket *sock = srvFallback.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
             QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &fbReqs, fakePdf]() {
                 const QByteArray raw = sock->readAll();
                 fbReqs.append(QString::fromUtf8(raw));
@@ -1169,7 +1171,8 @@ void LiveTests::testPdfDownloadFormInterstitial()
         QStringLiteral("/system/download?download-url=/_a7/pkd3fgpo4p79/source/&name=Elec1+s11.pdf"),
         QStringLiteral("Elec1 s11.pdf"),
         12);
-    QVERIFY(okSpy2.wait(4000));
+    QVERIFY2(okSpy2.wait(4000),
+             qPrintable(QStringLiteral("fbReqs=%1 err=%2").arg(fbReqs.join(QStringLiteral(" | ")), session.lastError())));
     QCOMPARE(okSpy2.count(), 1);
     QCOMPARE(fbReqs.size(), 2);
     QVERIFY(fbReqs.at(1).startsWith(QStringLiteral("GET /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true")));
@@ -2672,6 +2675,7 @@ void LiveTests::testOutboundPublishProtocolAndSelfEchoGuard()
     LiveRoomClient client;
     if (client.mediaPublisherForTest()) {
         client.mediaPublisherForTest()->setDummyModeForTest(true);
+        client.mediaPublisherForTest()->setSkipProcessSpawnForTest(true);
     }
 
     QList<QJsonObject> jsonOut;
@@ -2860,6 +2864,10 @@ void LiveTests::testOutboundPublishProtocolAndSelfEchoGuard()
 
     // 8) Self-stream echo guard must NOT collide when userID is a numeric prefix of another user (77 vs 777)
     LiveRoomClient prefixClient;
+    if (prefixClient.mediaPublisherForTest()) {
+        prefixClient.mediaPublisherForTest()->setDummyModeForTest(true);
+        prefixClient.mediaPublisherForTest()->setSkipProcessSpawnForTest(true);
+    }
     const QJsonObject login77{
         {QStringLiteral("type"), QStringLiteral("NCSink")},
         {QStringLiteral("method"), QStringLiteral("onCommand")},

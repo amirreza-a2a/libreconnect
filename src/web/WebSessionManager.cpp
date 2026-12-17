@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -1422,25 +1423,43 @@ bool WebSessionManager::extractPdfFromZipBytes(const QByteArray &zipBytes, QByte
 
     bool extractedOk = false;
 #ifdef Q_OS_WIN
-    {
+    const QString nativeZip = QDir::toNativeSeparators(zipPath);
+    const QString nativeDest = QDir::toNativeSeparators(extractDir);
+    const auto isAsciiOnly = [](const QString &s) {
+        return std::all_of(s.cbegin(), s.cend(), [](QChar c) { return c.unicode() < 0x80U; });
+    };
+    if (isAsciiOnly(nativeZip) && isAsciiOnly(nativeDest)) {
         QProcess tarProc;
-        tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), zipPath, QStringLiteral("-C"), extractDir});
+        tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), nativeZip, QStringLiteral("-C"), nativeDest});
         if (tarProc.waitForFinished(30000)
             && tarProc.exitStatus() == QProcess::NormalExit
-            && tarProc.exitCode() == 0) {
+            && tarProc.exitCode() == 0
+            && !QDir(extractDir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty()) {
             extractedOk = true;
         }
     }
     if (!extractedOk) {
         QProcess psProc;
-        QString escZip = zipPath;
-        QString escDest = extractDir;
-        escZip.replace(QLatin1Char('\''), QStringLiteral("''"));
-        escDest.replace(QLatin1Char('\''), QStringLiteral("''"));
-        psProc.start(QStringLiteral("powershell"),
+        QString psExe = QStandardPaths::findExecutable(QStringLiteral("powershell"));
+        if (psExe.isEmpty()) {
+            const QString sysRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+            const QString sysPs = QDir(sysRoot).filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+            psExe = QFileInfo::exists(sysPs) ? sysPs : QStringLiteral("powershell");
+        }
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("LC_ZIP_PATH"), nativeZip);
+        env.insert(QStringLiteral("LC_DEST_DIR"), nativeDest);
+        psProc.setProcessEnvironment(env);
+
+        const QString psScript = QStringLiteral(
+            "$ErrorActionPreference = 'Stop'; "
+            "Expand-Archive -LiteralPath $env:LC_ZIP_PATH -DestinationPath $env:LC_DEST_DIR -Force -ErrorAction Stop");
+        const QByteArray utf16le(reinterpret_cast<const char *>(psScript.utf16()),
+                                 static_cast<qsizetype>(psScript.size() * sizeof(char16_t)));
+        psProc.start(psExe,
                      {QStringLiteral("-NoProfile"),
-                      QStringLiteral("-Command"),
-                      QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force").arg(escZip, escDest)});
+                      QStringLiteral("-EncodedCommand"),
+                      QString::fromLatin1(utf16le.toBase64())});
         extractedOk = psProc.waitForFinished(30000)
             && psProc.exitStatus() == QProcess::NormalExit
             && psProc.exitCode() == 0;

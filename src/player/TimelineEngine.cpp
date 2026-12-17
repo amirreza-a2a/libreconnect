@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
@@ -422,13 +423,22 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, QString &errorOut)
 {
 #ifdef Q_OS_WIN
+    const QString nativeZip = QDir::toNativeSeparators(zipPath);
+    const QString nativeDest = QDir::toNativeSeparators(destDir);
+    const auto isAsciiOnly = [](const QString &s) {
+        return std::all_of(s.cbegin(), s.cend(), [](QChar c) { return c.unicode() < 0x80U; });
+    };
+    const bool asciiPaths = isAsciiOnly(nativeZip) && isAsciiOnly(nativeDest);
+
     // Windows 10/11 ships with native bsdtar (tar.exe), which is much faster than PowerShell Expand-Archive
-    {
+    // for ASCII paths; non-ASCII (e.g. Persian) paths can silently mis-decode under non-UTF-8 system ACP.
+    if (asciiPaths) {
         QProcess tarProc;
-        tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), zipPath, QStringLiteral("-C"), destDir});
+        tarProc.start(QStringLiteral("tar"), {QStringLiteral("-xf"), nativeZip, QStringLiteral("-C"), nativeDest});
         if (tarProc.waitForFinished(120000)
             && tarProc.exitStatus() == QProcess::NormalExit
-            && tarProc.exitCode() == 0) {
+            && tarProc.exitCode() == 0
+            && !QDir(destDir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty()) {
             return true;
         }
         if (tarProc.state() != QProcess::NotRunning) {
@@ -447,15 +457,20 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
         const QString sysPs = QDir(sysRoot).filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
         psExe = QFileInfo::exists(sysPs) ? sysPs : QStringLiteral("powershell");
     }
-    QString escapedZip = zipPath;
-    QString escapedDest = destDir;
-    escapedZip.replace(QLatin1Char('\''), QStringLiteral("''"));
-    escapedDest.replace(QLatin1Char('\''), QStringLiteral("''"));
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ZIP_PATH"), nativeZip);
+    env.insert(QStringLiteral("LC_DEST_DIR"), nativeDest);
+    psProc.setProcessEnvironment(env);
+
+    const QString psScript = QStringLiteral(
+        "$ErrorActionPreference = 'Stop'; "
+        "Expand-Archive -LiteralPath $env:LC_ZIP_PATH -DestinationPath $env:LC_DEST_DIR -Force -ErrorAction Stop");
+    const QByteArray utf16le(reinterpret_cast<const char *>(psScript.utf16()),
+                             static_cast<qsizetype>(psScript.size() * sizeof(char16_t)));
     psProc.start(psExe,
                  {QStringLiteral("-NoProfile"),
-                  QStringLiteral("-Command"),
-                  QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
-                      .arg(escapedZip, escapedDest)});
+                  QStringLiteral("-EncodedCommand"),
+                  QString::fromLatin1(utf16le.toBase64())});
     if (!psProc.waitForFinished(120000)
         || psProc.exitStatus() != QProcess::NormalExit
         || psProc.exitCode() != 0) {
@@ -463,7 +478,9 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
             psProc.kill();
             psProc.waitForFinished(3000);
         }
-        errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(QString::fromUtf8(psProc.readAllStandardError()));
+        const QString errTxt = QString::fromUtf8(psProc.readAllStandardError()).trimmed();
+        const QString outTxt = QString::fromUtf8(psProc.readAllStandardOutput()).trimmed();
+        errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(errTxt.isEmpty() ? outTxt : errTxt);
         return false;
     }
     return true;

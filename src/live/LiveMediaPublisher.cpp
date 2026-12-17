@@ -395,6 +395,11 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
 {
     stopAudio();
 
+    if (m_skipProcessSpawnForTest) {
+        emit stateChanged();
+        return true;
+    }
+
     const QString ffmpegExe = resolveFfmpegPath();
     if (ffmpegExe.isEmpty()) {
         emit audioError(tr("برنامهٔ ffmpeg برای ضبط صدای میکروفون یافت نشد."));
@@ -499,6 +504,11 @@ bool LiveMediaPublisher::startVideo(const QString &deviceId,
                                     bool supportsMjpeg)
 {
     stopVideo();
+
+    if (m_skipProcessSpawnForTest) {
+        emit stateChanged();
+        return true;
+    }
 
     const QString ffmpegExe = resolveFfmpegPath();
     if (ffmpegExe.isEmpty()) {

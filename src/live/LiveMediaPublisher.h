@@ -89,6 +89,7 @@ public:
     bool isVideoRunning() const;
 
     void setDummyModeForTest(bool enabled) { m_dummyModeOverride = enabled ? 1 : 0; }
+    void setSkipProcessSpawnForTest(bool skip) { m_skipProcessSpawnForTest = skip; }
     void setFfmpegPathForTest(const QString &path) { m_ffmpegOverride = path; }
 
 signals:
@@ -124,6 +125,7 @@ private:
     bool m_videoMjpegFallbackUsed = false;
 
     int m_dummyModeOverride = -1; // -1 = follow env, 0 = false, 1 = true
+    bool m_skipProcessSpawnForTest = false;
     QString m_ffmpegOverride;
 };
 

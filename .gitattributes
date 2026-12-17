@@ -1,0 +1,6 @@
+# Preserve exact byte-for-byte contents of binary/model weights and shell scripts
+*.rnnn binary
+*.ttf binary
+*.png binary
+*.ico binary
+*.sh text eol=lf
