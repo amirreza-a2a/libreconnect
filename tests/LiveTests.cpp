@@ -4514,15 +4514,34 @@ void LiveTests::testMultiUniversityUrlAndSlugHandling()
     QVERIFY(isLikelyAdobeConnectUrl(pdfAssetUrl));
     QVERIFY(extractRecordingSlug(pdfAssetUrl).isEmpty());
 
-    // 7) Redacted diagnostics helper strips userinfo and sensitive tokens
+    // 6b) Ordinary LMS/portal path words and PATH_INFO PHP scripts must NOT false-positive as recording slugs
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms.sbu.ac.ir/user/profile.php?id=5")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms.sbu.ac.ir/programs/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/playback/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://elearn.sbu.ac.ir/course/class/123")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/class/10/students")).isEmpty());
+    QVERIFY(isLikelyLmsWrapperUrl(QStringLiteral("https://lms.sbu.ac.ir/pluginfile.php/1234/mod_resource/content/1/slides.pdf")));
+    QVERIFY(!isLikelyAdobeConnectUrl(QStringLiteral("https://elearn.sbu.ac.ir/course/class/123")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://elearn.sbu.ac.ir/course/view.php")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://sso.sbu.ac.ir/login")));
+
+    // 6c) Direct /<prefix>/output/<name>.zip URLs yield distinct file stems instead of colliding on <prefix>
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/ac/output/lec1.zip")),
+             QStringLiteral("lec1"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/ac/output/lec2.zip")),
+             QStringLiteral("lec2"));
+
+    // 7) Redacted diagnostics helper strips userinfo and sensitive tokens (including percent-encoded inside swfUrl)
     const QString sensitive = QStringLiteral(
-        "https://alice:hunter2@vc.sbu.ac.ir/p1234567/?ticket=sec_tkt&session=breez123&BREEZESESSION=bs456&token=abc");
+        "https://alice:hunter2@vc.sbu.ac.ir/p1234567/?ticket=sec_tkt&session=breez123&BREEZESESSION=bs456&token=abc"
+        "&swfUrl=https%3A%2F%2Fvc.sbu.ac.ir%2Fcommon%2Fshell.swf%3Fticket%3Denc_secret_99%26appInstance%3D7%2F1");
     const QString redacted = redactUrlForDebug(sensitive);
     QVERIFY(!redacted.contains(QStringLiteral("hunter2")));
     QVERIFY(!redacted.contains(QStringLiteral("sec_tkt")));
     QVERIFY(!redacted.contains(QStringLiteral("breez123")));
     QVERIFY(!redacted.contains(QStringLiteral("bs456")));
     QVERIFY(!redacted.contains(QStringLiteral("=abc")));
+    QVERIFY(!redacted.contains(QStringLiteral("enc_secret_99")));
     QVERIFY(redacted.contains(QStringLiteral("<REDACTED>")));
     QVERIFY(redacted.contains(QStringLiteral("vc.sbu.ac.ir/p1234567/")));
 }
@@ -4548,7 +4567,8 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
         Always404,
         Forbidden403,
         LoginHtml,
-        UnsupportedHtml
+        LargeSsoLoginHtml,
+        UnsupportedHtmlWithHex404
     };
     ServerMode mode = ServerMode::Fallback404ThenZip;
     QStringList seenRequests;
@@ -4589,9 +4609,14 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
                 } else if (mode == ServerMode::LoginHtml) {
                     sendResp("200 OK", "text/html; charset=utf-8",
                              "<html><head><title>Adobe Connect Login</title></head><body><form action=\"/system/login\"><input type=\"password\"></form></body></html>");
+                } else if (mode == ServerMode::LargeSsoLoginHtml) {
+                    const QByteArray largeHead(24000, ' ');
+                    sendResp("200 OK", "text/html; charset=utf-8",
+                             "<html><head><style>body{color:#404040}</style>" + largeHead
+                             + "</head><body><form action=\"/auth/realms/sbu/login\"><input type=\"password\"></form></body></html>");
                 } else {
                     sendResp("200 OK", "text/html; charset=utf-8",
-                             "<html><head><title>University Portal</title></head><body><div>Welcome to portal</div></body></html>");
+                             "<html><head><title>University Portal</title><style>.box{color:#404040;width:404px}</style></head><body><div>Welcome to portal</div></body></html>");
                 }
             });
         }
@@ -4641,13 +4666,24 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
         QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
     }
 
-    // 5) Unsupported non-Adobe HTML page -> actionable unsupported page Persian error
-    mode = ServerMode::UnsupportedHtml;
+    // 4b) Large >16KB SSO login page with #404040 in CSS -> still classified as login/session-expired, NOT 404
+    mode = ServerMode::LargeSsoLoginHtml;
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Large SSO"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
+        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
+    }
+
+    // 5) Unsupported non-Adobe HTML page containing #404040 / 404px -> NOT misclassified as 404
+    mode = ServerMode::UnsupportedHtmlWithHex404;
     {
         session.clearLastError();
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Unsupported"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
         QVERIFY(session.lastError().contains(QStringLiteral("غیرپشتیبانی")) || session.lastError().contains(QStringLiteral("غیرادوبی")));
+        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
     }
 
     // 6) LMS wrapper URL rejected immediately with clear message
@@ -4684,21 +4720,25 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
                 QVariantMap{
                     {QStringLiteral("title"), QStringLiteral("Lecture 3")},
                     {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654323/")}
+                },
+                QVariantMap{
+                    {QStringLiteral("title"), QStringLiteral("Lecture 4")},
+                    {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654324/")}
                 }
             }}
         });
-        QCOMPARE(queue.rowCount(), 3);
+        QCOMPARE(queue.rowCount(), 4);
         queue.startSelectedDownloads();
 
-        // Item 0: primary ?download=zip gets 404 -> fallback to direct .zip (no Shiraz SESS SSO!) -> second 404 -> clear 404 error
+        // Item 0: primary ?download=zip gets 404 (even via LoadFailedStatus htmlReturned=false) -> fallback to direct .zip -> second 404 -> clear 404 error
         QCOMPARE(requestedDownloads.size(), 1);
         QCOMPARE(requestedDownloads.at(0).at(0).toString(),
                  QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip?download=zip"));
         QCOMPARE(requestedDownloads.at(0).at(3).toBool(), false);
 
-        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("404 Not Found"), true,
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("HTTP error 404 Not Found"), false,
                                                   QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip?download=zip"),
-                                                  QStringLiteral("Not Found"));
+                                                  QString());
         QTRY_COMPARE_WITH_TIMEOUT(requestedDownloads.size(), 2, 2000);
         QCOMPARE(requestedDownloads.at(1).at(0).toString(),
                  QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip"));
@@ -4725,9 +4765,17 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
                                                   QStringLiteral("Login Password"));
         QCOMPARE(queue.data(queue.index(2), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
         QVERIFY(queue.data(queue.index(2), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
+
+        // Item 3 started automatically: Persian SSO page with password input marker -> immediate clear login error
+        QCOMPARE(requestedDownloads.size(), 5);
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("احراز هویت مرکزی"), true,
+                                                  QStringLiteral("https://sso.sbu.ac.ir/login"),
+                                                  QStringLiteral("نام کاربری رمز عبور [LC_PWD_INPUT]"));
+        QCOMPARE(queue.data(queue.index(3), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+        QVERIFY(queue.data(queue.index(3), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
     }
 
-    // 8) LiveRoomClient: LMS wrapper rejected, 404 gives clear 404 error, CAS login redirect triggers WebView fallback
+    // 8) LiveRoomClient: LMS wrapper rejected, 404 gives clear 404 error, CAS login + JS-escaped shell.swf handled
     {
         LiveRoomClient lmsClient;
         lmsClient.connectToRoom(QStringLiteral("https://lms.sbu.ac.ir/mod/adobeconnect/view.php?id=55"), &session);
@@ -4748,6 +4796,14 @@ void LiveTests::testRecordingZipCookies404FallbackAndErrorClassification()
             QStringLiteral("https://sso.sbu.ac.ir/cas/login"));
         QVERIFY(!casLoginInfo.valid);
         QVERIFY(casLoginInfo.loginPageDetected);
+
+        const auto escapedSwfInfo = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
+            QStringLiteral("<html><body><script>var cfg={\"url\":\"\\/ac\\/common\\/shell.swf?ticket=sbuticket123456&appInstance=7\\/9001\\/\"};</script></body></html>"),
+            QStringLiteral("https://vc.sbu.ac.ir"),
+            QStringLiteral("vc.sbu.ac.ir"),
+            QStringLiteral("https://vc.sbu.ac.ir/ac/r9001/"));
+        QVERIFY(escapedSwfInfo.valid);
+        QCOMPARE(escapedSwfInfo.ticket, QStringLiteral("sbuticket123456"));
     }
 }
 

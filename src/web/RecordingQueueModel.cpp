@@ -550,11 +550,15 @@ void RecordingQueueModel::beginItemDownload(int idx, bool runSsoFirst)
 
     if (isLiveDebugEnabled()) {
         const QUrl recParsed(it.recordingUrl);
+        QString recOrigin = QStringLiteral("%1://%2").arg(recParsed.scheme().toLower(), recParsed.host().toLower());
+        if (recParsed.port() > 0) {
+            recOrigin += QStringLiteral(":%1").arg(recParsed.port());
+        }
         qInfo().noquote() << QStringLiteral(
             "[LiveDebug Queue] begin idx=%1 slug=%2 targetOrigin=%3 targetPath=%4 dlUrl=%5 attempt=%6/%7 runSso=%8 portal=%9")
             .arg(idx)
             .arg(it.slug)
-            .arg(QStringLiteral("%1://%2").arg(recParsed.scheme().toLower(), recParsed.host().toLower()))
+            .arg(recOrigin)
             .arg(recParsed.path().isEmpty() ? QStringLiteral("/") : recParsed.path())
             .arg(LibreConnect::FormatUtils::redactUrlForDebug(dlUrl.toString()))
             .arg(it.candidateIndex + 1)
@@ -654,12 +658,22 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
             // Verify ZIP magic bytes (PK\x03\x04) and minimum size before marking "done"
             if (!isValidZipFile(downloadedPath)) {
                 const qint64 badSize = QFileInfo(downloadedPath).size();
+                QByteArray badBytes;
+                {
+                    QFile badFile(downloadedPath);
+                    if (badFile.open(QIODevice::ReadOnly)) {
+                        badBytes = badFile.read(65536);
+                    }
+                }
+                const bool looksText = !badBytes.isEmpty() && !badBytes.left(512).contains('\0');
+                const QString snippet = looksText ? QString::fromUtf8(badBytes) : QString();
                 if (isLiveDebugEnabled()) {
                     qInfo().noquote() << QStringLiteral(
-                        "[LiveDebug Queue] invalid ZIP payload idx=%1 slug=%2 bytes=%3 dlUrl=%4")
+                        "[LiveDebug Queue] invalid ZIP payload idx=%1 slug=%2 bytes=%3 looksText=%4 dlUrl=%5")
                         .arg(idx)
                         .arg(item.slug)
                         .arg(badSize)
+                        .arg(looksText ? 1 : 0)
                         .arg(LibreConnect::FormatUtils::redactUrlForDebug(
                             (item.candidateIndex >= 0 && item.candidateIndex < item.downloadCandidates.size())
                                 ? item.downloadCandidates.at(item.candidateIndex).toString()
@@ -668,12 +682,11 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
                 QFile::remove(downloadedPath);
                 const QFileInfo existingFi(item.filePath);
                 item.existsOnDisk = existingFi.exists() && existingFi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
-                item.status = QStringLiteral("error");
-                item.progress = 0.0;
-                item.statusText = tr("فایل دریافت‌شده یک آرشیو ZIP معتبر نیست");
-                notifyRowChanged(idx);
-                emit summaryChanged();
-                startNextInQueue();
+                handleItemDownloadFailure(idx,
+                                          looksText ? QString() : tr("فایل دریافت‌شده یک آرشیو ZIP معتبر نیست"),
+                                          looksText,
+                                          dlPtr->url().toString(),
+                                          snippet);
                 return;
             }
 
@@ -750,36 +763,76 @@ void RecordingQueueModel::notifyBrowserDownloadFailedDetailed(const QString &rea
         return;
     }
 
-    const int idx = m_activeIndex;
+    handleItemDownloadFailure(m_activeIndex, reason, htmlReturned, finalUrl, bodySnippet);
+}
+
+void RecordingQueueModel::handleItemDownloadFailure(int idx,
+                                                    const QString &reason,
+                                                    bool htmlReturned,
+                                                    const QString &finalUrl,
+                                                    const QString &bodySnippet)
+{
+    if (!m_running || idx < 0 || idx >= m_items.size()) {
+        return;
+    }
+
     auto &item = m_items[idx];
 
     const QString cleanReason = reason.trimmed();
     const QString cleanFinalUrl = finalUrl.trimmed();
     const QString combinedLower = (cleanReason + QLatin1Char(' ') + bodySnippet).toLower();
     const QString finalLower = cleanFinalUrl.toLower();
+    const QString finalHost = QUrl(cleanFinalUrl).host().trimmed().toLower();
+    const QString firstHostLabel = finalHost.section(QLatin1Char('.'), 0, 0);
 
-    const bool isNotFound = combinedLower.contains(QLatin1String("404"))
-        || combinedLower.contains(QLatin1String("not found"))
-        || combinedLower.contains(QLatin1String("no-such-item"))
-        || combinedLower.contains(QLatin1String("cannot find"))
-        || combinedLower.contains(QStringLiteral("یافت نشد"))
-        || combinedLower.contains(QStringLiteral("پیدا نشد"));
-
-    const bool isForbidden = combinedLower.contains(QLatin1String("403"))
-        || combinedLower.contains(QLatin1String("access denied"))
-        || combinedLower.contains(QLatin1String("forbidden"))
-        || combinedLower.contains(QLatin1String("not authorized"))
-        || combinedLower.contains(QLatin1String("no-access"));
-
-    const bool isLogin = combinedLower.contains(QLatin1String("401"))
+    static const QRegularExpression pwdInputRe(QStringLiteral(R"(type\s*=\s*["']?password\b)"));
+    const bool isLogin = combinedLower.contains(QStringLiteral("[lc_pwd_input]"))
+        || pwdInputRe.match(combinedLower).hasMatch()
         || finalLower.contains(QLatin1String("/system/login"))
         || finalLower.contains(QLatin1String("/cas/login"))
+        || finalLower.contains(QLatin1String("/cas/"))
         || finalLower.contains(QLatin1String("/login/index.php"))
+        || finalLower.contains(QLatin1String("/saml/"))
+        || finalLower.contains(QLatin1String("/oauth2/"))
+        || finalLower.contains(QLatin1String("/openid-connect/"))
+        || finalLower.contains(QLatin1String("/auth/realms/"))
+        || finalLower.contains(QLatin1String("/sso/"))
+        || firstHostLabel == QLatin1String("sso")
+        || firstHostLabel == QLatin1String("cas")
+        || firstHostLabel == QLatin1String("auth")
+        || firstHostLabel == QLatin1String("login")
+        || combinedLower.contains(QLatin1String("401"))
+        || combinedLower.contains(QLatin1String("no-login"))
+        || combinedLower.contains(QLatin1String("samlrequest"))
+        || combinedLower.contains(QLatin1String("samlresponse"))
         || combinedLower.contains(QLatin1String("adobe connect login"))
         || combinedLower.contains(QLatin1String("adobe connect central login"))
         || (combinedLower.contains(QLatin1String("login")) && combinedLower.contains(QLatin1String("password")))
+        || (combinedLower.contains(QLatin1String("username")) && combinedLower.contains(QLatin1String("password")))
         || (combinedLower.contains(QLatin1String("adobe connect")) && combinedLower.contains(QLatin1String("login")))
+        || (combinedLower.contains(QStringLiteral("نام کاربری"))
+            && (combinedLower.contains(QStringLiteral("رمز"))
+                || combinedLower.contains(QStringLiteral("کلمه عبور"))
+                || combinedLower.contains(QStringLiteral("گذرواژه"))))
         || combinedLower.contains(QStringLiteral("ورود"));
+
+    const bool isForbidden = !isLogin && (
+        combinedLower.contains(QLatin1String("403"))
+        || combinedLower.contains(QLatin1String("access denied"))
+        || combinedLower.contains(QLatin1String("forbidden"))
+        || combinedLower.contains(QLatin1String("not authorized"))
+        || combinedLower.contains(QLatin1String("no-access")));
+
+    static const QRegularExpression word404Re(
+        QStringLiteral(R"((?:^|\b)(?:http\s+|error\s+|status\s*[:/]?\s*)?404(?:\b|$))"));
+    const bool isNotFound = !isLogin && !isForbidden && (
+        combinedLower.contains(QLatin1String("not found"))
+        || combinedLower.contains(QLatin1String("no-such-item"))
+        || combinedLower.contains(QLatin1String("cannot find"))
+        || combinedLower.contains(QLatin1String("does not exist"))
+        || combinedLower.contains(QStringLiteral("یافت نشد"))
+        || combinedLower.contains(QStringLiteral("پیدا نشد"))
+        || word404Re.match(combinedLower).hasMatch());
 
     const bool isSessPortal = isShirazSessOrigin(m_portalOrigin);
 
@@ -799,7 +852,8 @@ void RecordingQueueModel::notifyBrowserDownloadFailedDetailed(const QString &rea
     }
 
     // Try fallback ZIP candidate (e.g. without ?download=zip or without subpath prefix) on 404 or non-login HTML.
-    if (htmlReturned && !isLogin && !isForbidden && item.candidateIndex + 1 < item.downloadCandidates.size()) {
+    if ((isNotFound || (htmlReturned && !isLogin && !isForbidden))
+        && item.candidateIndex + 1 < item.downloadCandidates.size()) {
         ++item.candidateIndex;
         if (isLiveDebugEnabled()) {
             qInfo().noquote() << QStringLiteral(

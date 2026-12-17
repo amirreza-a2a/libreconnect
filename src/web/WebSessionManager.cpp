@@ -31,6 +31,20 @@
 namespace {
 
 constexpr int kNetworkTransferTimeoutMs = 30000;
+constexpr int kMaxNonZipSnippetBytes = 65536;
+
+bool looksLike404Body(const QString &bodyLower)
+{
+    if (bodyLower.contains(QLatin1String("not found"))
+        || bodyLower.contains(QLatin1String("no-such-item"))
+        || bodyLower.contains(QLatin1String("cannot find"))
+        || bodyLower.contains(QLatin1String("does not exist"))) {
+        return true;
+    }
+    static const QRegularExpression http404Re(
+        QStringLiteral(R"((?:<title[^>]*>[^<]*\b404\b|\b(?:http|error|status)\s*[:/]?\s*404\b|\b404\s+(?:not\s+found|error)\b))"));
+    return http404Re.match(bodyLower).hasMatch();
+}
 
 bool isLiveDebugEnabled()
 {
@@ -337,7 +351,7 @@ bool WebSessionManager::isGenericPortalHost(const QString &hostOrUrl)
     }
     const QString firstLabel = host.section(QLatin1Char('.'), 0, 0);
     static const QRegularExpression portalLabelRe(
-        QStringLiteral(R"(^(?:sess|lms|golestan)\d*$)"));
+        QStringLiteral(R"(^(?:sess|lms|golestan|elearn|moodle|sso|cas|auth)\d*$)"));
     return portalLabelRe.match(firstLabel).hasMatch();
 }
 
@@ -1241,9 +1255,9 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
             m_zipMagicChecked = true;
             m_zipMagicValid = m_zipMagicBuf.startsWith(QByteArray("\x50\x4B\x03\x04", 4));
             if (!m_zipMagicValid) {
-                *nonZipSnippet = m_zipMagicBuf.left(16384);
+                *nonZipSnippet = m_zipMagicBuf.left(kMaxNonZipSnippetBytes);
                 m_zipMagicBuf.clear();
-                if (nonZipSnippet->size() >= 16384) {
+                if (nonZipSnippet->size() >= kMaxNonZipSnippetBytes) {
                     replyPtr->abort();
                 }
                 return;
@@ -1260,10 +1274,10 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
                 replyPtr->abort();
             }
         } else {
-            if (nonZipSnippet->size() < 16384) {
-                nonZipSnippet->append(chunk.left(16384 - nonZipSnippet->size()));
+            if (nonZipSnippet->size() < kMaxNonZipSnippetBytes) {
+                nonZipSnippet->append(chunk.left(kMaxNonZipSnippetBytes - nonZipSnippet->size()));
             }
-            if (nonZipSnippet->size() >= 16384) {
+            if (nonZipSnippet->size() >= kMaxNonZipSnippetBytes) {
                 replyPtr->abort();
             }
         }
@@ -1316,21 +1330,21 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
                         }
                         m_zipMagicBuf.clear();
                     } else {
-                        *nonZipSnippet = m_zipMagicBuf.left(16384);
+                        *nonZipSnippet = m_zipMagicBuf.left(kMaxNonZipSnippetBytes);
                         m_zipMagicBuf.clear();
                     }
                 } else {
-                    *nonZipSnippet = m_zipMagicBuf.left(16384);
+                    *nonZipSnippet = m_zipMagicBuf.left(kMaxNonZipSnippetBytes);
                 }
             } else if (m_zipMagicValid) {
                 if (m_activeZipFile->write(tail) != tail.size()) {
                     m_zipWriteError = true;
                 }
-            } else if (nonZipSnippet->size() < 16384) {
-                nonZipSnippet->append(tail.left(16384 - nonZipSnippet->size()));
+            } else if (nonZipSnippet->size() < kMaxNonZipSnippetBytes) {
+                nonZipSnippet->append(tail.left(kMaxNonZipSnippetBytes - nonZipSnippet->size()));
             }
         } else if (!m_zipMagicChecked && !m_zipMagicBuf.isEmpty()) {
-            *nonZipSnippet = m_zipMagicBuf.left(16384);
+            *nonZipSnippet = m_zipMagicBuf.left(kMaxNonZipSnippetBytes);
         }
 
         const bool writeFailed = m_zipWriteError;
@@ -1374,11 +1388,7 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
         const QString bodyLower = QString::fromUtf8(*nonZipSnippet).toLower();
         const bool isLogin = isLoginLikeHtml(httpStatus, finalUrl, bodyLower);
         const bool isExplicit404 = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
-        const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0)
-            && (bodyLower.contains(QLatin1String("not found"))
-                || bodyLower.contains(QLatin1String("no-such-item"))
-                || bodyLower.contains(QLatin1String("cannot find"))
-                || bodyLower.contains(QLatin1String("404")));
+        const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0) && looksLike404Body(bodyLower);
 
         if ((isExplicit404 || isSoft404) && attemptIdx + 1 < candidates.size()) {
             if (isLiveDebugEnabled()) {
@@ -1458,18 +1468,15 @@ void WebSessionManager::failZipDownload(int httpStatus,
     const QString bodyLower = QString::fromUtf8(rawSnippet).toLower();
     const bool isLogin = isLoginLikeHtml(httpStatus, finalUrl, bodyLower);
     const bool isExplicit404 = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
-    const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0)
-        && (bodyLower.contains(QLatin1String("not found"))
-            || bodyLower.contains(QLatin1String("no-such-item"))
-            || bodyLower.contains(QLatin1String("cannot find"))
-            || bodyLower.contains(QLatin1String("404")));
+    const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0) && looksLike404Body(bodyLower);
     const bool isForbidden = httpStatus == 403
         || netErr == QNetworkReply::ContentAccessDenied
         || bodyLower.contains(QLatin1String("access denied"))
         || bodyLower.contains(QLatin1String("not authorized"))
-        || bodyLower.contains(QLatin1String("no-access"));
+        || (bodyLower.contains(QLatin1String("no-access")) && !bodyLower.contains(QLatin1String("no-login")));
     const bool isAuthRequired = httpStatus == 401
         || netErr == QNetworkReply::AuthenticationRequiredError
+        || bodyLower.contains(QLatin1String("no-login"))
         || isLogin;
 
     if (isExplicit404 || isSoft404) {
@@ -1725,17 +1732,43 @@ void WebSessionManager::setWebEnginePdfBridgeReady(bool ready)
 
 bool WebSessionManager::isLoginLikeHtml(int httpStatus, const QString &finalUrl, const QString &bodyLower)
 {
-    return httpStatus == 401
-        || finalUrl.contains(QLatin1String("/system/login"), Qt::CaseInsensitive)
-        || finalUrl.contains(QLatin1String("/cas/login"), Qt::CaseInsensitive)
-        || finalUrl.contains(QLatin1String("/login/index.php"), Qt::CaseInsensitive)
-        || bodyLower.contains(QLatin1String("/system/login"))
+    if (httpStatus == 401) {
+        return true;
+    }
+    const QString lowerUrl = finalUrl.toLower();
+    if (lowerUrl.contains(QLatin1String("/system/login"))
+        || lowerUrl.contains(QLatin1String("/cas/login"))
+        || lowerUrl.contains(QLatin1String("/cas/"))
+        || lowerUrl.contains(QLatin1String("/login/index.php"))
+        || lowerUrl.contains(QLatin1String("/saml/"))
+        || lowerUrl.contains(QLatin1String("/oauth2/"))
+        || lowerUrl.contains(QLatin1String("/openid-connect/"))
+        || lowerUrl.contains(QLatin1String("/auth/realms/"))
+        || lowerUrl.contains(QLatin1String("/sso/"))) {
+        return true;
+    }
+    const QString finalHost = QUrl(finalUrl).host().trimmed().toLower();
+    const QString firstLabel = finalHost.section(QLatin1Char('.'), 0, 0);
+    if (firstLabel == QLatin1String("sso")
+        || firstLabel == QLatin1String("cas")
+        || firstLabel == QLatin1String("auth")
+        || firstLabel == QLatin1String("login")) {
+        return true;
+    }
+    static const QRegularExpression pwdInputRe(QStringLiteral(R"(type\s*=\s*["']?password\b)"));
+    return bodyLower.contains(QLatin1String("/system/login"))
         || bodyLower.contains(QLatin1String("adobe connect central login"))
         || bodyLower.contains(QLatin1String("adobe connect login"))
+        || bodyLower.contains(QLatin1String("samlrequest"))
+        || bodyLower.contains(QLatin1String("samlresponse"))
         || (bodyLower.contains(QLatin1String("adobe connect")) && bodyLower.contains(QLatin1String("login")))
         || (bodyLower.contains(QLatin1String("login")) && bodyLower.contains(QLatin1String("password")))
-        || bodyLower.contains(QLatin1String("type=\"password\""))
-        || bodyLower.contains(QLatin1String("type='password'"));
+        || (bodyLower.contains(QLatin1String("username")) && bodyLower.contains(QLatin1String("password")))
+        || (bodyLower.contains(QStringLiteral("نام کاربری"))
+            && (bodyLower.contains(QStringLiteral("رمز"))
+                || bodyLower.contains(QStringLiteral("کلمه عبور"))
+                || bodyLower.contains(QStringLiteral("گذرواژه"))))
+        || pwdInputRe.match(bodyLower).hasMatch();
 }
 
 void WebSessionManager::failPdfDownload(int httpStatus,
@@ -1759,11 +1792,7 @@ void WebSessionManager::failPdfDownload(int httpStatus,
     const bool isExplicitNotFound = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
     const bool isLoginLike = isLoginLikeHtml(httpStatus, finalUrl, bodyLower);
     const bool isZipWithoutPdf = rawData.startsWith("PK\x03\x04");
-    const bool isSoftNotFound = !isLoginLike && (httpStatus == 200 || httpStatus == 0)
-        && (bodyLower.contains(QLatin1String("not found"))
-            || bodyLower.contains(QLatin1String("no-such-item"))
-            || bodyLower.contains(QLatin1String("cannot find"))
-            || bodyLower.contains(QLatin1String("404")));
+    const bool isSoftNotFound = !isLoginLike && (httpStatus == 200 || httpStatus == 0) && looksLike404Body(bodyLower);
     const bool isForbidden = httpStatus == 403
         || netErr == QNetworkReply::ContentAccessDenied
         || bodyLower.contains(QLatin1String("access denied"))

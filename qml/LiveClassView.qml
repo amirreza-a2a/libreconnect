@@ -34,6 +34,8 @@ Item {
     // dlMode: "idle" | "download" | "sso"
     property string dlMode: "idle"
     property string pendingDownloadUrl: ""
+    property string pendingDlFailUrl: ""
+    property string pendingDlFailError: ""
     property string ssoPortalHost: ""
     property bool ssoReachedTargetHost: false
     property var grantedMediaOrigins: ({})
@@ -157,6 +159,8 @@ Item {
 
     function onQueueDownloadClaimed() {
         root.dlMode = "idle"
+        root.pendingDlFailUrl = ""
+        root.pendingDlFailError = ""
         ssoTimeoutTimer.stop()
         ssoCookieFlushTimer.stop()
         dlFailGraceTimer.stop()
@@ -220,6 +224,8 @@ Item {
     function resetHiddenDownloader() {
         root.dlMode = "idle"
         root.pendingDownloadUrl = ""
+        root.pendingDlFailUrl = ""
+        root.pendingDlFailError = ""
         root.ssoReachedTargetHost = false
         ssoTimeoutTimer.stop()
         ssoCookieFlushTimer.stop()
@@ -303,13 +309,18 @@ Item {
                 function clean(s) { return (s || "").replace(/\\s+/g, " ").trim(); }
                 function extractUrl(raw) {
                     if (!raw) return "";
-                    if (/\\/_a\\d*\\//i.test(raw) || /\\/mod\\/adobeconnect\\//i.test(raw)) return "";
+                    if (/\\/_a\\d*\\//i.test(raw) || /\\/mod\\/adobeconnect\\//i.test(raw) || /\\.php(?:[\\/?#]|$)/i.test(raw)) return "";
                     var mOut = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/output\\/[^'"\\s)\\?]+\\.zip(?:\\?[^'"\\s)]*)?/i);
                     if (mOut) return mOut[0];
-                    var mSlug = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/p[a-z0-9]{6,20}\\/?/i);
+                    var mSlug = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/p(?=[a-z0-9]{6,20}(?:\\/|\\?|#|$))[a-z0-9]*\\d[a-z0-9]*\\/?/i);
                     if (mSlug) return mSlug[0];
-                    var mMarker = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/(?:recording|recordings|record|rec|meeting|meetings|meet|room|rooms|class|classes|session|sessions|playback|archive)\\/[a-z0-9._-]{2,64}\\/?/i);
-                    return mMarker ? mMarker[0] : "";
+                    var mMarker = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/(?:recording|recordings|record|rec|meeting|meetings|meet|room|rooms|class|classes|session|sessions|playback|archive)\\/[a-z0-9][a-z0-9._-]{1,63}(?:\\/(?:output|default|index|launcher))?\\/?(?=[\\s'"\\)?#]|$)/i);
+                    if (mMarker) return mMarker[0];
+                    var mRel = raw.match(/['"](\\/(?:[^'"\\s)\\?]+\\/)?(?:p(?=[a-z0-9]{6,20}(?:\\/|\\?|#|$))[a-z0-9]*\\d[a-z0-9]*\\/?|output\\/[^'"\\s)\\?]+\\.zip(?:\\?[^'"\\s)]*)?))['"]/i);
+                    if (mRel) {
+                        try { return new URL(mRel[1], window.location.href).href; } catch (e) {}
+                    }
+                    return "";
                 }
 
                 // 1. Shiraz University SESS table (#edList)
@@ -355,9 +366,10 @@ Item {
                     var els = document.querySelectorAll("a[href], [onclick]");
                     var idx = 0;
                     for (var j = 0; j < els.length; j++) {
+                        var ocAttr = els[j].getAttribute("onclick") || "";
                         var resolvedHref = els[j].href ? String(els[j].href) : "";
-                        var rawAttr = resolvedHref + " " + (els[j].getAttribute("href") || "") + " " + (els[j].getAttribute("onclick") || "");
-                        var u = extractUrl(rawAttr);
+                        var rawHref = els[j].getAttribute("href") || "";
+                        var u = extractUrl(ocAttr) || extractUrl(resolvedHref) || extractUrl(rawHref);
                         if (u && !seen[u]) {
                             seen[u] = true;
                             idx++;
@@ -420,8 +432,17 @@ Item {
         repeat: false
         onTriggered: {
             if (root.dlMode === "download") {
+                const failUrl = root.pendingDlFailUrl || root.pendingDownloadUrl
+                const failErr = root.pendingDlFailError !== ""
+                                ? root.pendingDlFailError
+                                : qsTr("خطا در دریافت پاسخ سرور")
                 root.resetHiddenDownloader()
-                root.webSession.recordingQueue.notifyBrowserDownloadFailed(qsTr("خطا در دریافت پاسخ سرور"), false)
+                root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
+                    failErr,
+                    false,
+                    failUrl,
+                    ""
+                )
             }
         }
     }
@@ -839,13 +860,16 @@ Item {
             } else if (root.dlMode === "download") {
                 // If Chromium loaded an HTML page instead of triggering onDownloadRequested, server didn't send a ZIP
                 if (loadRequest.status === WebEngineView.LoadSucceededStatus && url.toString() !== "about:blank") {
-                    const pageUrlStr = url.toString()
-                    ssoWebView.runJavaScript("({ title: document.title || '', body: document.body ? document.body.innerText.slice(0, 600) : '' })", function(res) {
+                    const pageUrlStr = url.toString() !== "" ? url.toString() : loadRequest.url.toString()
+                    ssoWebView.runJavaScript("({ title: document.title || '', body: document.body ? document.body.innerText.slice(0, 600) : '', hasPwd: Boolean(document.querySelector('input[type=\"password\"]')) })", function(res) {
                         if (root.dlMode !== "download") {
                             return
                         }
                         const titleStr = res && res.title ? String(res.title).trim() : ""
-                        const bodyStr = res && res.body ? String(res.body).trim() : ""
+                        let bodyStr = res && res.body ? String(res.body).trim() : ""
+                        if (res && res.hasPwd) {
+                            bodyStr += " [LC_PWD_INPUT]"
+                        }
                         root.resetHiddenDownloader()
                         root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
                             titleStr !== "" ? titleStr : qsTr("صفحهٔ HTML به‌جای فایل ZIP"),
@@ -858,6 +882,8 @@ Item {
                     // Note: Chromium emits LoadFailedStatus (ERR_ABORTED) right when a navigation turns into a download;
                     // if onDownloadRequested already claimed it, dlMode is now "idle" so this is safely ignored!
                     if (root.dlMode === "download") {
+                        root.pendingDlFailUrl = loadRequest.url ? loadRequest.url.toString() : ""
+                        root.pendingDlFailError = loadRequest.errorString ? String(loadRequest.errorString) : ""
                         dlFailGraceTimer.restart()
                     }
                 }
@@ -1214,7 +1240,8 @@ Item {
                     if (!urlInput.activeFocus) {
                         urlInput.text = urlStr
                     }
-                    root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(urlStr) ? urlStr : ""
+                    const candidateRecUrl = root.computeActiveRoomUrl()
+                    root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(candidateRecUrl) ? candidateRecUrl : ""
                     root.webSession.noteVisitedUrl(url)
                 }
 

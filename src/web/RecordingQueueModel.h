@@ -129,6 +129,11 @@ private:
     void recomputePathsAndDiskStatus();
     void startNextInQueue();
     void beginItemDownload(int idx, bool runSsoFirst);
+    void handleItemDownloadFailure(int idx,
+                                   const QString &reason,
+                                   bool htmlReturned,
+                                   const QString &finalUrl,
+                                   const QString &bodySnippet);
     void notifyRowChanged(int idx);
 
     QString m_baseDownloadsDir;

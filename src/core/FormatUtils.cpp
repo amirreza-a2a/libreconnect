@@ -37,11 +37,30 @@ bool isSafeSlugSegment(const QString &seg)
         }
     }
     if (lower == QLatin1String("output") || lower == QLatin1String("default")
-        || lower == QLatin1String("login") || lower == QLatin1String("index")
-        || lower == QLatin1String("source")) {
+        || lower == QLatin1String("login") || lower == QLatin1String("logout")
+        || lower == QLatin1String("index") || lower == QLatin1String("source")
+        || lower == QLatin1String("list") || lower == QLatin1String("view")
+        || lower == QLatin1String("edit") || lower == QLatin1String("new")
+        || lower == QLatin1String("create") || lower == QLatin1String("dashboard")
+        || lower == QLatin1String("home") || lower == QLatin1String("settings")
+        || lower == QLatin1String("help") || lower == QLatin1String("search")
+        || lower == QLatin1String("all") || lower == QLatin1String("calendar")
+        || lower == QLatin1String("users") || lower == QLatin1String("courses")
+        || lower == QLatin1String("profile") || lower == QLatin1String("admin")
+        || lower == QLatin1String("error")) {
         return false;
     }
     return true;
+}
+
+bool isGenericDeploymentPrefix(const QString &seg)
+{
+    const QString lower = seg.trimmed().toLower();
+    return lower == QLatin1String("ac")
+        || lower == QLatin1String("vc")
+        || lower == QLatin1String("adobeconnect")
+        || lower == QLatin1String("connect")
+        || lower == QLatin1String("breeze");
 }
 
 bool isRecordingMarkerSegment(const QString &seg)
@@ -312,9 +331,24 @@ bool isLikelyLmsWrapperUrl(const QString &urlStr)
     }
 
     static const QRegularExpression scriptExtRe(
-        QStringLiteral(R"(\.(?:php|aspx?|ashx|jsp|jspx|do|cgi)$)"),
+        QStringLiteral(R"(\.(?:php|aspx?|ashx|jsp|jspx|do|cgi)(?:/|$))"),
         QRegularExpression::CaseInsensitiveOption);
     if (scriptExtRe.match(lowerPath).hasMatch()) {
+        return true;
+    }
+
+    if (lowerPath.contains(QLatin1String("/moodle/"))
+        || lowerPath.contains(QLatin1String("/elearn/"))
+        || lowerPath.contains(QLatin1String("/course/"))
+        || lowerPath.contains(QLatin1String("/auth/realms/"))
+        || lowerPath.contains(QLatin1String("/openid-connect/"))) {
+        return true;
+    }
+
+    const QString firstLabel = u.host().trimmed().toLower().section(QLatin1Char('.'), 0, 0);
+    static const QRegularExpression portalHostRe(
+        QStringLiteral(R"(^(?:sess|lms|golestan|elearn|moodle|sso|cas|auth)\d*$)"));
+    if (portalHostRe.match(firstLabel).hasMatch()) {
         return true;
     }
 
@@ -405,8 +439,14 @@ QString extractRecordingSlug(const QString &urlStr)
     qsizetype outputIdx = -1;
     QString zipStem;
     if (findOutputZipInSegments(segs, &outputIdx, &zipStem)) {
-        if (outputIdx > 0 && isSafeSlugSegment(segs.at(outputIdx - 1))) {
-            return segs.at(outputIdx - 1);
+        if (outputIdx > 0) {
+            const QString &parentSeg = segs.at(outputIdx - 1);
+            if (!isGenericDeploymentPrefix(parentSeg)
+                && !isRecordingMarkerSegment(parentSeg)
+                && !isAdobeInternalTopSegment(parentSeg)
+                && isSafeSlugSegment(parentSeg)) {
+                return parentSeg;
+            }
         }
         if (isSafeSlugSegment(zipStem)) {
             return zipStem;
@@ -419,10 +459,13 @@ QString extractRecordingSlug(const QString &urlStr)
     }
 
     static const QRegularExpression pSlugRe(
-        QStringLiteral(R"(^p[a-z0-9]{6,20}$)"),
+        QStringLiteral(R"(^p(?=[a-z0-9]{6,20}$)[a-z0-9]*\d[a-z0-9]*$)"),
         QRegularExpression::CaseInsensitiveOption);
     for (qsizetype i = 0; i < segs.size(); ++i) {
         const QString &seg = segs.at(i);
+        if (isAdobeInternalTopSegment(seg)) {
+            return {};
+        }
         if (pSlugRe.match(seg).hasMatch()) {
             if (i + 1 < segs.size() && segs.at(i + 1).compare(QLatin1String("source"), Qt::CaseInsensitive) == 0) {
                 return {};
@@ -434,8 +477,18 @@ QString extractRecordingSlug(const QString &urlStr)
     for (qsizetype i = 0; i + 1 < segs.size(); ++i) {
         if (isRecordingMarkerSegment(segs.at(i))) {
             const QString &candidate = segs.at(i + 1);
-            if (isSafeSlugSegment(candidate) && !isRecordingMarkerSegment(candidate)) {
-                return candidate;
+            if (isSafeSlugSegment(candidate)
+                && !isRecordingMarkerSegment(candidate)
+                && !isAdobeInternalTopSegment(candidate)) {
+                const bool atEnd = (i + 2 == segs.size());
+                const bool followedByAdobeLeaf = !atEnd && (
+                    segs.at(i + 2).compare(QLatin1String("output"), Qt::CaseInsensitive) == 0
+                    || segs.at(i + 2).compare(QLatin1String("default"), Qt::CaseInsensitive) == 0
+                    || segs.at(i + 2).compare(QLatin1String("index"), Qt::CaseInsensitive) == 0
+                    || segs.at(i + 2).compare(QLatin1String("launcher"), Qt::CaseInsensitive) == 0);
+                if (atEnd || followedByAdobeLeaf) {
+                    return candidate;
+                }
             }
         }
     }
@@ -562,10 +615,16 @@ QString redactUrlForDebug(const QString &urlStr)
     }
     QUrl u(trimmed);
     QString out = u.isValid() ? u.toString(QUrl::RemoveUserInfo) : trimmed;
+    static const QRegularExpression userInfoFallbackRe(QStringLiteral(R"((https?://)[^/@\s]+@)"));
+    out.replace(userInfoFallbackRe, QStringLiteral(R"(\1)"));
     static const QRegularExpression tokenRe(
-        QStringLiteral(R"(([?&;](?:ticket|session|BREEZESESSION|token|auth|authToken|sessionToken|sessionId|breezeSession|password|passwd|pwd|secret|code|SAMLResponse|SAMLRequest)=)[^&#\s]*)"),
+        QStringLiteral(R"(([?&;](?:ticket|session|BREEZESESSION|token|access_token|id_token|refresh_token|auth|authToken|sessionToken|sessionId|breezeSession|password|passwd|pwd|secret|code|jsessionid|SAMLResponse|SAMLRequest)=)[^&#\s]*)"),
         QRegularExpression::CaseInsensitiveOption);
     out.replace(tokenRe, QStringLiteral(R"(\1<REDACTED>)"));
+    static const QRegularExpression encodedTokenRe(
+        QStringLiteral(R"(((?:%3F|%26|%3B)(?:ticket|session|BREEZESESSION|token|access_token|id_token|refresh_token|auth|authToken|sessionToken|sessionId|breezeSession|password|passwd|pwd|secret|code|jsessionid|SAMLResponse|SAMLRequest)%3D)(?:(?!%26|%23|%3B)[^&#\s])*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    out.replace(encodedTokenRe, QStringLiteral(R"(\1<REDACTED>)"));
     return out;
 }
 

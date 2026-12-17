@@ -841,9 +841,14 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
                 return;
             }
             m_connecting = false;
-            m_lastError = isNotFound
-                ? tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.")
-                : tr("خطا در اتصال به سرور: %1").arg(errStr);
+            if (isNotFound) {
+                m_lastError = tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.");
+            } else if (isAuthErr) {
+                m_lastError = tr("نشست کلاس منقضی شده یا دسترسی مجاز نیست (کد %1) — لطفاً یک‌بار در «نمای وب» وارد کلاس شوید.")
+                                  .arg(httpStatus > 0 ? QString::number(httpStatus) : QStringLiteral("۴۰۱/۴۰۳"));
+            } else {
+                m_lastError = tr("خطا در اتصال به سرور: %1").arg(errStr);
+            }
             m_statusText = tr("خطا در دریافت صفحهٔ کلاس");
             emit stateChanged();
             return;
@@ -1055,6 +1060,13 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
 #ifdef LIBRECONNECT_HAS_WEBSOCKETS
     m_statusText = tr("در حال اتصال WebSocket به %1...").arg(info.wsUrl);
     emit stateChanged();
+
+    if (isLiveDebugEnabled()) {
+        qInfo().noquote() << QStringLiteral("[LiveDebug Auth] startWebSocket: origin=%1 host=%2 wsUrl=%3")
+                                 .arg(info.originUrl,
+                                      info.host,
+                                      LibreConnect::FormatUtils::redactUrlForDebug(info.wsUrl));
+    }
 
     m_socket = new QWebSocket(info.originUrl, QWebSocketProtocol::VersionLatest, this);
 

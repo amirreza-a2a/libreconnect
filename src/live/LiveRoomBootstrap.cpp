@@ -111,9 +111,13 @@ bool looksLikeLoginPage(const QString &htmlBody, const QString &finalUrl, const 
 {
     if (finalUrl.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
         || finalUrl.contains(QStringLiteral("/cas/login"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/cas/"), Qt::CaseInsensitive)
         || finalUrl.contains(QStringLiteral("/login/index.php"), Qt::CaseInsensitive)
         || finalUrl.contains(QStringLiteral("/saml/"), Qt::CaseInsensitive)
-        || finalUrl.contains(QStringLiteral("/oauth2/"), Qt::CaseInsensitive)) {
+        || finalUrl.contains(QStringLiteral("/oauth2/"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/openid-connect/"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/auth/realms/"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/sso/"), Qt::CaseInsensitive)) {
         return true;
     }
     if (!finalUrl.isEmpty() && !expectedHost.isEmpty()) {
@@ -135,10 +139,14 @@ bool looksLikeLoginPage(const QString &htmlBody, const QString &finalUrl, const 
     const bool hasBootstrapMarkers = htmlBody.contains(QStringLiteral("swfParam"), Qt::CaseInsensitive)
         || htmlBody.contains(QStringLiteral("shell.swf"), Qt::CaseInsensitive)
         || htmlBody.contains(QStringLiteral("meetinghtml"), Qt::CaseInsensitive);
+    static const QRegularExpression pwdInputRe(
+        QStringLiteral(R"(type\s*=\s*["']?password\b)"),
+        QRegularExpression::CaseInsensitiveOption);
     if (!hasBootstrapMarkers
         && (htmlBody.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
-            || htmlBody.contains(QStringLiteral("type=\"password\""), Qt::CaseInsensitive)
-            || htmlBody.contains(QStringLiteral("type='password'"), Qt::CaseInsensitive))) {
+            || htmlBody.contains(QStringLiteral("SAMLRequest"), Qt::CaseInsensitive)
+            || htmlBody.contains(QStringLiteral("SAMLResponse"), Qt::CaseInsensitive)
+            || pwdInputRe.match(htmlBody).hasMatch())) {
         return true;
     }
     return false;
@@ -545,25 +553,28 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
         }
     }
 
-    // 2. Check swfParam / swfUrl / shell.swf?... inside HTML/JS
-    const QStringList swfCandidates = {
-        firstCapture(htmlBody, QStringLiteral(R"(swfParam\s*=\s*["']([^"']{20,8192})["'])")),
-        firstCapture(htmlBody, QStringLiteral(R"(["'](swfUrl=[^"']{20,8192})["'])")),
-        firstCapture(htmlBody, QStringLiteral(R"((https?(?:://|:\\/\\/|%3A%2F%2F)[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))")),
-        firstCapture(htmlBody, QStringLiteral(R"((/[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))"))
-    };
-    for (const QString &candidate : swfCandidates) {
-        if (candidate.isEmpty()) {
-            continue;
-        }
-        const auto parsedSwf = parseSwfParam(candidate, originUrl, info.host, title);
-        if (parsedSwf.valid) {
-            return parsedSwf;
+    // 2. Check swfParam / swfUrl / shell.swf?... inside raw and JS-unescaped HTML/JS
+    const QString unescapedBody = unescapeJsString(htmlBody);
+    for (const QString &source : {htmlBody, unescapedBody}) {
+        const QStringList swfCandidates = {
+            firstCapture(source, QStringLiteral(R"(["']?swfParam["']?\s*[:=]\s*["']([^"']{20,8192})["'])")),
+            firstCapture(source, QStringLiteral(R"(["'](swfUrl=[^"']{20,8192})["'])")),
+            firstCapture(source, QStringLiteral(R"((https?(?:://|:\\/\\/|%3A%2F%2F)[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))")),
+            firstCapture(source, QStringLiteral(R"((/[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))"))
+        };
+        for (const QString &candidate : swfCandidates) {
+            if (candidate.isEmpty()) {
+                continue;
+            }
+            const auto parsedSwf = parseSwfParam(candidate, originUrl, info.host, title);
+            if (parsedSwf.valid) {
+                return parsedSwf;
+            }
         }
     }
 
     // 3. Generic regex fallback on unescaped + percent-decoded HTML body
-    QString normalizedBody = unescapeJsString(htmlBody);
+    QString normalizedBody = unescapedBody;
     if (normalizedBody.contains(QLatin1String("%3F"), Qt::CaseInsensitive)
         && normalizedBody.contains(QLatin1String("%26ticket%3D"), Qt::CaseInsensitive)) {
         normalizedBody.replace(QStringLiteral("%26"), QStringLiteral("&"), Qt::CaseInsensitive);
@@ -607,7 +618,7 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
                       .arg(info.host, accountId, roomScoId);
     }
 
-    QString wsUrl = firstCapture(normalizedBody, QStringLiteral(R"((wss?://[^"'\s<>]+))"));
+    QString wsUrl = firstCapture(normalizedBody, QStringLiteral(R"((wss?://[^"'\s<>`\\)]+))"));
     if (wsUrl.isEmpty()) {
         wsUrl = defaultWsUrl(originUrl, info.host);
     }
