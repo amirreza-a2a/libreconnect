@@ -1,4 +1,5 @@
 #include "LiveRoomBootstrap.h"
+#include "FormatUtils.h"
 
 #include <QCoreApplication>
 #include <QHash>
@@ -106,18 +107,38 @@ void extractAccountAndSco(const QString &appInstance, QString &accountId, QStrin
     }
 }
 
-bool looksLikeLoginPage(const QString &htmlBody, const QString &finalUrl)
+bool looksLikeLoginPage(const QString &htmlBody, const QString &finalUrl, const QString &expectedHost)
 {
-    if (finalUrl.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)) {
+    if (finalUrl.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/cas/login"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/login/index.php"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/saml/"), Qt::CaseInsensitive)
+        || finalUrl.contains(QStringLiteral("/oauth2/"), Qt::CaseInsensitive)) {
         return true;
     }
-    if (htmlBody.contains(QStringLiteral("<title>Adobe Connect Login</title>"), Qt::CaseInsensitive)) {
+    if (!finalUrl.isEmpty() && !expectedHost.isEmpty()) {
+        const QString finalHost = QUrl(finalUrl).host().trimmed().toLower();
+        if (!finalHost.isEmpty()
+            && finalHost.compare(expectedHost, Qt::CaseInsensitive) != 0
+            && (finalHost.contains(QLatin1String("sso"))
+                || finalHost.contains(QLatin1String("cas"))
+                || finalHost.contains(QLatin1String("auth"))
+                || finalHost.contains(QLatin1String("login"))
+                || finalHost.contains(QLatin1String("sess")))) {
+            return true;
+        }
+    }
+    if (htmlBody.contains(QStringLiteral("<title>Adobe Connect Login</title>"), Qt::CaseInsensitive)
+        || htmlBody.contains(QStringLiteral("Adobe Connect Central Login"), Qt::CaseInsensitive)) {
         return true;
     }
-    if (htmlBody.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
-        && !htmlBody.contains(QStringLiteral("swfParam"), Qt::CaseInsensitive)
-        && !htmlBody.contains(QStringLiteral("shell.swf"), Qt::CaseInsensitive)
-        && !htmlBody.contains(QStringLiteral("meetinghtml"), Qt::CaseInsensitive)) {
+    const bool hasBootstrapMarkers = htmlBody.contains(QStringLiteral("swfParam"), Qt::CaseInsensitive)
+        || htmlBody.contains(QStringLiteral("shell.swf"), Qt::CaseInsensitive)
+        || htmlBody.contains(QStringLiteral("meetinghtml"), Qt::CaseInsensitive);
+    if (!hasBootstrapMarkers
+        && (htmlBody.contains(QStringLiteral("/system/login"), Qt::CaseInsensitive)
+            || htmlBody.contains(QStringLiteral("type=\"password\""), Qt::CaseInsensitive)
+            || htmlBody.contains(QStringLiteral("type='password'"), Qt::CaseInsensitive))) {
         return true;
     }
     return false;
@@ -528,7 +549,8 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
     const QStringList swfCandidates = {
         firstCapture(htmlBody, QStringLiteral(R"(swfParam\s*=\s*["']([^"']{20,8192})["'])")),
         firstCapture(htmlBody, QStringLiteral(R"(["'](swfUrl=[^"']{20,8192})["'])")),
-        firstCapture(htmlBody, QStringLiteral(R"((https?(?:://|:\\/\\/|%3A%2F%2F)[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))"))
+        firstCapture(htmlBody, QStringLiteral(R"((https?(?:://|:\\/\\/|%3A%2F%2F)[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))")),
+        firstCapture(htmlBody, QStringLiteral(R"((/[^"'\s<>]*shell\.swf(?:\?|%3F)[^"'\s<>]{10,8192}))"))
     };
     for (const QString &candidate : swfCandidates) {
         if (candidate.isEmpty()) {
@@ -591,11 +613,15 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
     }
 
     if (ticket.isEmpty() || rtmpUrl.isEmpty()) {
-        if (looksLikeLoginPage(htmlBody, finalUrl)) {
+        if (looksLikeLoginPage(htmlBody, finalUrl, info.host)) {
             info.loginPageDetected = true;
             info.errorMessage = QCoreApplication::translate(
                 "LiveRoomBootstrap",
                 "برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.");
+        } else if (FormatUtils::isLikelyLmsWrapperUrl(finalUrl)) {
+            info.errorMessage = QCoreApplication::translate(
+                "LiveRoomBootstrap",
+                "صفحهٔ دریافت‌شده یک سامانهٔ آموزشی واسط (LMS/مودل) است نه اتاق ادوبی کانکت — ابتدا از «نمای وب» وارد کلاس شوید.");
         } else {
             info.errorMessage = QCoreApplication::translate(
                 "LiveRoomBootstrap",

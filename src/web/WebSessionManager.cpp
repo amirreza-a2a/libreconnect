@@ -32,6 +32,11 @@ namespace {
 
 constexpr int kNetworkTransferTimeoutMs = 30000;
 
+bool isLiveDebugEnabled()
+{
+    return qEnvironmentVariableIntValue("LIBRECONNECT_LIVE_DEBUG") > 0;
+}
+
 int effectivePort(const QUrl &url)
 {
     if (url.port() > 0) {
@@ -362,7 +367,8 @@ bool WebSessionManager::isAdobeConnectServerUrl(const QUrl &url) const
         return false;
     }
     const QString host = normalizeHostKey(url.host());
-    if (host.isEmpty() || isGenericPortalHost(host)) {
+    if (host.isEmpty() || isGenericPortalHost(host)
+        || LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(url.toString())) {
         return false;
     }
     const QString scheme = url.scheme().toLower();
@@ -376,40 +382,7 @@ bool WebSessionManager::isAdobeConnectServerUrl(const QUrl &url) const
         return true;
     }
 
-    const QString path = url.path();
-    const QString lowerPath = path.toLower();
-    const QString lowerQuery = url.query().toLower();
-
-    if (lowerPath.contains(QLatin1String("/system/"))
-        || lowerPath.contains(QLatin1String("/common/"))
-        || lowerPath.contains(QLatin1String("/api/xml"))) {
-        return true;
-    }
-
-    static const QRegularExpression accountPathRe(
-        QStringLiteral(R"((?:^|/)_a\d*(?:/|$))"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (accountPathRe.match(path).hasMatch()) {
-        return true;
-    }
-
-    static const QRegularExpression outputZipRe(
-        QStringLiteral(R"(/output/[^/]+\.zip$)"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (outputZipRe.match(path).hasMatch()) {
-        return true;
-    }
-
-    if (!LibreConnect::FormatUtils::extractRecordingSlug(url.toString()).isEmpty()) {
-        return true;
-    }
-
-    return lowerQuery.contains(QLatin1String("html-view="))
-        || lowerQuery.contains(QLatin1String("pbmode="))
-        || lowerQuery.contains(QLatin1String("session=breez"))
-        || lowerQuery.contains(QLatin1String("appinstance="))
-        || lowerQuery.contains(QLatin1String("swfurl="))
-        || lowerQuery.contains(QLatin1String("download-url="));
+    return LibreConnect::FormatUtils::isLikelyAdobeConnectUrl(url.toString());
 }
 
 QString WebSessionManager::activeHost() const
@@ -1115,56 +1088,144 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
 
 void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const QString &titleHint)
 {
-    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
-    if (slug.isEmpty()) {
-        m_lastError = tr("آدرس فعلی یک کلاس ضبط‌شدهٔ معتبر ادوبی کانکت نیست.");
+    const QString trimmedUrl = recordingUrl.trimmed();
+    if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(trimmedUrl)) {
+        m_lastError = tr("این لینک یک صفحهٔ واسط سامانهٔ آموزشی (LMS/مودل) است، نه آدرس مستقیم ضبط ادوبی کانکت. ابتدا لینک را در «نمای وب» باز کنید.");
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Zip] rejected LMS wrapper url=%1")
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(trimmedUrl));
+        }
+        emit lastErrorChanged();
+        return;
+    }
+
+    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(trimmedUrl);
+    const QList<QUrl> candidates = LibreConnect::FormatUtils::buildZipDownloadCandidates(trimmedUrl, slug);
+    if (slug.isEmpty() || candidates.isEmpty()) {
+        const QUrl parsed(trimmedUrl);
+        const QString scheme = parsed.scheme().toLower();
+        const bool validHttp = parsed.isValid() && !parsed.host().isEmpty()
+                               && (scheme == QLatin1String("http") || scheme == QLatin1String("https"));
+        m_lastError = validHttp
+            ? tr("این صفحه یا آدرس یک کلاس ضبط‌شدهٔ پشتیبانی‌شدهٔ ادوبی کانکت نیست (مسیر ضبط یا فایل ZIP شناسایی نشد).")
+            : tr("آدرس فعلی یک کلاس ضبط‌شدهٔ معتبر ادوبی کانکت نیست.");
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Zip] invalid/unsupported url=%1 reason=%2")
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(trimmedUrl),
+                                          validHttp ? QStringLiteral("no-recording-slug") : QStringLiteral("invalid-url"));
+        }
         emit lastErrorChanged();
         return;
     }
 
     const QString cleanName = LibreConnect::FormatUtils::sanitizeFileComponent(titleHint, slug) + QStringLiteral(".zip");
-    const QUrl dlUrl = LibreConnect::FormatUtils::buildZipDownloadUrl(recordingUrl, slug);
-    if (!dlUrl.isValid()) {
-        m_lastError = tr("ساخت لینک دانلود ZIP برای این جلسه ناموفق بود.");
-        emit lastErrorChanged();
-        return;
-    }
+    const QString host = normalizeHostKey(candidates.constFirst().host());
 
     cancelDownload();
+    const int zipSerial = ++m_zipRequestSerial;
     QDir().mkpath(m_downloadsDir);
-
     const QString finalPath = QDir(m_downloadsDir).filePath(cleanName);
-    m_activeZipFile = std::make_unique<QSaveFile>(finalPath);
-    if (!m_activeZipFile->open(QIODevice::WriteOnly)) {
-        m_activeZipFile.reset();
-        m_lastError = tr("ساخت فایل در پوشهٔ %1 ناموفق بود.").arg(m_downloadsDir);
-        emit lastErrorChanged();
-        return;
-    }
 
     m_downloading = true;
     m_downloadFileName = cleanName;
     m_downloadProgress = 0.0;
-    m_downloadStatusText = tr("در حال دانلود %1...").arg(cleanName);
+    m_downloadStatusText = tr("در حال همگام‌سازی نشست و دانلود %1...").arg(cleanName);
     m_lastError.clear();
-    m_zipMagicChecked = false;
-    m_zipMagicValid = false;
-    m_zipWriteError = false;
-    m_zipMagicBuf.clear();
     emit lastErrorChanged();
     emit downloadStateChanged();
 
-    QNetworkRequest req(dlUrl);
-    req.setTransferTimeout(kNetworkTransferTimeoutMs);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    req.setHeader(QNetworkRequest::UserAgentHeader,
-                  QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"));
+    syncCookiesForHost(host, this, [this, zipSerial, candidates, host, finalPath, cleanName, trimmedUrl]() {
+        if (zipSerial != m_zipRequestSerial || !m_downloading) {
+            return;
+        }
+        startZipDownloadAttempt(zipSerial, candidates, 0, host, finalPath, cleanName, trimmedUrl);
+    });
+}
 
+void WebSessionManager::startZipDownloadAttempt(int zipSerial,
+                                                const QList<QUrl> &candidates,
+                                                int attemptIdx,
+                                                const QString &host,
+                                                const QString &finalPath,
+                                                const QString &cleanName,
+                                                const QString &recordingUrl)
+{
+    if (zipSerial != m_zipRequestSerial || !m_downloading || attemptIdx < 0 || attemptIdx >= candidates.size()) {
+        return;
+    }
+
+    const QUrl dlUrl = candidates.at(attemptIdx);
+    const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
+
+    cleanupActiveZipFile(true);
+    m_activeZipFile = std::make_unique<QSaveFile>(finalPath);
+    if (!m_activeZipFile->open(QIODevice::WriteOnly)) {
+        m_activeZipFile.reset();
+        m_downloading = false;
+        m_downloadProgress = 0.0;
+        m_downloadStatusText.clear();
+        m_lastError = tr("ساخت فایل در پوشهٔ %1 ناموفق بود.").arg(m_downloadsDir);
+        emit lastErrorChanged();
+        emit downloadStateChanged();
+        return;
+    }
+
+    if (m_cookieJar) {
+        const QList<QNetworkCookie> allSessionCookies = allCookies();
+        for (QNetworkCookie c : allSessionCookies) {
+            if (c.path().isEmpty()) {
+                c.setPath(QStringLiteral("/"));
+            }
+            if (c.domain().isEmpty()) {
+                c.setDomain(host);
+            }
+            m_cookieJar->insertCookie(c);
+        }
+    }
+
+    m_downloadStatusText = tr("در حال دانلود %1...").arg(cleanName);
+    emit downloadStateChanged();
+
+    if (isLiveDebugEnabled()) {
+        const QList<QNetworkCookie> hostCookies = cookiesForHost(host);
+        QStringList cookieNames;
+        cookieNames.reserve(hostCookies.size());
+        for (const QNetworkCookie &c : hostCookies) {
+            const QString cn = QString::fromUtf8(c.name()).trimmed();
+            if (!cn.isEmpty() && !cookieNames.contains(cn)) {
+                cookieNames.append(cn);
+            }
+        }
+        const QUrl recParsed(recordingUrl);
+        qInfo().noquote() << QStringLiteral(
+            "[LiveDebug Zip] attempt=%1/%2 targetOrigin=%3 targetPath=%4 dlUrl=%5 cookies=%6 names=[%7] hasBreezeSession=%8")
+            .arg(attemptIdx + 1)
+            .arg(candidates.size())
+            .arg(QStringLiteral("%1://%2").arg(recParsed.scheme().toLower(), host))
+            .arg(recParsed.path().isEmpty() ? QStringLiteral("/") : recParsed.path())
+            .arg(LibreConnect::FormatUtils::redactUrlForDebug(dlUrl.toString()))
+            .arg(hostCookies.size())
+            .arg(cookieNames.join(QLatin1Char(',')))
+            .arg(hasBreezeSessionForHost(host) ? 1 : 0);
+    }
+
+    const QNetworkRequest req = buildPdfRequest(dlUrl, host);
     QNetworkReply *reply = m_nam.get(req);
     m_activeReply = reply;
     const QPointer<QNetworkReply> replyPtr(reply);
+    auto redirectCount = std::make_shared<int>(0);
+    auto nonZipSnippet = std::make_shared<QByteArray>();
 
-    connect(reply, &QNetworkReply::readyRead, this, [this, replyPtr]() {
+    connect(reply, &QNetworkReply::redirected, this, [redirectCount](const QUrl &url) {
+        ++(*redirectCount);
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Zip] redirect #%1 -> %2")
+                                     .arg(*redirectCount)
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(url.toString()));
+        }
+    });
+
+    connect(reply, &QNetworkReply::readyRead, this, [this, replyPtr, nonZipSnippet]() {
         if (!replyPtr || m_activeReply != replyPtr || !m_activeZipFile || m_zipWriteError) {
             return;
         }
@@ -1180,7 +1241,11 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             m_zipMagicChecked = true;
             m_zipMagicValid = m_zipMagicBuf.startsWith(QByteArray("\x50\x4B\x03\x04", 4));
             if (!m_zipMagicValid) {
-                replyPtr->abort();
+                *nonZipSnippet = m_zipMagicBuf.left(16384);
+                m_zipMagicBuf.clear();
+                if (nonZipSnippet->size() >= 16384) {
+                    replyPtr->abort();
+                }
                 return;
             }
             if (m_activeZipFile->write(m_zipMagicBuf) != m_zipMagicBuf.size()) {
@@ -1189,9 +1254,16 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
                 return;
             }
             m_zipMagicBuf.clear();
-        } else {
+        } else if (m_zipMagicValid) {
             if (m_activeZipFile->write(chunk) != chunk.size()) {
                 m_zipWriteError = true;
+                replyPtr->abort();
+            }
+        } else {
+            if (nonZipSnippet->size() < 16384) {
+                nonZipSnippet->append(chunk.left(16384 - nonZipSnippet->size()));
+            }
+            if (nonZipSnippet->size() >= 16384) {
                 replyPtr->abort();
             }
         }
@@ -1215,11 +1287,12 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         emit downloadStateChanged();
     });
 
-    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, finalPath, cleanName]() {
+    connect(reply, &QNetworkReply::finished, this,
+            [this, replyPtr, zipSerial, candidates, attemptIdx, host, finalPath, cleanName, recordingUrl, slug, redirectCount, nonZipSnippet]() {
         if (!replyPtr) {
             return;
         }
-        if (m_activeReply != replyPtr) {
+        if (m_activeReply != replyPtr || zipSerial != m_zipRequestSerial) {
             replyPtr->deleteLater();
             return;
         }
@@ -1227,8 +1300,9 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         const auto netErr = replyPtr->error();
         const QString errStr = replyPtr->errorString();
         const int httpStatus = replyPtr->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString contentType = replyPtr->header(QNetworkRequest::ContentTypeHeader).toString();
+        const QString finalUrl = replyPtr->url().toString();
 
-        // Drain any remaining bytes even if magic bytes only arrived in finished()
         const QByteArray tail = replyPtr->readAll();
         if (!tail.isEmpty() && m_activeZipFile && m_activeZipFile->isOpen() && !m_zipWriteError) {
             if (!m_zipMagicChecked) {
@@ -1241,23 +1315,34 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
                             m_zipWriteError = true;
                         }
                         m_zipMagicBuf.clear();
+                    } else {
+                        *nonZipSnippet = m_zipMagicBuf.left(16384);
+                        m_zipMagicBuf.clear();
                     }
+                } else {
+                    *nonZipSnippet = m_zipMagicBuf.left(16384);
                 }
             } else if (m_zipMagicValid) {
                 if (m_activeZipFile->write(tail) != tail.size()) {
                     m_zipWriteError = true;
                 }
+            } else if (nonZipSnippet->size() < 16384) {
+                nonZipSnippet->append(tail.left(16384 - nonZipSnippet->size()));
             }
+        } else if (!m_zipMagicChecked && !m_zipMagicBuf.isEmpty()) {
+            *nonZipSnippet = m_zipMagicBuf.left(16384);
         }
 
         const bool writeFailed = m_zipWriteError;
-        const bool invalidZip = !m_zipMagicChecked || !m_zipMagicValid;
+        const bool validZip = m_zipMagicChecked && m_zipMagicValid;
+        const bool abortedOnNonZip = (!validZip && !nonZipSnippet->isEmpty() && netErr == QNetworkReply::OperationCanceledError);
 
         m_activeReply = nullptr;
-        m_downloading = false;
         replyPtr->deleteLater();
 
-        if (netErr == QNetworkReply::OperationCanceledError && !invalidZip && !writeFailed) {
+        if (netErr == QNetworkReply::OperationCanceledError && !abortedOnNonZip && !writeFailed && !validZip) {
+            // Cancelled before any non-ZIP body arrived
+            m_downloading = false;
             cleanupActiveZipFile(true);
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
@@ -1265,28 +1350,82 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             return;
         }
 
-        if (invalidZip || httpStatus == 401 || httpStatus == 403) {
-            cleanupActiveZipFile(true);
-            m_downloadProgress = 0.0;
-            m_downloadStatusText.clear();
-            m_lastError = tr("سرور فایل ZIP معتبری برنگرداند. مطمئن شوید نشست کلاس فعال است.");
-            emit lastErrorChanged();
+        if (validZip && !writeFailed && (netErr == QNetworkReply::NoError) && (httpStatus == 0 || httpStatus < 400)) {
+            m_downloading = false;
+            if (!m_activeZipFile || !m_activeZipFile->commit()) {
+                cleanupActiveZipFile(true);
+                m_downloadProgress = 0.0;
+                m_downloadStatusText.clear();
+                m_lastError = tr("ذخیرهٔ فایل ZIP در مسیر %1 ناموفق بود.").arg(finalPath);
+                emit lastErrorChanged();
+                emit downloadStateChanged();
+                return;
+            }
+            cleanupActiveZipFile(false);
+            m_downloadProgress = 1.0;
+            m_downloadStatusText = tr("دانلود %1 کامل شد").arg(cleanName);
+            m_lastDownloadedZipPath = finalPath;
+            m_lastDownloadedZipName = cleanName;
             emit downloadStateChanged();
+            emit zipDownloadCompleted(finalPath);
             return;
         }
 
-        if (netErr != QNetworkReply::NoError || (httpStatus >= 400 && httpStatus > 0)) {
+        const QString bodyLower = QString::fromUtf8(*nonZipSnippet).toLower();
+        const bool isLogin = isLoginLikeHtml(httpStatus, finalUrl, bodyLower);
+        const bool isExplicit404 = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
+        const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0)
+            && (bodyLower.contains(QLatin1String("not found"))
+                || bodyLower.contains(QLatin1String("no-such-item"))
+                || bodyLower.contains(QLatin1String("cannot find"))
+                || bodyLower.contains(QLatin1String("404")));
+
+        if ((isExplicit404 || isSoft404) && attemptIdx + 1 < candidates.size()) {
+            if (isLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral(
+                    "[LiveDebug Zip] 404 fallback: dlUrl=%1 finalUrl=%2 httpStatus=%3 redirects=%4 nextAttempt=%5")
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(candidates.at(attemptIdx).toString()))
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl))
+                    .arg(httpStatus)
+                    .arg(*redirectCount)
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(candidates.at(attemptIdx + 1).toString()));
+            }
             cleanupActiveZipFile(true);
-            m_downloadProgress = 0.0;
-            m_downloadStatusText.clear();
-            m_lastError = tr("خطا در دانلود جلسه (کد %1).").arg(httpStatus > 0 ? QString::number(httpStatus) : errStr);
-            emit lastErrorChanged();
-            emit downloadStateChanged();
+            startZipDownloadAttempt(zipSerial, candidates, attemptIdx + 1, host, finalPath, cleanName, recordingUrl);
             return;
         }
 
-        if (writeFailed || !m_activeZipFile || !m_activeZipFile->commit()) {
-            cleanupActiveZipFile(true);
+        if (isLiveDebugEnabled()) {
+            QString reasonTag = QStringLiteral("unknown");
+            if (writeFailed) {
+                reasonTag = QStringLiteral("disk-write-error");
+            } else if (isExplicit404 || isSoft404) {
+                reasonTag = QStringLiteral("404-not-found");
+            } else if (httpStatus == 401 || isLogin || netErr == QNetworkReply::AuthenticationRequiredError) {
+                reasonTag = QStringLiteral("401-or-login-redirect");
+            } else if (httpStatus == 403 || netErr == QNetworkReply::ContentAccessDenied) {
+                reasonTag = QStringLiteral("403-forbidden");
+            } else if (!validZip) {
+                reasonTag = QStringLiteral("non-zip-response");
+            } else if (netErr != QNetworkReply::NoError || httpStatus >= 400) {
+                reasonTag = QStringLiteral("network-or-http-error");
+            }
+            qInfo().noquote() << QStringLiteral(
+                "[LiveDebug Zip] failed: dlUrl=%1 finalUrl=%2 httpStatus=%3 redirects=%4 netErr=%5 contentType=%6 snippetBytes=%7 reason=%8")
+                .arg(LibreConnect::FormatUtils::redactUrlForDebug(candidates.at(attemptIdx).toString()))
+                .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl))
+                .arg(httpStatus)
+                .arg(*redirectCount)
+                .arg(static_cast<int>(netErr))
+                .arg(contentType)
+                .arg(nonZipSnippet->size())
+                .arg(reasonTag);
+        }
+
+        m_downloading = false;
+        cleanupActiveZipFile(true);
+
+        if (writeFailed) {
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             m_lastError = tr("ذخیرهٔ فایل ZIP در مسیر %1 ناموفق بود.").arg(finalPath);
@@ -1295,14 +1434,68 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
             return;
         }
 
-        cleanupActiveZipFile(false);
-        m_downloadProgress = 1.0;
-        m_downloadStatusText = tr("دانلود %1 کامل شد").arg(cleanName);
-        m_lastDownloadedZipPath = finalPath;
-        m_lastDownloadedZipName = cleanName;
-        emit downloadStateChanged();
-        emit zipDownloadCompleted(finalPath);
+        failZipDownload(httpStatus,
+                        abortedOnNonZip ? QNetworkReply::NoError : netErr,
+                        errStr,
+                        finalUrl,
+                        contentType,
+                        *nonZipSnippet,
+                        slug);
     });
+}
+
+void WebSessionManager::failZipDownload(int httpStatus,
+                                        QNetworkReply::NetworkError netErr,
+                                        const QString &errStr,
+                                        const QString &finalUrl,
+                                        const QString &contentType,
+                                        const QByteArray &rawSnippet,
+                                        const QString &slug)
+{
+    m_downloadProgress = 0.0;
+    m_downloadStatusText.clear();
+
+    const QString bodyLower = QString::fromUtf8(rawSnippet).toLower();
+    const bool isLogin = isLoginLikeHtml(httpStatus, finalUrl, bodyLower);
+    const bool isExplicit404 = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
+    const bool isSoft404 = !isLogin && (httpStatus == 200 || httpStatus == 0)
+        && (bodyLower.contains(QLatin1String("not found"))
+            || bodyLower.contains(QLatin1String("no-such-item"))
+            || bodyLower.contains(QLatin1String("cannot find"))
+            || bodyLower.contains(QLatin1String("404")));
+    const bool isForbidden = httpStatus == 403
+        || netErr == QNetworkReply::ContentAccessDenied
+        || bodyLower.contains(QLatin1String("access denied"))
+        || bodyLower.contains(QLatin1String("not authorized"))
+        || bodyLower.contains(QLatin1String("no-access"));
+    const bool isAuthRequired = httpStatus == 401
+        || netErr == QNetworkReply::AuthenticationRequiredError
+        || isLogin;
+
+    if (isExplicit404 || isSoft404) {
+        m_lastError = tr("فایل ZIP این جلسه روی سرور پیدا نشد (کد ۴۰۴) — سرور مسیر /output/%1.zip را ارائه نمی‌دهد یا دانشگاه از فرمت/مسیر دیگری برای ضبط استفاده می‌کند.")
+                          .arg(slug.isEmpty() ? QStringLiteral("<slug>") : slug);
+    } else if (isForbidden) {
+        m_lastError = tr("دسترسی به فایل ZIP این جلسه مجاز نیست (کد ۴۰۳) — مطمئن شوید با حسابی وارد شده‌اید که مجوز دانلود این کلاس را دارد.");
+    } else if (isAuthRequired) {
+        m_lastError = tr("نشست کاربری منقضی شده یا سرور صفحهٔ ورود برگرداند (%1) — لطفاً در تب «کلاس آنلاین» دوباره وارد سامانهٔ دانشگاه شوید.")
+                          .arg(httpStatus > 0 ? tr("کد %1").arg(httpStatus) : tr("نیازمند ورود"));
+    } else if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(finalUrl)
+               || ((httpStatus == 200 || httpStatus == 0)
+                   && netErr == QNetworkReply::NoError
+                   && (contentType.contains(QLatin1String("html"), Qt::CaseInsensitive)
+                       || bodyLower.contains(QLatin1String("<html"))
+                       || !rawSnippet.isEmpty()))) {
+        m_lastError = tr("پاسخ سرور یک آرشیو ZIP ادوبی کانکت نبود (صفحهٔ وب غیرپشتیبانی‌شده یا سرور غیرادوبی‌کانکت).");
+    } else if (netErr != QNetworkReply::NoError || httpStatus >= 400) {
+        m_lastError = tr("خطا در دانلود جلسه (%1).")
+                          .arg(httpStatus > 0 ? tr("کد %1").arg(httpStatus) : errStr);
+    } else {
+        m_lastError = tr("سرور فایل ZIP معتبری برنگرداند (نوع: %1).").arg(contentType.isEmpty() ? QStringLiteral("نامشخص") : contentType);
+    }
+
+    emit lastErrorChanged();
+    emit downloadStateChanged();
 }
 
 QUrl WebSessionManager::resolvePdfDownloadUrl(const QString &serverBaseUrl,
@@ -1534,11 +1727,15 @@ bool WebSessionManager::isLoginLikeHtml(int httpStatus, const QString &finalUrl,
 {
     return httpStatus == 401
         || finalUrl.contains(QLatin1String("/system/login"), Qt::CaseInsensitive)
+        || finalUrl.contains(QLatin1String("/cas/login"), Qt::CaseInsensitive)
+        || finalUrl.contains(QLatin1String("/login/index.php"), Qt::CaseInsensitive)
         || bodyLower.contains(QLatin1String("/system/login"))
         || bodyLower.contains(QLatin1String("adobe connect central login"))
         || bodyLower.contains(QLatin1String("adobe connect login"))
         || (bodyLower.contains(QLatin1String("adobe connect")) && bodyLower.contains(QLatin1String("login")))
-        || (bodyLower.contains(QLatin1String("login")) && bodyLower.contains(QLatin1String("password")));
+        || (bodyLower.contains(QLatin1String("login")) && bodyLower.contains(QLatin1String("password")))
+        || bodyLower.contains(QLatin1String("type=\"password\""))
+        || bodyLower.contains(QLatin1String("type='password'"));
 }
 
 void WebSessionManager::failPdfDownload(int httpStatus,
@@ -2057,6 +2254,7 @@ void WebSessionManager::startPdfRequestAttempt(const QUrl &initialUrl,
 void WebSessionManager::cancelDownloadInternal(bool emitSignals)
 {
     ++m_pdfRequestSerial;
+    ++m_zipRequestSerial;
     m_webPdfPending = false;
     m_webPdfDownloadAccepted = false;
     m_webPdfTempDir.reset();

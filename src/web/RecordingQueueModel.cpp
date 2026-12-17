@@ -1,11 +1,13 @@
 #include "RecordingQueueModel.h"
 #include "FormatUtils.h"
 
+#include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMetaObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUrl>
 #include <QtWebEngineCore/QWebEngineDownloadRequest>
@@ -13,6 +15,23 @@
 #include <algorithm>
 
 namespace {
+
+bool isLiveDebugEnabled()
+{
+    return qEnvironmentVariableIntValue("LIBRECONNECT_LIVE_DEBUG") > 0;
+}
+
+bool isShirazSessOrigin(const QString &portalOrigin)
+{
+    const QUrl u(portalOrigin.trimmed());
+    if (!u.isValid()) {
+        return false;
+    }
+    const QString firstLabel = u.host().trimmed().toLower().section(QLatin1Char('.'), 0, 0);
+    static const QRegularExpression sessLabelRe(QStringLiteral(R"(^sess\d*$)"));
+    return sessLabelRe.match(firstLabel).hasMatch()
+        || u.path().contains(QLatin1String("/sess/"), Qt::CaseInsensitive);
+}
 
 bool isValidZipFile(const QString &filePath)
 {
@@ -119,6 +138,11 @@ QUrl RecordingQueueModel::buildZipDownloadUrl(const QString &recordingUrl, const
     Q_UNUSED(fileName);
     const QString slug = LibreConnect::FormatUtils::extractRecordingSlug(recordingUrl);
     return LibreConnect::FormatUtils::buildZipDownloadUrl(recordingUrl, slug);
+}
+
+bool RecordingQueueModel::isRecordingUrl(const QString &urlStr) const
+{
+    return !LibreConnect::FormatUtils::extractRecordingSlug(urlStr).isEmpty();
 }
 
 QString RecordingQueueModel::buildZipDownloadUrlString(const QString &recordingUrl) const
@@ -359,6 +383,8 @@ void RecordingQueueModel::startSelectedDownloads()
             m_items[i].progress = 0.0;
             m_items[i].statusText = tr("در صف دانلود");
             m_items[i].retriedWithSso = false;
+            m_items[i].candidateIndex = 0;
+            m_items[i].downloadCandidates.clear();
             m_queue.push_back(i);
             notifyRowChanged(i);
         }
@@ -392,6 +418,8 @@ void RecordingQueueModel::retryFailed()
             m_items[i].progress = 0.0;
             m_items[i].statusText = tr("در صف تلاش مجدد");
             m_items[i].retriedWithSso = false;
+            m_items[i].candidateIndex = 0;
+            m_items[i].downloadCandidates.clear();
             m_queue.push_back(i);
             notifyRowChanged(i);
         }
@@ -498,14 +526,41 @@ void RecordingQueueModel::beginItemDownload(int idx, bool runSsoFirst)
     m_activeIndex = idx;
     auto &it = m_items[idx];
 
-    const QUrl dlUrl = LibreConnect::FormatUtils::buildZipDownloadUrl(it.recordingUrl, it.slug);
+    if (it.downloadCandidates.isEmpty()) {
+        it.downloadCandidates = LibreConnect::FormatUtils::buildZipDownloadCandidates(it.recordingUrl, it.slug);
+        it.candidateIndex = 0;
+    }
+
+    const QUrl dlUrl = (it.candidateIndex >= 0 && it.candidateIndex < it.downloadCandidates.size())
+                           ? it.downloadCandidates.at(it.candidateIndex)
+                           : QUrl();
     if (!dlUrl.isValid()) {
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Queue] invalid recordingUrl idx=%1 url=%2")
+                                     .arg(idx)
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(it.recordingUrl));
+        }
         it.status = QStringLiteral("error");
         it.statusText = tr("آدرس جلسه معتبر نیست");
         notifyRowChanged(idx);
         emit summaryChanged();
         startNextInQueue();
         return;
+    }
+
+    if (isLiveDebugEnabled()) {
+        const QUrl recParsed(it.recordingUrl);
+        qInfo().noquote() << QStringLiteral(
+            "[LiveDebug Queue] begin idx=%1 slug=%2 targetOrigin=%3 targetPath=%4 dlUrl=%5 attempt=%6/%7 runSso=%8 portal=%9")
+            .arg(idx)
+            .arg(it.slug)
+            .arg(QStringLiteral("%1://%2").arg(recParsed.scheme().toLower(), recParsed.host().toLower()))
+            .arg(recParsed.path().isEmpty() ? QStringLiteral("/") : recParsed.path())
+            .arg(LibreConnect::FormatUtils::redactUrlForDebug(dlUrl.toString()))
+            .arg(it.candidateIndex + 1)
+            .arg(it.downloadCandidates.size())
+            .arg(runSsoFirst ? 1 : 0)
+            .arg(LibreConnect::FormatUtils::redactUrlForDebug(m_portalOrigin));
     }
 
     QDir().mkpath(m_targetFolder);
@@ -598,6 +653,18 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
 
             // Verify ZIP magic bytes (PK\x03\x04) and minimum size before marking "done"
             if (!isValidZipFile(downloadedPath)) {
+                const qint64 badSize = QFileInfo(downloadedPath).size();
+                if (isLiveDebugEnabled()) {
+                    qInfo().noquote() << QStringLiteral(
+                        "[LiveDebug Queue] invalid ZIP payload idx=%1 slug=%2 bytes=%3 dlUrl=%4")
+                        .arg(idx)
+                        .arg(item.slug)
+                        .arg(badSize)
+                        .arg(LibreConnect::FormatUtils::redactUrlForDebug(
+                            (item.candidateIndex >= 0 && item.candidateIndex < item.downloadCandidates.size())
+                                ? item.downloadCandidates.at(item.candidateIndex).toString()
+                                : item.recordingUrl));
+                }
                 QFile::remove(downloadedPath);
                 const QFileInfo existingFi(item.filePath);
                 item.existsOnDisk = existingFi.exists() && existingFi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
@@ -671,6 +738,14 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
 
 void RecordingQueueModel::notifyBrowserDownloadFailed(const QString &reason, bool htmlReturned)
 {
+    notifyBrowserDownloadFailedDetailed(reason, htmlReturned, QString(), QString());
+}
+
+void RecordingQueueModel::notifyBrowserDownloadFailedDetailed(const QString &reason,
+                                                              bool htmlReturned,
+                                                              const QString &finalUrl,
+                                                              const QString &bodySnippet)
+{
     if (!m_running || !m_waitingForWebDownload || m_activeIndex < 0 || m_activeIndex >= m_items.size()) {
         return;
     }
@@ -678,10 +753,44 @@ void RecordingQueueModel::notifyBrowserDownloadFailed(const QString &reason, boo
     const int idx = m_activeIndex;
     auto &item = m_items[idx];
 
-    // If vc2 returned an HTML page instead of starting a ZIP download, run SESS SSO handshake once!
-    // Dispatch via QueuedConnection to avoid re-entrant signal loops.
-    if (htmlReturned && !item.retriedWithSso && !m_portalOrigin.isEmpty()) {
+    const QString cleanReason = reason.trimmed();
+    const QString cleanFinalUrl = finalUrl.trimmed();
+    const QString combinedLower = (cleanReason + QLatin1Char(' ') + bodySnippet).toLower();
+    const QString finalLower = cleanFinalUrl.toLower();
+
+    const bool isNotFound = combinedLower.contains(QLatin1String("404"))
+        || combinedLower.contains(QLatin1String("not found"))
+        || combinedLower.contains(QLatin1String("no-such-item"))
+        || combinedLower.contains(QLatin1String("cannot find"))
+        || combinedLower.contains(QStringLiteral("یافت نشد"))
+        || combinedLower.contains(QStringLiteral("پیدا نشد"));
+
+    const bool isForbidden = combinedLower.contains(QLatin1String("403"))
+        || combinedLower.contains(QLatin1String("access denied"))
+        || combinedLower.contains(QLatin1String("forbidden"))
+        || combinedLower.contains(QLatin1String("not authorized"))
+        || combinedLower.contains(QLatin1String("no-access"));
+
+    const bool isLogin = combinedLower.contains(QLatin1String("401"))
+        || finalLower.contains(QLatin1String("/system/login"))
+        || finalLower.contains(QLatin1String("/cas/login"))
+        || finalLower.contains(QLatin1String("/login/index.php"))
+        || combinedLower.contains(QLatin1String("adobe connect login"))
+        || combinedLower.contains(QLatin1String("adobe connect central login"))
+        || (combinedLower.contains(QLatin1String("login")) && combinedLower.contains(QLatin1String("password")))
+        || (combinedLower.contains(QLatin1String("adobe connect")) && combinedLower.contains(QLatin1String("login")))
+        || combinedLower.contains(QStringLiteral("ورود"));
+
+    const bool isSessPortal = isShirazSessOrigin(m_portalOrigin);
+
+    // If a Shiraz SESS portal returned an HTML login/auth page on vc*, run SESS SSO handshake once.
+    if (htmlReturned && !item.retriedWithSso && isSessPortal && (isLogin || isForbidden || !isNotFound)) {
         item.retriedWithSso = true;
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Queue] retrying with Shiraz SESS SSO idx=%1 slug=%2")
+                                     .arg(idx)
+                                     .arg(item.slug);
+        }
         QMetaObject::invokeMethod(
             this,
             [this, idx]() { beginItemDownload(idx, true); },
@@ -689,12 +798,61 @@ void RecordingQueueModel::notifyBrowserDownloadFailed(const QString &reason, boo
         return;
     }
 
+    // Try fallback ZIP candidate (e.g. without ?download=zip or without subpath prefix) on 404 or non-login HTML.
+    if (htmlReturned && !isLogin && !isForbidden && item.candidateIndex + 1 < item.downloadCandidates.size()) {
+        ++item.candidateIndex;
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral(
+                "[LiveDebug Queue] fallback attempt idx=%1 slug=%2 nextCandidate=%3/%4 url=%5 prevReason=%6")
+                .arg(idx)
+                .arg(item.slug)
+                .arg(item.candidateIndex + 1)
+                .arg(item.downloadCandidates.size())
+                .arg(LibreConnect::FormatUtils::redactUrlForDebug(item.downloadCandidates.at(item.candidateIndex).toString()))
+                .arg(cleanReason.left(64));
+        }
+        QMetaObject::invokeMethod(
+            this,
+            [this, idx]() { beginItemDownload(idx, false); },
+            Qt::QueuedConnection);
+        return;
+    }
+
+    if (isLiveDebugEnabled()) {
+        const QString curDlUrl = (item.candidateIndex >= 0 && item.candidateIndex < item.downloadCandidates.size())
+                                     ? item.downloadCandidates.at(item.candidateIndex).toString()
+                                     : item.recordingUrl;
+        qInfo().noquote() << QStringLiteral(
+            "[LiveDebug Queue] failed idx=%1 slug=%2 dlUrl=%3 finalUrl=%4 html=%5 reason=%6")
+            .arg(idx)
+            .arg(item.slug)
+            .arg(LibreConnect::FormatUtils::redactUrlForDebug(curDlUrl))
+            .arg(LibreConnect::FormatUtils::redactUrlForDebug(cleanFinalUrl))
+            .arg(htmlReturned ? 1 : 0)
+            .arg(cleanReason.left(80));
+    }
+
     m_waitingForWebDownload = false;
     item.status = QStringLiteral("error");
     item.progress = 0.0;
-    item.statusText = reason.trimmed().isEmpty()
-                          ? tr("فایل ZIP برای این جلسه در دسترس نبود")
-                          : tr("پاسخ سرور: %1").arg(reason.trimmed().left(64));
+
+    if (isNotFound) {
+        item.statusText = tr("فایل ZIP روی سرور پیدا نشد (۴۰۴) — سرور /output/%1.zip را ارائه نمی‌دهد").arg(item.slug);
+    } else if (isForbidden) {
+        item.statusText = tr("دسترسی به فایل ضبط‌شده مجاز نیست (۴۰۳) — مجوز یا نشست را بررسی کنید");
+    } else if (isLogin) {
+        item.statusText = tr("نشست منقضی شده یا نیاز به ورود مجدد در «نمای وب» است");
+    } else if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(cleanFinalUrl)
+               || (htmlReturned && !cleanReason.isEmpty())) {
+        item.statusText = tr("صفحهٔ غیرپشتیبانی‌شده به‌جای ZIP: %1").arg(cleanReason.left(48));
+    } else if (htmlReturned) {
+        item.statusText = tr("سرور به‌جای فایل ZIP صفحهٔ وب برگرداند (احتمالاً پشتیبانی نمی‌شود)");
+    } else if (!cleanReason.isEmpty()) {
+        item.statusText = cleanReason.left(80);
+    } else {
+        item.statusText = tr("فایل ZIP برای این جلسه در دسترس نبود");
+    }
+
     notifyRowChanged(idx);
     emit summaryChanged();
 

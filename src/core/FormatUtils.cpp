@@ -4,9 +4,119 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
+#include <QUrlQuery>
 
 namespace LibreConnect::FormatUtils {
+
+namespace {
+
+bool isSafeSlugSegment(const QString &seg)
+{
+    const QString s = seg.trimmed();
+    if (s.isEmpty() || s == QLatin1String(".") || s == QLatin1String("..") || s.size() > 64) {
+        return false;
+    }
+    static const QRegularExpression safeRe(QStringLiteral(R"(^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$)"));
+    if (!safeRe.match(s).hasMatch()) {
+        return false;
+    }
+    const QString lower = s.toLower();
+    static const QSet<QString> nonSlugExts = {
+        QStringLiteral(".php"), QStringLiteral(".aspx"), QStringLiteral(".ashx"),
+        QStringLiteral(".jsp"), QStringLiteral(".jspx"), QStringLiteral(".html"),
+        QStringLiteral(".htm"), QStringLiteral(".js"), QStringLiteral(".css"),
+        QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg"),
+        QStringLiteral(".gif"), QStringLiteral(".svg"), QStringLiteral(".pdf"),
+        QStringLiteral(".zip")
+    };
+    for (const QString &ext : nonSlugExts) {
+        if (lower.endsWith(ext)) {
+            return false;
+        }
+    }
+    if (lower == QLatin1String("output") || lower == QLatin1String("default")
+        || lower == QLatin1String("login") || lower == QLatin1String("index")
+        || lower == QLatin1String("source")) {
+        return false;
+    }
+    return true;
+}
+
+bool isRecordingMarkerSegment(const QString &seg)
+{
+    const QString lower = seg.trimmed().toLower();
+    static const QSet<QString> markers = {
+        QStringLiteral("recording"),
+        QStringLiteral("recordings"),
+        QStringLiteral("record"),
+        QStringLiteral("rec"),
+        QStringLiteral("meeting"),
+        QStringLiteral("meetings"),
+        QStringLiteral("meet"),
+        QStringLiteral("room"),
+        QStringLiteral("rooms"),
+        QStringLiteral("class"),
+        QStringLiteral("classes"),
+        QStringLiteral("session"),
+        QStringLiteral("sessions"),
+        QStringLiteral("playback"),
+        QStringLiteral("archive")
+    };
+    return markers.contains(lower);
+}
+
+bool isAdobeInternalTopSegment(const QString &seg)
+{
+    const QString lower = seg.trimmed().toLower();
+    static const QRegularExpression accountRe(QStringLiteral(R"(^_a\d*$)"));
+    if (accountRe.match(lower).hasMatch()) {
+        return true;
+    }
+    return lower == QLatin1String("system")
+        || lower == QLatin1String("common")
+        || lower == QLatin1String("api")
+        || lower == QLatin1String("admin")
+        || lower == QLatin1String("app")
+        || lower == QLatin1String("servlet")
+        || lower == QLatin1String("static")
+        || lower == QLatin1String("assets");
+}
+
+bool findOutputZipInSegments(const QStringList &segs, qsizetype *outputIdxOut, QString *zipStemOut)
+{
+    for (qsizetype i = 0; i + 1 < segs.size(); ++i) {
+        if (segs.at(i).compare(QLatin1String("output"), Qt::CaseInsensitive) == 0
+            && segs.at(i + 1).endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) {
+            const QString file = segs.at(i + 1);
+            const QString stem = file.left(file.size() - 4);
+            if (stem.isEmpty()) {
+                continue;
+            }
+            if (outputIdxOut) {
+                *outputIdxOut = i;
+            }
+            if (zipStemOut) {
+                *zipStemOut = stem;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+QString originString(const QUrl &u)
+{
+    const QString scheme = u.scheme().toLower();
+    QString origin = scheme + QStringLiteral("://") + u.host().toLower();
+    if (u.port() > 0) {
+        origin += QStringLiteral(":%1").arg(u.port());
+    }
+    return origin;
+}
+
+} // namespace
 
 QString formatBytes(qint64 bytes)
 {
@@ -165,26 +275,171 @@ bool validateLibraryEntryName(const QString &raw,
     return true;
 }
 
+bool isLikelyLmsWrapperUrl(const QString &urlStr)
+{
+    const QUrl u(urlStr.trimmed());
+    if (!u.isValid() || u.host().isEmpty()) {
+        return false;
+    }
+    const QString scheme = u.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return false;
+    }
+    const QString lowerPath = u.path().toLower();
+    const QString lowerQuery = u.query().toLower();
+
+    static const QRegularExpression outputZipRe(
+        QStringLiteral(R"(/output/[^/]+\.zip$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (outputZipRe.match(lowerPath).hasMatch()) {
+        return false;
+    }
+
+    if (lowerPath.contains(QLatin1String("/mod/adobeconnect/"))
+        || lowerPath.contains(QLatin1String("/mod/url/"))
+        || lowerPath.contains(QLatin1String("/mod/lti/"))
+        || lowerPath.contains(QLatin1String("/mod/page/"))
+        || lowerPath.contains(QLatin1String("/mod/resource/"))
+        || lowerPath.contains(QLatin1String("/mod/bigbluebuttonbn/"))
+        || lowerPath.contains(QLatin1String("/course/view.php"))
+        || lowerPath.contains(QLatin1String("/login/index.php"))
+        || lowerPath.contains(QLatin1String("/sess/script/"))
+        || lowerPath.contains(QLatin1String("/sess/service/"))
+        || lowerPath.contains(QLatin1String("/cas/login"))
+        || lowerPath.contains(QLatin1String("/oauth2/"))
+        || lowerPath.contains(QLatin1String("/saml/"))) {
+        return true;
+    }
+
+    static const QRegularExpression scriptExtRe(
+        QStringLiteral(R"(\.(?:php|aspx?|ashx|jsp|jspx|do|cgi)$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (scriptExtRe.match(lowerPath).hasMatch()) {
+        return true;
+    }
+
+    if ((lowerPath.contains(QLatin1String("/login")) || lowerPath.contains(QLatin1String("/sso")))
+        && !lowerPath.contains(QLatin1String("/system/login"))
+        && (lowerQuery.contains(QLatin1String("redirect="))
+            || lowerQuery.contains(QLatin1String("returnurl="))
+            || lowerQuery.contains(QLatin1String("service=")))) {
+        return true;
+    }
+
+    return false;
+}
+
+bool isLikelyAdobeConnectUrl(const QString &urlStr)
+{
+    if (isLikelyLmsWrapperUrl(urlStr)) {
+        return false;
+    }
+    const QUrl u(urlStr.trimmed());
+    if (!u.isValid() || u.host().isEmpty()) {
+        return false;
+    }
+    const QString scheme = u.scheme().toLower();
+    if (scheme == QLatin1String("connectpro") || scheme == QLatin1String("adobeconnect")) {
+        return true;
+    }
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return false;
+    }
+
+    const QString path = u.path();
+    const QString lowerPath = path.toLower();
+    const QString lowerQuery = u.query().toLower();
+
+    if (lowerPath.contains(QLatin1String("/system/"))
+        || lowerPath.contains(QLatin1String("/common/"))
+        || lowerPath.contains(QLatin1String("/api/xml"))) {
+        return true;
+    }
+
+    static const QRegularExpression accountPathRe(
+        QStringLiteral(R"((?:^|/)_a\d*(?:/|$))"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (accountPathRe.match(path).hasMatch()) {
+        return true;
+    }
+
+    static const QRegularExpression outputZipRe(
+        QStringLiteral(R"(/output/[^/]+\.zip$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (outputZipRe.match(lowerPath).hasMatch()) {
+        return true;
+    }
+
+    if (!extractRecordingSlug(urlStr).isEmpty()) {
+        return true;
+    }
+
+    return lowerQuery.contains(QLatin1String("html-view="))
+        || lowerQuery.contains(QLatin1String("pbmode="))
+        || lowerQuery.contains(QLatin1String("session=breez"))
+        || lowerQuery.contains(QLatin1String("appinstance="))
+        || lowerQuery.contains(QLatin1String("swfurl="))
+        || lowerQuery.contains(QLatin1String("download-url="))
+        || lowerQuery.contains(QLatin1String("launcher="));
+}
+
 QString extractRecordingSlug(const QString &urlStr)
 {
     const QUrl u(urlStr.trimmed());
-    if (!u.isValid()) {
+    if (!u.isValid() || u.host().isEmpty()) {
         return {};
     }
     const QString scheme = u.scheme().toLower();
     if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
         return {};
     }
+    if (isLikelyLmsWrapperUrl(urlStr)) {
+        return {};
+    }
+
     const QStringList segs = u.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
     if (segs.isEmpty()) {
         return {};
     }
-    static const QRegularExpression slugRe(
+
+    qsizetype outputIdx = -1;
+    QString zipStem;
+    if (findOutputZipInSegments(segs, &outputIdx, &zipStem)) {
+        if (outputIdx > 0 && isSafeSlugSegment(segs.at(outputIdx - 1))) {
+            return segs.at(outputIdx - 1);
+        }
+        if (isSafeSlugSegment(zipStem)) {
+            return zipStem;
+        }
+        return {};
+    }
+
+    if (isAdobeInternalTopSegment(segs.constFirst())) {
+        return {};
+    }
+
+    static const QRegularExpression pSlugRe(
         QStringLiteral(R"(^p[a-z0-9]{6,20}$)"),
         QRegularExpression::CaseInsensitiveOption);
-    if (slugRe.match(segs.constFirst()).hasMatch()) {
-        return segs.constFirst();
+    for (qsizetype i = 0; i < segs.size(); ++i) {
+        const QString &seg = segs.at(i);
+        if (pSlugRe.match(seg).hasMatch()) {
+            if (i + 1 < segs.size() && segs.at(i + 1).compare(QLatin1String("source"), Qt::CaseInsensitive) == 0) {
+                return {};
+            }
+            return seg;
+        }
     }
+
+    for (qsizetype i = 0; i + 1 < segs.size(); ++i) {
+        if (isRecordingMarkerSegment(segs.at(i))) {
+            const QString &candidate = segs.at(i + 1);
+            if (isSafeSlugSegment(candidate) && !isRecordingMarkerSegment(candidate)) {
+                return candidate;
+            }
+        }
+    }
+
     return {};
 }
 
@@ -198,20 +453,120 @@ QUrl buildZipDownloadUrl(const QString &serverBaseUrl, const QString &slug)
     if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
         return {};
     }
-
-    const QString cleanSlug = slug.trimmed();
-    static const QRegularExpression slugRe(
-        QStringLiteral(R"(^p[a-z0-9]{6,20}$)"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (cleanSlug.isEmpty() || !slugRe.match(cleanSlug).hasMatch()) {
+    if (isLikelyLmsWrapperUrl(serverBaseUrl)) {
         return {};
     }
 
-    QString origin = scheme + QStringLiteral("://") + base.host();
-    if (base.port() > 0) {
-        origin += QStringLiteral(":%1").arg(base.port());
+    const QString origin = originString(base);
+    const QStringList segs = base.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+
+    qsizetype outputIdx = -1;
+    if (findOutputZipInSegments(segs, &outputIdx, nullptr)) {
+        QUrl directUrl = base;
+        directUrl.setScheme(scheme);
+        directUrl.setHost(base.host().toLower());
+        directUrl.setFragment(QString());
+        QUrlQuery q(directUrl);
+        if (!q.hasQueryItem(QStringLiteral("download"))) {
+            q.addQueryItem(QStringLiteral("download"), QStringLiteral("zip"));
+            directUrl.setQuery(q);
+        }
+        return directUrl;
     }
-    return QUrl(QStringLiteral("%1/%2/output/%2.zip?download=zip").arg(origin, cleanSlug));
+
+    const QString cleanSlug = slug.trimmed();
+    if (!isSafeSlugSegment(cleanSlug)) {
+        return {};
+    }
+
+    QStringList prefixSegs;
+    qsizetype slugIdx = -1;
+    for (qsizetype i = 0; i < segs.size(); ++i) {
+        if (segs.at(i).compare(cleanSlug, Qt::CaseInsensitive) == 0) {
+            slugIdx = i;
+            break;
+        }
+    }
+    if (slugIdx >= 0) {
+        prefixSegs = segs.mid(0, slugIdx);
+    } else {
+        prefixSegs = segs;
+        if (!prefixSegs.isEmpty() && prefixSegs.constLast().contains(QLatin1Char('.'))) {
+            prefixSegs.removeLast();
+        }
+    }
+
+    QStringList pathSegs = prefixSegs;
+    pathSegs.append(cleanSlug);
+    pathSegs.append(QStringLiteral("output"));
+    pathSegs.append(cleanSlug + QStringLiteral(".zip"));
+
+    return QUrl(QStringLiteral("%1/%2?download=zip").arg(origin, pathSegs.join(QLatin1Char('/'))));
+}
+
+QList<QUrl> buildZipDownloadCandidates(const QString &recordingUrl, const QString &slug)
+{
+    QList<QUrl> out;
+    const QUrl base(recordingUrl.trimmed());
+    if (!base.isValid() || base.host().isEmpty()) {
+        return out;
+    }
+    const QString scheme = base.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return out;
+    }
+
+    const QString effectiveSlug = slug.trimmed().isEmpty()
+                                      ? extractRecordingSlug(recordingUrl)
+                                      : slug.trimmed();
+    const QUrl primary = buildZipDownloadUrl(recordingUrl, effectiveSlug);
+    if (!primary.isValid()) {
+        return out;
+    }
+
+    auto appendUnique = [&out](const QUrl &candidate) {
+        if (candidate.isValid() && !out.contains(candidate)) {
+            out.append(candidate);
+        }
+    };
+
+    appendUnique(primary);
+
+    QUrl withoutDownloadQuery = primary;
+    QUrlQuery q(withoutDownloadQuery);
+    if (q.hasQueryItem(QStringLiteral("download"))) {
+        q.removeAllQueryItems(QStringLiteral("download"));
+        withoutDownloadQuery.setQuery(q);
+        appendUnique(withoutDownloadQuery);
+    }
+
+    const QStringList baseSegs = base.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    const bool alreadyDirectOutputZip = findOutputZipInSegments(baseSegs, nullptr, nullptr);
+    if (!alreadyDirectOutputZip && isSafeSlugSegment(effectiveSlug)) {
+        const QString rootPath = QStringLiteral("/%1/output/%1.zip").arg(effectiveSlug);
+        if (primary.path().compare(rootPath, Qt::CaseInsensitive) != 0) {
+            const QString origin = originString(base);
+            appendUnique(QUrl(origin + rootPath + QStringLiteral("?download=zip")));
+            appendUnique(QUrl(origin + rootPath));
+        }
+    }
+
+    return out;
+}
+
+QString redactUrlForDebug(const QString &urlStr)
+{
+    const QString trimmed = urlStr.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    QUrl u(trimmed);
+    QString out = u.isValid() ? u.toString(QUrl::RemoveUserInfo) : trimmed;
+    static const QRegularExpression tokenRe(
+        QStringLiteral(R"(([?&;](?:ticket|session|BREEZESESSION|token|auth|authToken|sessionToken|sessionId|breezeSession|password|passwd|pwd|secret|code|SAMLResponse|SAMLRequest)=)[^&#\s]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    out.replace(tokenRe, QStringLiteral(R"(\1<REDACTED>)"));
+    return out;
 }
 
 QString resumeKeyHash(const QString &zipPath)

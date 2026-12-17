@@ -163,10 +163,7 @@ Item {
     }
 
     function isAdobeConnectRecordingUrl(rawUrl) {
-        if (/\/output\/[^\/]+\.zip/i.test(rawUrl)) {
-            return false
-        }
-        return /^https?:\/\/[^\/]+\/p[a-z0-9]{6,20}(\/|\?|$)/i.test(rawUrl)
+        return root.webSession.recordingQueue.isRecordingUrl(rawUrl)
     }
 
     function extractHost(rawUrl) {
@@ -252,6 +249,12 @@ Item {
         ssoTimeoutTimer.restart()
 
         const currentHost = root.extractHost(webView.url.toString())
+        const isSessPortal = /^sess\d*\./i.test(root.ssoPortalHost)
+                             || webView.url.toString().indexOf("/sess/") !== -1
+        if (!isSessPortal) {
+            root.triggerDownloadInHiddenBrowser(downloadUrl)
+            return
+        }
         if (currentHost !== root.ssoPortalHost) {
             ssoWebView.url = recordingUrl
             return
@@ -300,8 +303,13 @@ Item {
                 function clean(s) { return (s || "").replace(/\\s+/g, " ").trim(); }
                 function extractUrl(raw) {
                     if (!raw) return "";
-                    var m = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/p[a-z0-9]{6,20}\\/?/i);
-                    return m ? m[0] : "";
+                    if (/\\/_a\\d*\\//i.test(raw) || /\\/mod\\/adobeconnect\\//i.test(raw)) return "";
+                    var mOut = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/output\\/[^'"\\s)\\?]+\\.zip(?:\\?[^'"\\s)]*)?/i);
+                    if (mOut) return mOut[0];
+                    var mSlug = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/p[a-z0-9]{6,20}\\/?/i);
+                    if (mSlug) return mSlug[0];
+                    var mMarker = raw.match(/https?:\\/\\/[^'"\\s)\\?]+\\/(?:recording|recordings|record|rec|meeting|meetings|meet|room|rooms|class|classes|session|sessions|playback|archive)\\/[a-z0-9._-]{2,64}\\/?/i);
+                    return mMarker ? mMarker[0] : "";
                 }
 
                 // 1. Shiraz University SESS table (#edList)
@@ -347,7 +355,8 @@ Item {
                     var els = document.querySelectorAll("a[href], [onclick]");
                     var idx = 0;
                     for (var j = 0; j < els.length; j++) {
-                        var rawAttr = (els[j].getAttribute("href") || "") + " " + (els[j].getAttribute("onclick") || "");
+                        var resolvedHref = els[j].href ? String(els[j].href) : "";
+                        var rawAttr = resolvedHref + " " + (els[j].getAttribute("href") || "") + " " + (els[j].getAttribute("onclick") || "");
                         var u = extractUrl(rawAttr);
                         if (u && !seen[u]) {
                             seen[u] = true;
@@ -830,15 +839,19 @@ Item {
             } else if (root.dlMode === "download") {
                 // If Chromium loaded an HTML page instead of triggering onDownloadRequested, server didn't send a ZIP
                 if (loadRequest.status === WebEngineView.LoadSucceededStatus && url.toString() !== "about:blank") {
-                    ssoWebView.runJavaScript("document.title || ''", function(pageTitle) {
+                    const pageUrlStr = url.toString()
+                    ssoWebView.runJavaScript("({ title: document.title || '', body: document.body ? document.body.innerText.slice(0, 600) : '' })", function(res) {
                         if (root.dlMode !== "download") {
                             return
                         }
-                        const titleStr = String(pageTitle || "").trim()
+                        const titleStr = res && res.title ? String(res.title).trim() : ""
+                        const bodyStr = res && res.body ? String(res.body).trim() : ""
                         root.resetHiddenDownloader()
-                        root.webSession.recordingQueue.notifyBrowserDownloadFailed(
+                        root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
                             titleStr !== "" ? titleStr : qsTr("صفحهٔ HTML به‌جای فایل ZIP"),
-                            true
+                            true,
+                            pageUrlStr,
+                            bodyStr
                         )
                     })
                 } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
@@ -1074,7 +1087,7 @@ Item {
                     }
                 }
 
-                // Contextual Single-Recording ZIP Download button (uses native Chromium download)
+                // Contextual Single-Recording ZIP Download button (syncs session cookies & supports 404 fallback + error reporting)
                 AppButton {
                     compact: true
                     primary: true
@@ -1082,11 +1095,7 @@ Item {
                     enabled: !root.webSession.downloading
                     text: qsTr("دانلود ZIP همین جلسه")
                     onClicked: {
-                        const dlUrl = root.webSession.recordingQueue.buildZipDownloadUrlString(root.currentRecordingUrl)
-                        if (dlUrl !== "") {
-                            root.dlMode = "idle"
-                            ssoWebView.url = dlUrl
-                        }
+                        root.webSession.downloadRecordingZip(root.currentRecordingUrl, webView.title)
                     }
                 }
 

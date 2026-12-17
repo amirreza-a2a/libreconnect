@@ -28,6 +28,8 @@ struct RecordingItem {
     double progress = 0.0;                      // [0..1] or -1 indeterminate
     QString statusText;
     bool retriedWithSso = false;
+    QList<QUrl> downloadCandidates;
+    int candidateIndex = 0;
 };
 
 } // namespace LibreConnect
@@ -100,6 +102,11 @@ public:
     Q_INVOKABLE void openTargetFolder();
     Q_INVOKABLE bool tryHandleWebDownload(QObject *downloadObj);
     Q_INVOKABLE void notifyBrowserDownloadFailed(const QString &reason, bool htmlReturned);
+    Q_INVOKABLE void notifyBrowserDownloadFailedDetailed(const QString &reason,
+                                                         bool htmlReturned,
+                                                         const QString &finalUrl,
+                                                         const QString &bodySnippet);
+    Q_INVOKABLE bool isRecordingUrl(const QString &urlStr) const;
     Q_INVOKABLE QString buildZipDownloadUrlString(const QString &recordingUrl) const;
 
     static QString sanitizeFileComponent(const QString &raw, const QString &fallback);

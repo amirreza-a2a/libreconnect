@@ -1,5 +1,6 @@
 #include "LiveRoomClient.h"
 #include "DeepLinkParser.h"
+#include "FormatUtils.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveMediaPublisher.h"
@@ -630,8 +631,25 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
 #else
     const ParsedDeepLink parsed = DeepLinkParser::parse(roomUrl);
     if (!parsed.valid) {
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] connectToRoom invalid URL=%1 reason=%2")
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(roomUrl),
+                                          parsed.errorMessage);
+        }
         m_lastError = parsed.errorMessage;
         m_statusText = tr("آدرس کلاس معتبر نیست");
+        emit stateChanged();
+        return;
+    }
+
+    if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(parsed.roomUrl)) {
+        if (isLiveDebugEnabled()) {
+            const QUrl u(parsed.roomUrl);
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] connectToRoom rejected LMS wrapper origin=%1 path=%2")
+                                     .arg(parsed.originUrl, u.path());
+        }
+        m_lastError = tr("این آدرس یک صفحهٔ واسط سامانهٔ آموزشی (LMS/مودل) است؛ ابتدا از «نمای وب» وارد کلاس شوید تا به سرور ادوبی کانکت منتقل شوید، سپس «نمای نیتیو» را بزنید.");
+        m_statusText = tr("آدرس واسط LMS است");
         emit stateChanged();
         return;
     }
@@ -764,8 +782,18 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
     m_bootstrapReply = reply;
     const QPointer<QNetworkReply> replyPtr(reply);
     const QString requestUrlStr = targetUrl.toString();
+    auto redirectCount = std::make_shared<int>(0);
 
-    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, originUrl, host, hasBreezeSession, hostCookieCount, hostCookieNames, requestUrlStr]() {
+    connect(reply, &QNetworkReply::redirected, this, [redirectCount](const QUrl &url) {
+        ++(*redirectCount);
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] HTTP bootstrap redirect #%1 -> %2")
+                                     .arg(*redirectCount)
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(url.toString()));
+        }
+    });
+
+    connect(reply, &QNetworkReply::finished, this, [this, replyPtr, originUrl, host, hasBreezeSession, hostCookieCount, hostCookieNames, requestUrlStr, redirectCount]() {
         if (!replyPtr || m_bootstrapReply != replyPtr) {
             if (replyPtr) {
                 replyPtr->deleteLater();
@@ -776,47 +804,89 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
 
         const auto netErr = replyPtr->error();
         const QString errStr = replyPtr->errorString();
+        const int httpStatus = replyPtr->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QString finalUrl = replyPtr->url().toString();
         const QByteArray bodyBytes = replyPtr->readAll();
         replyPtr->deleteLater();
 
-        auto redactUrlTokens = [](QString u) {
-            static const QRegularExpression tokenRe(
-                QStringLiteral(R"(([?&;](?:ticket|session|BREEZESESSION)=)[^&#]*)"),
-                QRegularExpression::CaseInsensitiveOption);
-            u.replace(tokenRe, QStringLiteral(R"(\1<REDACTED>)"));
-            return u;
-        };
+        const QUrl reqParsed(requestUrlStr);
+        const QString targetPath = reqParsed.path().isEmpty() ? QStringLiteral("/") : reqParsed.path();
 
         if (netErr != QNetworkReply::NoError && bodyBytes.isEmpty()) {
+            const bool isNotFound = (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError);
+            const bool isAuthErr = (httpStatus == 401 || httpStatus == 403
+                                    || netErr == QNetworkReply::AuthenticationRequiredError
+                                    || netErr == QNetworkReply::ContentAccessDenied);
             if (isLiveDebugEnabled()) {
                 qInfo().noquote() << QStringLiteral(
-                    "[LiveDebug Auth] HTTP bootstrap failed: cookies=%1 names=[%2] hasBreezeSession=%3 finalUrl=%4 loginPageDetected=0 netErr=%5")
+                    "[LiveDebug Auth] HTTP bootstrap failed: targetOrigin=%1 targetPath=%2 reqUrl=%3 httpStatus=%4 redirects=%5 cookies=%6 names=[%7] hasBreezeSession=%8 finalUrl=%9 loginPageDetected=0 netErr=%10 reason=%11")
+                    .arg(originUrl, targetPath, LibreConnect::FormatUtils::redactUrlForDebug(requestUrlStr))
+                    .arg(httpStatus)
+                    .arg(*redirectCount)
                     .arg(hostCookieCount)
                     .arg(hostCookieNames.join(QLatin1Char(',')))
                     .arg(hasBreezeSession ? 1 : 0)
-                    .arg(redactUrlTokens(finalUrl))
-                    .arg(static_cast<int>(netErr));
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl))
+                    .arg(static_cast<int>(netErr))
+                    .arg(errStr);
+            }
+            if (isAuthErr && !m_didWebViewFetchFallback) {
+                m_didWebViewFetchFallback = true;
+                m_connecting = true;
+                m_connected = false;
+                m_lastError.clear();
+                m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+                emit stateChanged();
+                emit freshBootstrapFromWebViewRequested(requestUrlStr);
+                return;
             }
             m_connecting = false;
-            m_lastError = tr("خطا در اتصال به سرور: %1").arg(errStr);
+            m_lastError = isNotFound
+                ? tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.")
+                : tr("خطا در اتصال به سرور: %1").arg(errStr);
             m_statusText = tr("خطا در دریافت صفحهٔ کلاس");
             emit stateChanged();
             return;
         }
 
-        const auto info = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
-            QString::fromUtf8(bodyBytes), originUrl, host, finalUrl);
-        if (!info.valid) {
+        if (httpStatus == 404 || netErr == QNetworkReply::ContentNotFoundError) {
             if (isLiveDebugEnabled()) {
                 qInfo().noquote() << QStringLiteral(
-                    "[LiveDebug Auth] HTTP bootstrap invalid: cookies=%1 names=[%2] hasBreezeSession=%3 finalUrl=%4 loginPageDetected=%5 netErr=%6")
+                    "[LiveDebug Auth] HTTP bootstrap 404: targetOrigin=%1 targetPath=%2 reqUrl=%3 httpStatus=%4 redirects=%5 cookies=%6 names=[%7] hasBreezeSession=%8 finalUrl=%9")
+                    .arg(originUrl, targetPath, LibreConnect::FormatUtils::redactUrlForDebug(requestUrlStr))
+                    .arg(httpStatus)
+                    .arg(*redirectCount)
                     .arg(hostCookieCount)
                     .arg(hostCookieNames.join(QLatin1Char(',')))
                     .arg(hasBreezeSession ? 1 : 0)
-                    .arg(redactUrlTokens(finalUrl))
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl));
+            }
+            m_connecting = false;
+            m_lastError = tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.");
+            m_statusText = tr("صفحهٔ کلاس پیدا نشد (۴۰۴)");
+            emit stateChanged();
+            return;
+        }
+
+        auto info = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
+            QString::fromUtf8(bodyBytes), originUrl, host, finalUrl);
+        if (!info.valid && (httpStatus == 401 || httpStatus == 403)) {
+            info.loginPageDetected = true;
+        }
+        if (!info.valid) {
+            if (isLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral(
+                    "[LiveDebug Auth] HTTP bootstrap invalid: targetOrigin=%1 targetPath=%2 reqUrl=%3 httpStatus=%4 redirects=%5 cookies=%6 names=[%7] hasBreezeSession=%8 finalUrl=%9 loginPageDetected=%10 netErr=%11 reason=%12")
+                    .arg(originUrl, targetPath, LibreConnect::FormatUtils::redactUrlForDebug(requestUrlStr))
+                    .arg(httpStatus)
+                    .arg(*redirectCount)
+                    .arg(hostCookieCount)
+                    .arg(hostCookieNames.join(QLatin1Char(',')))
+                    .arg(hasBreezeSession ? 1 : 0)
+                    .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl))
                     .arg(info.loginPageDetected ? 1 : 0)
-                    .arg(static_cast<int>(netErr));
+                    .arg(static_cast<int>(netErr))
+                    .arg(info.errorMessage);
             }
             if (info.loginPageDetected && !m_didWebViewFetchFallback) {
                 m_didWebViewFetchFallback = true;
@@ -855,6 +925,11 @@ bool LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap,
     const LibreConnect::LiveRoomBootstrapInfo info =
         LibreConnect::LiveRoomBootstrap::fromCapturedMap(bootstrapMap);
     if (!info.valid) {
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] captured bootstrap incomplete: fallbackUrl=%1 reason=%2")
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(fallbackRoomUrl),
+                                          info.errorMessage);
+        }
         return false;
     }
 
@@ -916,6 +991,13 @@ bool LiveRoomClient::connectWithBootstrapHtml(const QString &htmlBody,
     m_didWebViewFetchFallback = true;
 
     if (!info.valid) {
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] WebView HTML bootstrap invalid: finalUrl=%1 roomUrl=%2 loginPageDetected=%3 reason=%4")
+                                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(cleanFinal),
+                                          LibreConnect::FormatUtils::redactUrlForDebug(cleanRoom),
+                                          info.loginPageDetected ? QStringLiteral("1") : QStringLiteral("0"),
+                                          info.errorMessage);
+        }
         m_connecting = false;
         m_connected = false;
         m_lastError = info.errorMessage.isEmpty()
@@ -955,7 +1037,8 @@ bool LiveRoomClient::tryFallbackFreshBootstrap()
     m_didFreshFallback = true;
     m_didWebViewFetchFallback = true;
     if (isLiveDebugEnabled()) {
-        qInfo().noquote() << QStringLiteral("[LiveDebug Auth] Captured ticket rejected; requesting fresh bootstrap from WebView for %1").arg(url);
+        qInfo().noquote() << QStringLiteral("[LiveDebug Auth] Captured ticket rejected; requesting fresh bootstrap from WebView for %1")
+                                 .arg(LibreConnect::FormatUtils::redactUrlForDebug(url));
     }
     disconnectInternal(false, false);
     m_connecting = true;
@@ -1030,6 +1113,12 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
             [this](QAbstractSocket::SocketError) {
                 if (!m_socket) {
                     return;
+                }
+                if (isLiveDebugEnabled()) {
+                    qInfo().noquote() << QStringLiteral("[LiveDebug Auth] WebSocket error: wsUrl=%1 origin=%2 err=%3")
+                                             .arg(LibreConnect::FormatUtils::redactUrlForDebug(m_bootstrapInfo.wsUrl),
+                                                  m_bootstrapInfo.originUrl,
+                                                  m_socket->errorString());
                 }
                 stopRecording();
                 teardownPublishNetStream(false);
@@ -2127,6 +2216,12 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         if (code == QLatin1String("NetConnection.Connect.Rejected")
             || code == QLatin1String("NetConnection.Connect.Failed")
             || (code == QLatin1String("NetConnection.Connect.Closed") && !m_connected)) {
+            if (isLiveDebugEnabled()) {
+                qInfo().noquote() << QStringLiteral("[LiveDebug Auth] NetConnection status=%1 origin=%2 wsUrl=%3")
+                                         .arg(code,
+                                              m_bootstrapInfo.originUrl,
+                                              LibreConnect::FormatUtils::redactUrlForDebug(m_bootstrapInfo.wsUrl));
+            }
             if (tryFallbackFreshBootstrap()) {
                 return;
             }
@@ -2180,6 +2275,10 @@ void LiveRoomClient::handleTextMessage(const QString &message)
     // 2b. server-remoting-error command (often caused by stale single-use ticket)
     if (method == QLatin1String("onCommand")
         && command.contains(QLatin1String("remoting-error"), Qt::CaseInsensitive)) {
+        if (isLiveDebugEnabled()) {
+            qInfo().noquote() << QStringLiteral("[LiveDebug Auth] server remoting error command=%1 origin=%2")
+                                     .arg(command, m_bootstrapInfo.originUrl);
+        }
         if (tryFallbackFreshBootstrap()) {
             return;
         }

@@ -143,6 +143,20 @@ private:
     void recomputeCookieCount();
     void cancelDownloadInternal(bool emitSignals);
     void cleanupActiveZipFile(bool cancelSave);
+    void startZipDownloadAttempt(int zipSerial,
+                                 const QList<QUrl> &candidates,
+                                 int attemptIdx,
+                                 const QString &host,
+                                 const QString &finalPath,
+                                 const QString &cleanName,
+                                 const QString &recordingUrl);
+    void failZipDownload(int httpStatus,
+                         QNetworkReply::NetworkError netErr,
+                         const QString &errStr,
+                         const QString &finalUrl,
+                         const QString &contentType,
+                         const QByteArray &rawSnippet,
+                         const QString &slug);
     void startPdfRequestAttempt(const QUrl &initialUrl,
                                 const QString &host,
                                 const QString &fileName,
@@ -192,6 +206,7 @@ private:
     QString m_lastError;
     int m_cookieCount = 0;
     int m_pdfRequestSerial = 0;
+    int m_zipRequestSerial = 0;
     bool m_webEnginePdfBridgeReady = false;
     bool m_webEnginePdfTried = false;
     bool m_webPdfPending = false;
