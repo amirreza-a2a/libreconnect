@@ -441,11 +441,17 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
     }
 
     QProcess psProc;
+    QString psExe = QStandardPaths::findExecutable(QStringLiteral("powershell"));
+    if (psExe.isEmpty()) {
+        const QString sysRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+        const QString sysPs = QDir(sysRoot).filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
+        psExe = QFileInfo::exists(sysPs) ? sysPs : QStringLiteral("powershell");
+    }
     QString escapedZip = zipPath;
     QString escapedDest = destDir;
     escapedZip.replace(QLatin1Char('\''), QStringLiteral("''"));
     escapedDest.replace(QLatin1Char('\''), QStringLiteral("''"));
-    psProc.start(QStringLiteral("powershell"),
+    psProc.start(psExe,
                  {QStringLiteral("-NoProfile"),
                   QStringLiteral("-Command"),
                   QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")

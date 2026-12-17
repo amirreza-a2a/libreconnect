@@ -16,6 +16,8 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
@@ -26,6 +28,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <cstdio>
 #include <memory>
 
 #include "AppSettings.h"
@@ -71,6 +74,19 @@ quint32 readBE32(const QByteArray &b, int off)
 class LiveTests : public QObject
 {
     Q_OBJECT
+
+public:
+    static void initMain()
+    {
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")
+            && qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen")) {
+            QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        }
+#endif
+    }
 
 private slots:
     void initTestCase();
@@ -3976,6 +3992,16 @@ void LiveTests::testDeepLinkParserEdgeCases()
     QVERIFY(bare.useHttps);
     QCOMPARE(bare.roomUrl, QStringLiteral("https://vc2.shirazu.ac.ir/myroom"));
 
+    QVERIFY(DeepLinkParser::isSupportedUrlInput(QStringLiteral("vc2.shirazu.ac.ir:8443/room")));
+    const ParsedDeepLink barePort = DeepLinkParser::parse(QStringLiteral("vc2.shirazu.ac.ir:8443/room"));
+    QVERIFY2(barePort.valid, qPrintable(barePort.errorMessage));
+    QCOMPARE(barePort.port, 8443);
+    QCOMPARE(barePort.originUrl, QStringLiteral("https://vc2.shirazu.ac.ir:8443"));
+
+    const ParsedDeepLink rootPathDeep = DeepLinkParser::parse(QStringLiteral("connectpro://vc2.shirazu.ac.ir"));
+    QVERIFY2(rootPathDeep.valid, qPrintable(rootPathDeep.errorMessage));
+    QCOMPARE(rootPathDeep.roomUrl, QStringLiteral("https://vc2.shirazu.ac.ir/?html-view=true"));
+
     // 5) Invalid session tokens are rejected from sessionToken and still stripped from roomUrl
     QVERIFY(!DeepLinkParser::isValidSessionToken(QStringLiteral("abc")));
     QVERIFY(!DeepLinkParser::isValidSessionToken(QStringLiteral("bad;token")));
@@ -4014,6 +4040,7 @@ void LiveTests::testDeepLinkParserEdgeCases()
         QStringLiteral("https://-bad.com/room"),
         QStringLiteral("https://bad..com/room"),
         QStringLiteral("https://bad_host.com/room"),
+        QStringLiteral("mailto:user@vc2.shirazu.ac.ir"),
         QStringLiteral("https://vc2.shirazu.ac.ir/") + QString(4100, QLatin1Char('a')),
     };
     for (const QString &bad : invalidInputs) {
@@ -4024,6 +4051,7 @@ void LiveTests::testDeepLinkParserEdgeCases()
     QVERIFY(!DeepLinkParser::isSupportedUrlInput(QString()));
     QVERIFY(!DeepLinkParser::isSupportedUrlInput(QStringLiteral("javascript:alert(1)")));
     QVERIFY(!DeepLinkParser::isSupportedUrlInput(QStringLiteral("file:///etc/passwd")));
+    QVERIFY(!DeepLinkParser::isSupportedUrlInput(QStringLiteral("mailto:user@vc2.shirazu.ac.ir")));
     QVERIFY(!DeepLinkParser::isValidHost(QStringLiteral("bad_host.com")));
 }
 
@@ -4086,6 +4114,10 @@ void LiveTests::testWhiteboardEngineParsing()
             "</newValue></Object></Array></Message>\n"
             "  <Message time=\"7000\"><Method>playEvent</Method><String>setContentSo</String>"
             "<Array><Object><name>ctID</name><newValue>20</newValue></Object></Array></Message>\n"
+            "  <Message time=\"7500\"><Method>playEvent</Method><String>setPointerSo</String>"
+            "<Array><Object><name>visible</name><newValue>true</newValue></Object>"
+            "<Object><name>x</name><newValue>42.5</newValue></Object>"
+            "<Object><name>y</name><newValue>67.25</newValue></Object></Array></Message>\n"
             "  <Message time=\"8000\"><Method>playEvent</Method><String>setPdfContentSo</String>"
             "<Array><Object><name>memento</name><newValue>tPgNum-2|bPgNum-2|tPgPct-0|bPgPct-1|AR-1.333|zmR-1.5</newValue></Object></Array></Message>\n"
             "</root>\n");
@@ -4137,13 +4169,16 @@ void LiveTests::testWhiteboardEngineParsing()
     QCOMPARE(wb.currentWbPage(), 1);
     QCOMPARE(wb.activeShapeCount(), 2);
 
-    // Seek forward to 8.5s: PDF content active on page 3 (0-based 2 + 1)
+    // Seek forward to 8.5s: PDF content active on page 3 (0-based 2 + 1) and laser pointer visible
     wb.updatePosition(8.5);
     QCOMPARE(wb.currentCtId(), 20);
     QVERIFY(wb.currentContentIsPdf());
     QCOMPARE(wb.currentPdfPage(), 3);
     QCOMPARE(wb.expectedPdfName(), QStringLiteral("اسلاید فصل ۱.pdf"));
     QVERIFY(qAbs(wb.currentPdfState().zoomRatio - 1.5) < 0.01);
+    QVERIFY(wb.pointerVisible());
+    QVERIFY(qAbs(wb.pointerPercent().x() - 42.5) < 0.01);
+    QVERIFY(qAbs(wb.pointerPercent().y() - 67.25) < 0.01);
 
     // 2) Malformed / truncated XML resilience (must not crash)
     const QDir badDir(QDir(tmpDir.path()).filePath(QStringLiteral("malformed")));
@@ -4214,11 +4249,19 @@ void LiveTests::testChatXmlAndChatModelSync()
     QCOMPARE(model.totalCount(), 3);
     QCOMPARE(model.rowCount(), 3);
     QCOMPARE(model.data(model.index(0), ChatModel::SenderRole).toString(), QStringLiteral("استاد حسینی"));
+    QCOMPARE(model.data(model.index(0), ChatModel::TextRole).toString(), QStringLiteral("سلام & خوش آمدید <کلاس ۱>"));
     QCOMPARE(model.data(model.index(0), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:10"));
+    QVERIFY(qAbs(model.data(model.index(0), ChatModel::TimeSecRole).toDouble() - 10.0) < 0.01);
     QCOMPARE(model.data(model.index(1), ChatModel::SenderRole).toString(), QStringLiteral("سارا"));
+    QCOMPARE(model.data(model.index(1), ChatModel::TextRole).toString(), QStringLiteral("بله تصویر واضح است"));
     QCOMPARE(model.data(model.index(1), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:25"));
     QCOMPARE(model.data(model.index(2), ChatModel::SenderRole).toString(), QStringLiteral("کاربر #9876"));
+    QCOMPARE(model.data(model.index(2), ChatModel::TextRole).toString(), QStringLiteral("سوال سوم \"مهم\""));
     QCOMPARE(model.data(model.index(2), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:35"));
+
+    // Non-finite time must be ignored safely
+    model.updatePlaybackRecordingTime(qQNaN());
+    QCOMPARE(model.activeIndex(), -1);
 
     // Forward seek progression
     model.updatePlaybackRecordingTime(0.0);
