@@ -1,4 +1,5 @@
 #include "TimelineEngine.h"
+#include "FfmpegLocator.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -11,15 +12,144 @@
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QThread>
 #include <QUrl>
 #include <QVariantMap>
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <memory>
 
 namespace {
+
+QString resolveRecordingRootDir(const QString &extractedDir)
+{
+    QString current = extractedDir;
+    for (int depth = 0; depth < 3; ++depth) {
+        QDir dir(current);
+        if (!dir.entryList({QStringLiteral("*.flv"), QStringLiteral("*.xml")}, QDir::Files).isEmpty()) {
+            return current;
+        }
+        const QStringList rawSubDirs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QStringList realSubDirs;
+        for (const QString &sub : rawSubDirs) {
+            if (sub != QLatin1String("__MACOSX")) {
+                realSubDirs.append(sub);
+            }
+        }
+        if (realSubDirs.size() != 1) {
+            break;
+        }
+        current = dir.filePath(realSubDirs.first());
+    }
+    return extractedDir;
+}
+
+QString findFfprobeExecutable()
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+#ifdef Q_OS_WIN
+    const QStringList candidates = {
+        appDir + QStringLiteral("/ffprobe.exe"),
+        appDir + QStringLiteral("/bin/ffprobe.exe")
+    };
+#else
+    const QStringList candidates = {
+        appDir + QStringLiteral("/ffprobe"),
+        appDir + QStringLiteral("/bin/ffprobe")
+    };
+#endif
+    for (const QString &candidate : candidates) {
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isFile()) {
+            return fi.absoluteFilePath();
+        }
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
+}
+
+double probeWithFfprobe(const QString &ffprobeExe, const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut)
+{
+    hasAudioOut = false;
+    hasVideoOut = false;
+
+    LibreConnect::ScopedFfmpegProcess scoped;
+    QProcess &proc = scoped.process();
+    proc.start(ffprobeExe,
+               {QStringLiteral("-v"),
+                QStringLiteral("error"),
+                QStringLiteral("-show_entries"),
+                QStringLiteral("format=duration:stream=codec_type"),
+                QStringLiteral("-of"),
+                QStringLiteral("default=noprint_wrappers=1"),
+                flvPath});
+    if (!proc.waitForStarted(3000)
+        || !proc.waitForFinished(15000)
+        || proc.exitStatus() != QProcess::NormalExit
+        || proc.exitCode() != 0) {
+        scoped.terminateNow(300);
+        return 0.0;
+    }
+
+    double duration = 0.0;
+    const QString output = QString::fromUtf8(proc.readAllStandardOutput());
+    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        if (line.startsWith(QStringLiteral("codec_type=audio"))) {
+            hasAudioOut = true;
+        } else if (line.startsWith(QStringLiteral("codec_type=video"))) {
+            hasVideoOut = true;
+        } else if (line.startsWith(QStringLiteral("duration="))) {
+            bool ok = false;
+            const double val = line.mid(9).trimmed().toDouble(&ok);
+            if (ok && val > 0.0) {
+                duration = val;
+            }
+        }
+    }
+    return duration;
+}
+
+double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut)
+{
+    hasAudioOut = false;
+    hasVideoOut = false;
+
+    LibreConnect::ScopedFfmpegProcess scoped;
+    QProcess &proc = scoped.process();
+    proc.start(ffmpegExe,
+               {QStringLiteral("-hide_banner"),
+                QStringLiteral("-i"),
+                flvPath});
+    // `ffmpeg -i <file>` without an output file normally exits with code 1 after printing stream info to stderr.
+    if (!proc.waitForStarted(3000)
+        || !proc.waitForFinished(15000)
+        || proc.exitStatus() != QProcess::NormalExit) {
+        scoped.terminateNow(300);
+        return 0.0;
+    }
+
+    const QString errText = QString::fromUtf8(proc.readAllStandardError());
+    double duration = 0.0;
+    static const QRegularExpression durRe(
+        QStringLiteral(R"(Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?))"));
+    const QRegularExpressionMatch durMatch = durRe.match(errText);
+    if (durMatch.hasMatch()) {
+        const double hours = durMatch.captured(1).toDouble();
+        const double mins = durMatch.captured(2).toDouble();
+        const double secs = durMatch.captured(3).toDouble();
+        duration = hours * 3600.0 + mins * 60.0 + secs;
+    }
+
+    static const QRegularExpression audioRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Audio:)"));
+    static const QRegularExpression videoRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Video:)"));
+    hasAudioOut = audioRe.match(errText).hasMatch();
+    hasVideoOut = videoRe.match(errText).hasMatch();
+    return duration;
+}
 
 struct AsyncZipResult {
     bool ok = false;
@@ -119,7 +249,8 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
             } else {
                 updateStage(TimelineEngine::tr("مرحله ۲ از ۴: در حال بررسی ترک‌های صوتی و ویدیویی..."));
 
-                QDir dir(result->tempDir->path());
+                const QString contentRoot = resolveRecordingRootDir(result->tempDir->path());
+                QDir dir(contentRoot);
                 const QStringList flvFiles = dir.entryList({QStringLiteral("*.flv")}, QDir::Files, QDir::Name);
                 const QStringList xmlFiles = dir.entryList({QStringLiteral("*.xml")}, QDir::Files, QDir::Name);
 
@@ -224,7 +355,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     }
 
                     updateStage(TimelineEngine::tr("مرحله ۴ از ۴: در حال تحلیل وایت‌برد و صفحات PDF..."));
-                    result->wbData = WhiteboardEngine::parseFromDirectory(result->tempDir->path(), globalT0);
+                    result->wbData = WhiteboardEngine::parseFromDirectory(contentRoot, globalT0);
                     result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxChatTime, 1.0});
                     result->elapsedSec = static_cast<double>(timer.elapsed()) / 1000.0;
                     result->ok = true;
@@ -374,47 +505,128 @@ double TimelineEngine::probeDuration(const QString &flvPath, bool &hasAudioOut, 
     hasAudioOut = false;
     hasVideoOut = false;
 
-    QString ffprobeExe = QStringLiteral("ffprobe");
-#ifdef Q_OS_WIN
-    const QString bundledProbe = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ffprobe.exe"));
-    ffprobeExe = QFileInfo::exists(bundledProbe) ? bundledProbe : QStringLiteral("ffprobe.exe");
-#endif
-    QProcess proc;
-    proc.start(ffprobeExe,
-               {QStringLiteral("-v"),
-                QStringLiteral("error"),
-                QStringLiteral("-show_entries"),
-                QStringLiteral("format=duration:stream=codec_type"),
-                QStringLiteral("-of"),
-                QStringLiteral("default=noprint_wrappers=1"),
-                flvPath});
-    if (!proc.waitForFinished(15000)
-        || proc.exitStatus() != QProcess::NormalExit
-        || proc.exitCode() != 0) {
-        if (proc.state() != QProcess::NotRunning) {
-            proc.kill();
-            proc.waitForFinished(3000);
+    const QString ffprobeExe = findFfprobeExecutable();
+    if (!ffprobeExe.isEmpty()) {
+        bool audio = false;
+        bool video = false;
+        const double dur = probeWithFfprobe(ffprobeExe, flvPath, audio, video);
+        if (dur > 0.0 && (audio || video)) {
+            hasAudioOut = audio;
+            hasVideoOut = video;
+            return dur;
         }
+    }
+
+    const QString ffmpegExe = LibreConnect::FfmpegLocator::findFfmpegExecutable();
+    if (!ffmpegExe.isEmpty()) {
+        bool audio = false;
+        bool video = false;
+        const double dur = probeWithFfmpeg(ffmpegExe, flvPath, audio, video);
+        if (dur > 0.0 && (audio || video)) {
+            hasAudioOut = audio;
+            hasVideoOut = video;
+            return dur;
+        }
+    }
+
+    return probeFlvNative(flvPath, hasAudioOut, hasVideoOut);
+}
+
+double TimelineEngine::probeFlvNative(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut)
+{
+    hasAudioOut = false;
+    hasVideoOut = false;
+
+    QFile file(flvPath);
+    if (!file.open(QIODevice::ReadOnly)) {
         return 0.0;
     }
 
-    double duration = 0.0;
-    const QString output = QString::fromUtf8(proc.readAllStandardOutput());
-    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString &line : lines) {
-        if (line.startsWith(QStringLiteral("codec_type=audio"))) {
-            hasAudioOut = true;
-        } else if (line.startsWith(QStringLiteral("codec_type=video"))) {
-            hasVideoOut = true;
-        } else if (line.startsWith(QStringLiteral("duration="))) {
-            bool ok = false;
-            const double val = line.mid(9).trimmed().toDouble(&ok);
-            if (ok && val > 0.0) {
-                duration = val;
+    const qint64 fileSize = file.size();
+    if (fileSize < 13) {
+        return 0.0;
+    }
+
+    std::array<quint8, 9> hdr{};
+    if (file.read(reinterpret_cast<char *>(hdr.data()), static_cast<qint64>(hdr.size())) != 9) {
+        return 0.0;
+    }
+    if (hdr[0] != 'F' || hdr[1] != 'L' || hdr[2] != 'V') {
+        return 0.0;
+    }
+
+    const bool hdrHasAudio = (hdr[4] & 0x04U) != 0;
+    const bool hdrHasVideo = (hdr[4] & 0x01U) != 0;
+    const quint32 dataOffset = (static_cast<quint32>(hdr[5]) << 24)
+                             | (static_cast<quint32>(hdr[6]) << 16)
+                             | (static_cast<quint32>(hdr[7]) << 8)
+                             | static_cast<quint32>(hdr[8]);
+    if (dataOffset < 9 || static_cast<qint64>(dataOffset) + 4 > fileSize) {
+        return 0.0;
+    }
+
+    qint64 pos = static_cast<qint64>(dataOffset) + 4; // skip PreviousTagSize0
+    constexpr qsizetype kChunkSize = 65536;
+    QByteArray buf;
+    qint64 bufStart = 0;
+
+    bool seenAudioTag = false;
+    bool seenVideoTag = false;
+    bool haveTimestamp = false;
+    quint32 minTs = std::numeric_limits<quint32>::max();
+    quint32 maxTs = 0;
+
+    while (pos + 11 <= fileSize) {
+        if (pos < bufStart || pos + 11 > bufStart + buf.size()) {
+            if (!file.seek(pos)) {
+                break;
+            }
+            bufStart = pos;
+            buf = file.read(kChunkSize);
+            if (buf.size() < 11) {
+                break;
             }
         }
+
+        const auto *tag = reinterpret_cast<const quint8 *>(buf.constData() + (pos - bufStart));
+        const quint8 tagType = tag[0] & 0x1FU;
+        const quint32 dataSize = (static_cast<quint32>(tag[1]) << 16)
+                               | (static_cast<quint32>(tag[2]) << 8)
+                               | static_cast<quint32>(tag[3]);
+
+        if (pos + 11 + static_cast<qint64>(dataSize) > fileSize) {
+            break;
+        }
+
+        const quint32 ts24 = (static_cast<quint32>(tag[4]) << 16)
+                           | (static_cast<quint32>(tag[5]) << 8)
+                           | static_cast<quint32>(tag[6]);
+        const quint32 tsExt = static_cast<quint32>(tag[7]);
+        const quint32 tsMs = (tsExt << 24) | ts24;
+
+        if (tagType == 0x08U) {
+            seenAudioTag = true;
+            minTs = std::min(minTs, tsMs);
+            maxTs = std::max(maxTs, tsMs);
+            haveTimestamp = true;
+        } else if (tagType == 0x09U) {
+            seenVideoTag = true;
+            minTs = std::min(minTs, tsMs);
+            maxTs = std::max(maxTs, tsMs);
+            haveTimestamp = true;
+        }
+
+        pos += 11 + static_cast<qint64>(dataSize) + 4;
     }
-    return duration;
+
+    if (!haveTimestamp) {
+        return 0.0;
+    }
+
+    hasAudioOut = seenAudioTag || (!seenVideoTag && hdrHasAudio);
+    hasVideoOut = seenVideoTag || (!seenAudioTag && hdrHasVideo);
+
+    return (maxTs > minTs) ? static_cast<double>(maxTs - minTs) / 1000.0 : 0.0;
 }
 
 QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xmlPath, const QDateTime &t0)

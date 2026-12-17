@@ -67,7 +67,9 @@ jobs:
             -o deps/ffmpeg.tar.xz
           tar -xJf deps/ffmpeg.tar.xz -C deps/ffmpeg --strip-components=1
           install -Dm755 deps/ffmpeg/bin/ffmpeg AppDir/usr/bin/ffmpeg
+          install -Dm755 deps/ffmpeg/bin/ffprobe AppDir/usr/bin/ffprobe
           AppDir/usr/bin/ffmpeg -version | head -n 1
+          AppDir/usr/bin/ffprobe -version | head -n 1
 
       - name: Download linuxdeploy + Qt plugin + appimagetool
         run: |
@@ -153,6 +155,7 @@ jobs:
             AppDir/AppRun \
             AppDir/usr/bin/libreconnect \
             AppDir/usr/bin/ffmpeg \
+            AppDir/usr/bin/ffprobe \
             AppDir/usr/libexec/QtWebEngineProcess \
             AppDir/usr/resources/icudtl.dat; do
             if [ ! -e "$req" ]; then
@@ -402,6 +405,9 @@ jobs:
           $ffmpegExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           if (-not $ffmpegExe) { throw "ffmpeg.exe not found in archive" }
           Copy-Item $ffmpegExe.FullName "deps/ffmpeg.exe" -Force
+          $ffprobeExe = Get-ChildItem -Path "deps/ffmpeg" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffprobeExe) { throw "ffprobe.exe not found in archive" }
+          Copy-Item $ffprobeExe.FullName "deps/ffprobe.exe" -Force
 
       - name: Configure & Build Release
         shell: pwsh
@@ -424,9 +430,10 @@ jobs:
           if (-not $mpvDll) { throw "libmpv-2.dll not found" }
           Copy-Item $mpvDll.FullName "$stage/libmpv-2.dll" -Force
           Copy-Item "deps/ffmpeg.exe" "$stage/ffmpeg.exe" -Force
+          Copy-Item "deps/ffprobe.exe" "$stage/ffprobe.exe" -Force
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "QtWebEngineProcess.exe")) {
+          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe")) {
             if (-not (Test-Path "$stage/$req")) {
               throw "Missing required bundled binary: $req"
             }

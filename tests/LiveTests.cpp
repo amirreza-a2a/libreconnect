@@ -102,6 +102,7 @@ private slots:
     void testLibraryCourseManagementAndRouting();
     void testLibraryPanelQmlSmoke();
     void testLibraryPanelLayoutAndMenus();
+    void testFlvNativeProbeAndNestedZipOpen();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -841,60 +842,82 @@ void appendLE32(QByteArray &out, quint32 v)
     out.append(static_cast<char>((v >> 24) & 0xFF));
 }
 
-QByteArray makeSingleFileStoredZip(const QByteArray &fileName, const QByteArray &content)
+QByteArray makeStoredZip(const QList<QPair<QByteArray, QByteArray>> &entries)
 {
-    const quint32 crc = crc32Ieee(content);
-    const quint32 sz = static_cast<quint32>(content.size());
-    const quint16 nameLen = static_cast<quint16>(fileName.size());
+    struct CdEntry {
+        QByteArray name;
+        quint32 crc = 0;
+        quint32 size = 0;
+        quint32 localOffset = 0;
+    };
 
     QByteArray out;
-    // Local file header
-    appendLE32(out, 0x04034B50U);
-    appendLE16(out, 20);
-    appendLE16(out, 0);
-    appendLE16(out, 0); // stored
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE32(out, crc);
-    appendLE32(out, sz);
-    appendLE32(out, sz);
-    appendLE16(out, nameLen);
-    appendLE16(out, 0);
-    out.append(fileName);
-    out.append(content);
+    QList<CdEntry> cdEntries;
+    cdEntries.reserve(entries.size());
+
+    for (const auto &entry : entries) {
+        const QByteArray &name = entry.first;
+        const QByteArray &content = entry.second;
+        const quint32 crc = crc32Ieee(content);
+        const quint32 sz = static_cast<quint32>(content.size());
+        const quint16 nameLen = static_cast<quint16>(name.size());
+        const quint32 localOffset = static_cast<quint32>(out.size());
+
+        appendLE32(out, 0x04034B50U);
+        appendLE16(out, 20);
+        appendLE16(out, 0);
+        appendLE16(out, 0); // stored
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE32(out, crc);
+        appendLE32(out, sz);
+        appendLE32(out, sz);
+        appendLE16(out, nameLen);
+        appendLE16(out, 0);
+        out.append(name);
+        out.append(content);
+
+        cdEntries.push_back({name, crc, sz, localOffset});
+    }
 
     const quint32 cdOffset = static_cast<quint32>(out.size());
-    // Central directory header
-    appendLE32(out, 0x02014B50U);
-    appendLE16(out, 20);
-    appendLE16(out, 20);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE32(out, crc);
-    appendLE32(out, sz);
-    appendLE32(out, sz);
-    appendLE16(out, nameLen);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE16(out, 0);
-    appendLE32(out, 0);
-    appendLE32(out, 0);
-    out.append(fileName);
+    for (const auto &cd : cdEntries) {
+        const quint16 nameLen = static_cast<quint16>(cd.name.size());
+        appendLE32(out, 0x02014B50U);
+        appendLE16(out, 20);
+        appendLE16(out, 20);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE32(out, cd.crc);
+        appendLE32(out, cd.size);
+        appendLE32(out, cd.size);
+        appendLE16(out, nameLen);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE16(out, 0);
+        appendLE32(out, 0);
+        appendLE32(out, cd.localOffset);
+        out.append(cd.name);
+    }
 
     const quint32 cdSize = static_cast<quint32>(out.size()) - cdOffset;
-    // End of central directory
     appendLE32(out, 0x06054B50U);
     appendLE16(out, 0);
     appendLE16(out, 0);
-    appendLE16(out, 1);
-    appendLE16(out, 1);
+    appendLE16(out, static_cast<quint16>(cdEntries.size()));
+    appendLE16(out, static_cast<quint16>(cdEntries.size()));
     appendLE32(out, cdSize);
     appendLE32(out, cdOffset);
     appendLE16(out, 0);
     return out;
+}
+
+QByteArray makeSingleFileStoredZip(const QByteArray &fileName, const QByteArray &content)
+{
+    return makeStoredZip({{fileName, content}});
 }
 
 } // namespace
@@ -3796,6 +3819,100 @@ void LiveTests::testLibraryPanelLayoutAndMenus()
         }
     }
     QVERIFY(sortMenuOpened);
+}
+
+void LiveTests::testFlvNativeProbeAndNestedZipOpen()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // Build a synthetic FLV with 0x08 audio + 0x09 video tags spanning 7.5 seconds (1000ms..8500ms)
+    QByteArray flvBytes = LibreConnect::LiveFlvMuxer::flvHeader(true, true);
+    flvBytes.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x12, 0, QByteArrayLiteral("\x02\x00\x0AonMetaData")));
+    flvBytes.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 1000, QByteArrayLiteral("\xAF\x00\x12\x10")));
+    flvBytes.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 2500, QByteArrayLiteral("\x17\x00\x00\x00\x00")));
+    flvBytes.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 8500, QByteArrayLiteral("\xAF\x01\xDE\xAD")));
+
+    const QString flvPath = QDir(tmpDir.path()).filePath(QStringLiteral("mixed.flv"));
+    {
+        QFile f(flvPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(flvBytes), flvBytes.size());
+    }
+
+    // 1) Direct probeFlvNative() check on synthetic FLV (0x08 audio + 0x09 video tags, 1000ms..8500ms)
+    {
+        bool nativeAudio = false;
+        bool nativeVideo = false;
+        const double nativeDur = TimelineEngine::probeFlvNative(flvPath, nativeAudio, nativeVideo);
+        QVERIFY(nativeAudio);
+        QVERIFY(nativeVideo);
+        QVERIFY(qAbs(nativeDur - 7.5) < 0.001);
+    }
+
+    // 1b) Direct probeFlvNative() check with 8-bit extended timestamp (> 24-bit)
+    {
+        QByteArray extFlv = LibreConnect::LiveFlvMuxer::flvHeader(true, false);
+        extFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0x01000000U, QByteArrayLiteral("\xAF\x00\x12\x10")));
+        extFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0x01001770U, QByteArrayLiteral("\xAF\x01\xDE\xAD"))); // +6000 ms
+        const QString extPath = QDir(tmpDir.path()).filePath(QStringLiteral("ext_ts.flv"));
+        QFile ef(extPath);
+        QVERIFY(ef.open(QIODevice::WriteOnly));
+        QCOMPARE(ef.write(extFlv), extFlv.size());
+        ef.close();
+
+        bool extAudio = false;
+        bool extVideo = false;
+        const double extDur = TimelineEngine::probeFlvNative(extPath, extAudio, extVideo);
+        QVERIFY(extAudio);
+        QVERIFY(!extVideo);
+        QVERIFY(qAbs(extDur - 6.0) < 0.001);
+    }
+
+    // 2) Simulate a Windows/Linux machine with neither ffprobe nor ffmpeg in PATH
+    {
+        const QByteArray oldPath = qgetenv("PATH");
+        const auto restorePath = qScopeGuard([oldPath]() {
+            qputenv("PATH", oldPath);
+        });
+        qputenv("PATH", QByteArray());
+
+        bool hasAudio = false;
+        bool hasVideo = false;
+        const double dur = TimelineEngine::probeDuration(flvPath, hasAudio, hasVideo);
+        QVERIFY(hasAudio);
+        QVERIFY(hasVideo);
+        QVERIFY(qAbs(dur - 7.5) < 0.01);
+    }
+
+    // Build a nested-folder ZIP (e.g. user re-zipped a recording folder)
+    QByteArray audioFlv = LibreConnect::LiveFlvMuxer::flvHeader(true, false);
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0, QByteArrayLiteral("\xAF\x00\x12\x10")));
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 4200, QByteArrayLiteral("\xAF\x01\xAA\xBB")));
+
+    const QByteArray audioXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Mon Dec 16 10:00:00 2024</Date></Message></root>\n");
+
+    const QByteArray nestedZip = makeStoredZip({
+        {QByteArrayLiteral("ClassRecording/cameraVoip_0.flv"), audioFlv},
+        {QByteArrayLiteral("ClassRecording/cameraVoip_0.xml"), audioXml},
+    });
+    const QString nestedZipPath = QDir(tmpDir.path()).filePath(QStringLiteral("nested.zip"));
+    {
+        QFile zf(nestedZipPath);
+        QVERIFY(zf.open(QIODevice::WriteOnly));
+        QCOMPARE(zf.write(nestedZip), nestedZip.size());
+    }
+
+    TimelineEngine tl;
+    QSignalSpy readySpy(&tl, &TimelineEngine::timelineReady);
+    tl.openZip(nestedZipPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 10000);
+    QVERIFY2(tl.loaded(), qPrintable(tl.errorMessage()));
+    QVERIFY(tl.errorMessage().isEmpty());
+    QCOMPARE(tl.audioSegments().size(), 1);
+    QVERIFY(qAbs(tl.audioSegments().first().durationSec - 4.2) < 0.05);
 }
 
 QTEST_MAIN(LiveTests)
