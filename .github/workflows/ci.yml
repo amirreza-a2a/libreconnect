@@ -155,5 +155,11 @@ jobs:
           $env:QT_QPA_PLATFORM = "offscreen"
           ctest --test-dir build --output-on-failure -V
           if ($LASTEXITCODE -ne 0) {
-            throw "ctest failed with exit code $LASTEXITCODE"
+            $ctestRc = $LASTEXITCODE
+            Write-Host "ctest failed with exit code $ctestRc; running libreconnect_live_tests.exe directly for diagnostics..."
+            & ".\build\libreconnect_live_tests.exe" -v1
+            $directRc = $LASTEXITCODE
+            Write-Host ("Direct exit code: {0} (0x{1:X8})" -f $directRc, ([uint32]$directRc))
+            dumpbin /dependents ".\build\libreconnect_live_tests.exe"
+            throw "ctest failed with exit code $ctestRc"
           }
