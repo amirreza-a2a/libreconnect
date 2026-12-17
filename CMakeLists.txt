@@ -652,7 +652,7 @@ if(Qt6Test_FOUND)
 
     )
 
-    add_test(NAME LiveTests COMMAND libreconnect_live_tests)
+    add_test(NAME LiveTests COMMAND libreconnect_live_tests -o -,txt)
 
 endif()
 

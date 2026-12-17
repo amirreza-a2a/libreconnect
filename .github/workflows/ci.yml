@@ -157,7 +157,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             $ctestRc = $LASTEXITCODE
             Write-Host "ctest failed with exit code $ctestRc; running libreconnect_live_tests.exe directly for diagnostics..."
-            & ".\build\libreconnect_live_tests.exe" -v1
+            & ".\build\libreconnect_live_tests.exe" -o -,txt -v1
             $directRc = $LASTEXITCODE
             Write-Host ("Direct exit code: {0} (0x{1:X8})" -f $directRc, ([uint32]$directRc))
             dumpbin /dependents ".\build\libreconnect_live_tests.exe"

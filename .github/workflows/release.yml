@@ -533,7 +533,7 @@ jobs:
             Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
-            & "$stageCopy\libreconnect_live_tests.exe" `
+            & "$stageCopy\libreconnect_live_tests.exe" -o -,txt `
               testFlvNativeProbeAndNestedZipOpen `
               testBundledModelExtraction `
               testUnicodePersianZipPathExtraction
