@@ -178,6 +178,40 @@ jobs:
           PORTABLE_DIR="LibreConnect-${TAG}-linux-x86_64"
           cp -a AppDir "$PORTABLE_DIR"
           ln -sf AppRun "$PORTABLE_DIR/run-libreconnect.sh"
+
+          echo "Running 3s clean-environment offscreen smoke launch on $PORTABLE_DIR..."
+          SMOKE_TMP="$(mktemp -d)"
+          mkdir -p "$SMOKE_TMP/cfg" "$SMOKE_TMP/data" "$SMOKE_TMP/cache" "$SMOKE_TMP/home" "$SMOKE_TMP/runtime"
+          chmod 700 "$SMOKE_TMP/runtime"
+          set +e
+          (
+            cd "$PORTABLE_DIR"
+            env -i \
+              HOME="$SMOKE_TMP/home" \
+              PATH="/usr/bin:/bin" \
+              XDG_CONFIG_HOME="$SMOKE_TMP/cfg" \
+              XDG_DATA_HOME="$SMOKE_TMP/data" \
+              XDG_CACHE_HOME="$SMOKE_TMP/cache" \
+              XDG_RUNTIME_DIR="$SMOKE_TMP/runtime" \
+              QT_QPA_PLATFORM="offscreen" \
+              QTWEBENGINE_DISABLE_SANDBOX="1" \
+              timeout 3s ./run-libreconnect.sh
+          ) > "$SMOKE_TMP/smoke.log" 2>&1
+          rc=$?
+          set -e
+          cat "$SMOKE_TMP/smoke.log"
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            echo "ERROR: Portable bundle offscreen smoke launch failed with exit code $rc" >&2
+            rm -rf "$SMOKE_TMP"
+            exit 1
+          fi
+          if grep -Eqi "TypeError|ReferenceError|Binding loop|error while loading shared libraries|cannot open shared object file|Cannot load library|module .* is not installed|QQmlApplicationEngine failed" "$SMOKE_TMP/smoke.log"; then
+            echo "ERROR: Portable bundle smoke launch logged QML or shared library errors!" >&2
+            rm -rf "$SMOKE_TMP"
+            exit 1
+          fi
+          rm -rf "$SMOKE_TMP"
+
           tar -czf "dist/LibreConnect-${TAG}-linux-x86_64-portable.tar.gz" "$PORTABLE_DIR"
           ls -lh dist/
 
@@ -218,8 +252,16 @@ jobs:
           mkdir -p dist
           (cd build && cpack -G DEB)
           DEB_FILE="$(ls build/*.deb | head -n 1)"
-          cp "$DEB_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-ubuntu24.04-amd64.deb"
+          OUT_DEB="dist/LibreConnect-${{ steps.meta.outputs.tag }}-ubuntu24.04-amd64.deb"
+          cp "$DEB_FILE" "$OUT_DEB"
           ls -lh dist/
+
+      - name: Verify DEB Clean Install
+        run: |
+          OUT_DEB="./dist/LibreConnect-${{ steps.meta.outputs.tag }}-ubuntu24.04-amd64.deb"
+          sudo apt-get install -y "$OUT_DEB"
+          test -x /usr/bin/libreconnect
+          test -f /usr/share/applications/libreconnect.desktop
 
       - name: Upload Linux DEB artifact
         uses: actions/upload-artifact@v4
@@ -259,8 +301,16 @@ jobs:
           mkdir -p dist
           (cd build && cpack -G RPM)
           RPM_FILE="$(ls build/*.rpm | head -n 1)"
-          cp "$RPM_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-fedora41-x86_64.rpm"
+          OUT_RPM="dist/LibreConnect-${{ steps.meta.outputs.tag }}-fedora41-x86_64.rpm"
+          cp "$RPM_FILE" "$OUT_RPM"
           ls -lh dist/
+
+      - name: Verify RPM Clean Install
+        run: |
+          OUT_RPM="./dist/LibreConnect-${{ steps.meta.outputs.tag }}-fedora41-x86_64.rpm"
+          dnf install -y "$OUT_RPM"
+          test -x /usr/bin/libreconnect
+          test -f /usr/share/applications/libreconnect.desktop
 
       - name: Upload Fedora RPM artifact
         uses: actions/upload-artifact@v4
@@ -306,8 +356,16 @@ jobs:
 
           mkdir -p dist
           PKG_FILE="$(ls /tmp/archbuild/libreconnect-*.pkg.tar.zst | head -n 1)"
-          cp "$PKG_FILE" "dist/LibreConnect-${{ steps.meta.outputs.tag }}-arch-x86_64.pkg.tar.zst"
+          OUT_PKG="dist/LibreConnect-${{ steps.meta.outputs.tag }}-arch-x86_64.pkg.tar.zst"
+          cp "$PKG_FILE" "$OUT_PKG"
           ls -lh dist/
+
+      - name: Verify Arch Package Clean Install
+        run: |
+          OUT_PKG="./dist/LibreConnect-${{ steps.meta.outputs.tag }}-arch-x86_64.pkg.tar.zst"
+          pacman -U --noconfirm "$OUT_PKG"
+          test -x /usr/bin/libreconnect
+          test -f /usr/share/applications/libreconnect.desktop
 
       - name: Upload Arch Linux artifact
         uses: actions/upload-artifact@v4
@@ -433,12 +491,63 @@ jobs:
           Copy-Item "deps/ffprobe.exe" "$stage/ffprobe.exe" -Force
           Copy-Item "LICENSE" "$stage/LICENSE.txt" -Force
 
-          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe")) {
+          foreach ($req in @("libreconnect.exe", "libmpv-2.dll", "ffmpeg.exe", "ffprobe.exe", "QtWebEngineProcess.exe", "Qt6WebSockets.dll", "Qt6Pdf.dll")) {
             if (-not (Test-Path "$stage/$req")) {
               throw "Missing required bundled binary: $req"
             }
           }
           Write-Host "All critical Windows runtime binaries verified in $stage"
+
+      - name: Clean-PATH Bundle Smoke Verification (Zero Host Qt/FFmpeg Leakage)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = "dist/win64"
+          $stageCopy = Join-Path ([System.IO.Path]::GetTempPath()) ("lc-win64-smoke-" + [System.Guid]::NewGuid().ToString("N"))
+          Copy-Item -Path $stage -Destination $stageCopy -Recurse -Force
+
+          $prevPath = $env:PATH
+          $prevQpa = $env:QT_QPA_PLATFORM
+          $prevPlugin = $env:QT_PLUGIN_PATH
+          $prevQml = $env:QML_IMPORT_PATH
+          $prevQml2 = $env:QML2_IMPORT_PATH
+
+          try {
+            Copy-Item "build/libreconnect_live_tests.exe" "$stageCopy/libreconnect_live_tests.exe" -Force
+
+            $qtBin = $null
+            $windeploy = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
+            if ($windeploy) {
+              $qtBin = Split-Path $windeploy.Source -Parent
+            } elseif ($env:QT_ROOT_DIR) {
+              $qtBin = Join-Path $env:QT_ROOT_DIR "bin"
+            }
+            if (-not $qtBin -or -not (Test-Path (Join-Path $qtBin "Qt6Test.dll"))) {
+              throw "Could not locate Qt6Test.dll in Qt bin directory for test harness"
+            }
+            Copy-Item (Join-Path $qtBin "Qt6Test.dll") "$stageCopy/Qt6Test.dll" -Force
+
+            $env:PATH = "C:\Windows\System32;C:\Windows"
+            $env:QT_QPA_PLATFORM = "offscreen"
+            Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
+            Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
+
+            & "$stageCopy\libreconnect_live_tests.exe" `
+              testFlvNativeProbeAndNestedZipOpen `
+              testBundledModelExtraction `
+              testUnicodePersianZipPathExtraction
+            if ($LASTEXITCODE -ne 0) {
+              throw "Clean-PATH bundle smoke test failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            $env:PATH = $prevPath
+            if ($null -ne $prevQpa) { $env:QT_QPA_PLATFORM = $prevQpa } else { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
+            if ($null -ne $prevPlugin) { $env:QT_PLUGIN_PATH = $prevPlugin } else { Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue }
+            if ($null -ne $prevQml) { $env:QML_IMPORT_PATH = $prevQml } else { Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue }
+            if ($null -ne $prevQml2) { $env:QML2_IMPORT_PATH = $prevQml2 } else { Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue }
+            Remove-Item -Path $stageCopy -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Package Portable ZIP & Inno Setup Installer
         shell: pwsh
@@ -464,6 +573,7 @@ jobs:
 
   publish-release:
     name: Publish Draft GitHub Release
+    if: github.event_name != 'workflow_dispatch'
     needs: [ build-linux-universal, build-linux-deb, build-linux-rpm, build-linux-arch, build-windows ]
     runs-on: ubuntu-24.04
     steps:

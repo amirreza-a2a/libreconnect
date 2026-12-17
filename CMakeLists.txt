@@ -528,6 +528,10 @@ if(Qt6Test_FOUND)
 
         src/export/FfmpegPlanBuilder.cpp
 
+        src/export/FfmpegProgressParser.cpp
+
+        src/export/SrtSubtitleWriter.cpp
+
         src/web/RecordingQueueModel.cpp
 
         src/web/WebSessionManager.cpp

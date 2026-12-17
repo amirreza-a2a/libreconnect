@@ -30,9 +30,12 @@
 
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
+#include "ChatModel.h"
 #include "DeepFilterManager.h"
+#include "DeepLinkParser.h"
 #include "FfmpegLocator.h"
 #include "FfmpegPlanBuilder.h"
+#include "FfmpegProgressParser.h"
 #include "LibraryModel.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFlvTagReader.h"
@@ -41,8 +44,10 @@
 #include "LiveRoomBootstrap.h"
 #include "LiveRoomClient.h"
 #include "LiveSessionRecorder.h"
+#include "SrtSubtitleWriter.h"
 #include "TimelineEngine.h"
 #include "WebSessionManager.h"
+#include "WhiteboardEngine.h"
 
 namespace {
 
@@ -103,6 +108,11 @@ private slots:
     void testLibraryPanelQmlSmoke();
     void testLibraryPanelLayoutAndMenus();
     void testFlvNativeProbeAndNestedZipOpen();
+    void testDeepLinkParserEdgeCases();
+    void testWhiteboardEngineParsing();
+    void testChatXmlAndChatModelSync();
+    void testSrtSubtitleWriterAndFfmpegProgressParser();
+    void testUnicodePersianZipPathExtraction();
 
 private:
     QTemporaryDir m_testConfigDir;
@@ -3913,6 +3923,454 @@ void LiveTests::testFlvNativeProbeAndNestedZipOpen()
     QVERIFY(tl.errorMessage().isEmpty());
     QCOMPARE(tl.audioSegments().size(), 1);
     QVERIFY(qAbs(tl.audioSegments().first().durationSec - 4.2) < 0.05);
+}
+
+void LiveTests::testDeepLinkParserEdgeCases()
+{
+    // 1) connectpro:// deep link with proto=false, launcher/html-view stripping, guestName, and session token
+    const QString deepRaw = QStringLiteral(
+        "  connectpro://VC2.Shirazu.AC.IR/r123?session=breez123456&proto=false&launcher=false&html-view=false&guestName=Ali  ");
+    QVERIFY(DeepLinkParser::isConnectDeepLink(deepRaw));
+    QVERIFY(DeepLinkParser::isSupportedUrlInput(deepRaw));
+
+    const ParsedDeepLink deep = DeepLinkParser::parse(deepRaw);
+    QVERIFY2(deep.valid, qPrintable(deep.errorMessage));
+    QVERIFY(deep.isDeepLinkScheme);
+    QVERIFY(!deep.useHttps);
+    QCOMPARE(deep.scheme, QStringLiteral("connectpro"));
+    QCOMPARE(deep.host, QStringLiteral("vc2.shirazu.ac.ir"));
+    QCOMPARE(deep.originUrl, QStringLiteral("http://vc2.shirazu.ac.ir"));
+    QCOMPARE(deep.sessionToken, QStringLiteral("breez123456"));
+    QCOMPARE(deep.guestName, QStringLiteral("Ali"));
+    QVERIFY(!deep.roomUrl.contains(QStringLiteral("session="), Qt::CaseInsensitive));
+    QVERIFY(!deep.roomUrl.contains(QStringLiteral("launcher="), Qt::CaseInsensitive));
+    QVERIFY(deep.roomUrl.contains(QStringLiteral("html-view=true")));
+
+    // 2) adobeconnect:// deep link with explicit port and HTTPS default
+    const ParsedDeepLink adobeDeep = DeepLinkParser::parse(
+        QStringLiteral("adobeconnect://connect.example.edu:8443/room1?session=tok_abcd_1234"));
+    QVERIFY2(adobeDeep.valid, qPrintable(adobeDeep.errorMessage));
+    QVERIFY(adobeDeep.isDeepLinkScheme);
+    QVERIFY(adobeDeep.useHttps);
+    QCOMPARE(adobeDeep.port, 8443);
+    QCOMPARE(adobeDeep.originUrl, QStringLiteral("https://connect.example.edu:8443"));
+    QCOMPARE(adobeDeep.sessionToken, QStringLiteral("tok_abcd_1234"));
+    QVERIFY(adobeDeep.roomUrl.contains(QStringLiteral("html-view=true")));
+    QVERIFY(!adobeDeep.roomUrl.contains(QStringLiteral("session=")));
+
+    // 3) Standard https://vc2.shirazu.ac.ir/... URL with html-view=true & session=
+    const ParsedDeepLink httpsRes = DeepLinkParser::parse(
+        QStringLiteral("https://vc2.shirazu.ac.ir/math101?html-view=true&session=sess998877"));
+    QVERIFY2(httpsRes.valid, qPrintable(httpsRes.errorMessage));
+    QVERIFY(!httpsRes.isDeepLinkScheme);
+    QVERIFY(httpsRes.useHttps);
+    QCOMPARE(httpsRes.host, QStringLiteral("vc2.shirazu.ac.ir"));
+    QCOMPARE(httpsRes.originUrl, QStringLiteral("https://vc2.shirazu.ac.ir"));
+    QCOMPARE(httpsRes.sessionToken, QStringLiteral("sess998877"));
+    QCOMPARE(httpsRes.roomUrl, QStringLiteral("https://vc2.shirazu.ac.ir/math101?html-view=true"));
+
+    // 4) Bare host/path input defaults to https://
+    QVERIFY(DeepLinkParser::isSupportedUrlInput(QStringLiteral("vc2.shirazu.ac.ir/myroom")));
+    const ParsedDeepLink bare = DeepLinkParser::parse(QStringLiteral("vc2.shirazu.ac.ir/myroom"));
+    QVERIFY2(bare.valid, qPrintable(bare.errorMessage));
+    QVERIFY(bare.useHttps);
+    QCOMPARE(bare.roomUrl, QStringLiteral("https://vc2.shirazu.ac.ir/myroom"));
+
+    // 5) Invalid session tokens are rejected from sessionToken and still stripped from roomUrl
+    QVERIFY(!DeepLinkParser::isValidSessionToken(QStringLiteral("abc")));
+    QVERIFY(!DeepLinkParser::isValidSessionToken(QStringLiteral("bad;token")));
+    QVERIFY(!DeepLinkParser::isValidSessionToken(QStringLiteral("has space")));
+    const ParsedDeepLink badSess = DeepLinkParser::parse(
+        QStringLiteral("https://vc2.shirazu.ac.ir/r5?session=abc&html-view=true"));
+    QVERIFY(badSess.valid);
+    QVERIFY(badSess.sessionToken.isEmpty());
+    QVERIFY(!badSess.roomUrl.contains(QStringLiteral("session=")));
+    QVERIFY(badSess.roomUrl.contains(QStringLiteral("html-view=true")));
+
+    // 6) Persian room slugs (both https:// and connectpro://)
+    const ParsedDeepLink persianHttps = DeepLinkParser::parse(
+        QStringLiteral("https://vc2.shirazu.ac.ir/کلاس-فیزیک?html-view=true"));
+    QVERIFY2(persianHttps.valid, qPrintable(persianHttps.errorMessage));
+    QCOMPARE(QUrl(persianHttps.roomUrl).path(), QStringLiteral("/کلاس-فیزیک"));
+    QVERIFY(persianHttps.roomUrl.contains(QStringLiteral("html-view=true")));
+
+    const ParsedDeepLink persianDeep = DeepLinkParser::parse(
+        QStringLiteral("connectpro://vc2.shirazu.ac.ir/جلسه-اول"));
+    QVERIFY2(persianDeep.valid, qPrintable(persianDeep.errorMessage));
+    QCOMPARE(QUrl(persianDeep.roomUrl).path(), QStringLiteral("/جلسه-اول"));
+    QVERIFY(persianDeep.roomUrl.contains(QStringLiteral("html-view=true")));
+
+    // 7) Invalid, empty, and dangerous inputs
+    const QStringList invalidInputs = {
+        QString(),
+        QStringLiteral("   "),
+        QStringLiteral("javascript:alert(1)"),
+        QStringLiteral("file:///etc/passwd"),
+        QStringLiteral("data:text/html,hello"),
+        QStringLiteral("ftp://vc2.shirazu.ac.ir/room"),
+        QStringLiteral("connectpro://trusted.edu@evil.com/room"),
+        QStringLiteral("https://vc2.shirazu.ac.ir/room\nsecond"),
+        QStringLiteral("https://vc2.shirazu.ac.ir/ro\x01om"),
+        QStringLiteral("https://-bad.com/room"),
+        QStringLiteral("https://bad..com/room"),
+        QStringLiteral("https://bad_host.com/room"),
+        QStringLiteral("https://vc2.shirazu.ac.ir/") + QString(4100, QLatin1Char('a')),
+    };
+    for (const QString &bad : invalidInputs) {
+        const ParsedDeepLink res = DeepLinkParser::parse(bad);
+        QVERIFY2(!res.valid, qPrintable(QStringLiteral("Expected invalid for: %1").arg(bad)));
+        QVERIFY(!res.errorMessage.isEmpty());
+    }
+    QVERIFY(!DeepLinkParser::isSupportedUrlInput(QString()));
+    QVERIFY(!DeepLinkParser::isSupportedUrlInput(QStringLiteral("javascript:alert(1)")));
+    QVERIFY(!DeepLinkParser::isSupportedUrlInput(QStringLiteral("file:///etc/passwd")));
+    QVERIFY(!DeepLinkParser::isValidHost(QStringLiteral("bad_host.com")));
+}
+
+void LiveTests::testWhiteboardEngineParsing()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QDateTime globalT0 = QDateTime::fromString(QStringLiteral("2024-12-16T10:00:00"), Qt::ISODate);
+
+    // 1) Valid recording with indexstream.xml + ftcontent1.xml (whiteboard shapes, delete/undo, page change, PDF)
+    const QDir validDir(QDir(tmpDir.path()).filePath(QStringLiteral("valid")));
+    QVERIFY(validDir.mkpath(QStringLiteral(".")));
+
+    {
+        QFile cat(validDir.filePath(QStringLiteral("indexstream.xml")));
+        QVERIFY(cat.open(QIODevice::WriteOnly | QIODevice::Text));
+        cat.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Object><ctID>10</ctID><theName>وایت‌برد درس</theName><theType>whiteboard</theType></Object>\n"
+            "  <Object><ctID>20</ctID><theName>اسلاید فصل ۱.pdf</theName><theType>pdf2swf</theType>"
+            "<downloadUrl>/_a7/p20/source/slides.pdf</downloadUrl></Object>\n"
+            "</root>\n");
+    }
+    {
+        QFile ftc(validDir.filePath(QStringLiteral("ftcontent1.xml")));
+        QVERIFY(ftc.open(QIODevice::WriteOnly | QIODevice::Text));
+        ftc.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 10:00:00 2024</Date></Message>\n"
+            "  <Message time=\"1000\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>10</newValue></Object></Array></Message>\n"
+            "  <Message time=\"2000\"><Method>playEvent</Method><String>setWBSo</String>"
+            "<Array>"
+            "<Object><name>currentPage</name><newValue>0</newValue></Object>"
+            "<Object><name>nativeWidth</name><newValue>1024</newValue></Object>"
+            "<Object><name>nativeHeight</name><newValue>768</newValue></Object>"
+            "</Array></Message>\n"
+            "  <Message time=\"3000\"><Method>playEvent</Method><String>set_WB_So_0</String>"
+            "<Array>"
+            "<Object><code>change</code><name>s1</name><newValue>"
+            "<type>pencil</type><x>10</x><y>20</y><width>100</width><height>50</height>"
+            "<strokeWeight>3</strokeWeight><strokeCol>16711680</strokeCol><depth>1</depth>"
+            "<pts><Object><x>0.0</x><y>0.0</y></Object><Object><x>1.0</x><y>1.0</y></Object></pts>"
+            "</newValue></Object>"
+            "<Object><code>change</code><name>s2</name><newValue>"
+            "<type>rectangle</type><x>200</x><y>100</y><width>80</width><height>40</height>"
+            "<fillCol>65280</fillCol><depth>2</depth>"
+            "</newValue></Object>"
+            "</Array></Message>\n"
+            "  <Message time=\"4000\"><Method>playEvent</Method><String>set_WB_So_0</String>"
+            "<Array><Object><code>delete</code><name>s1</name><newValue></newValue></Object></Array></Message>\n"
+            "  <Message time=\"5000\"><Method>playEvent</Method><String>setWBSo</String>"
+            "<Array><Object><name>currentPage</name><newValue>1</newValue></Object></Array></Message>\n"
+            "  <Message time=\"6000\"><Method>playEvent</Method><String>set_WB_So_1</String>"
+            "<Array><Object><code>change</code><name>s3</name><newValue>"
+            "<type>text</type><x>50</x><y>60</y><width>200</width><height>40</height>"
+            "<htmlText>نکته مهم</htmlText><depth>1</depth>"
+            "</newValue></Object></Array></Message>\n"
+            "  <Message time=\"7000\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>20</newValue></Object></Array></Message>\n"
+            "  <Message time=\"8000\"><Method>playEvent</Method><String>setPdfContentSo</String>"
+            "<Array><Object><name>memento</name><newValue>tPgNum-2|bPgNum-2|tPgPct-0|bPgPct-1|AR-1.333|zmR-1.5</newValue></Object></Array></Message>\n"
+            "</root>\n");
+    }
+
+    auto parsed = WhiteboardEngine::parseFromDirectory(validDir.path(), globalT0);
+    QVERIFY(parsed.events.size() >= 8);
+    QCOMPARE(parsed.pdfCtIds, QVector<int>({20}));
+    QCOMPARE(parsed.pdfEventCount, 1);
+    QVERIFY(parsed.whiteboardEventCount >= 5);
+
+    WhiteboardEngine wb;
+    wb.applyParsedData(std::move(parsed), validDir.path());
+    QVERIFY(wb.hasContent());
+    QCOMPARE(wb.contentSections().size(), 2);
+    QCOMPARE(wb.totalPdfCount(), 1);
+    QVERIFY(wb.hasMissingPdfs());
+
+    // At 3.5s: 2 shapes on page 1 (1-based)
+    wb.updatePosition(3.5);
+    QCOMPARE(wb.currentCtId(), 10);
+    QCOMPARE(wb.currentContentName(), QStringLiteral("وایت‌برد درس"));
+    QVERIFY(!wb.currentContentIsPdf());
+    QCOMPARE(wb.currentWbPage(), 1);
+    QCOMPARE(wb.nativeWidth(), 1024.0);
+    QCOMPARE(wb.nativeHeight(), 768.0);
+    QCOMPARE(wb.activeShapeCount(), 2);
+    QCOMPARE(wb.activeShapes().at(0).id, QStringLiteral("s1"));
+    QCOMPARE(wb.activeShapes().at(0).points.size(), 2);
+    QCOMPARE(wb.activeShapes().at(0).strokeColor, QColor(255, 0, 0));
+    QCOMPARE(wb.activeShapes().at(1).id, QStringLiteral("s2"));
+    QVERIFY(wb.activeShapes().at(1).hasFill);
+    QCOMPARE(wb.activeShapes().at(1).fillColor, QColor(0, 255, 0));
+
+    // At 4.5s: s1 deleted (clear/undo)
+    wb.updatePosition(4.5);
+    QCOMPARE(wb.activeShapeCount(), 1);
+    QCOMPARE(wb.activeShapes().at(0).id, QStringLiteral("s2"));
+
+    // At 6.5s: page 2 (1-based) with s3
+    wb.updatePosition(6.5);
+    QCOMPARE(wb.currentWbPage(), 2);
+    QCOMPARE(wb.activeShapeCount(), 1);
+    QCOMPARE(wb.activeShapes().at(0).id, QStringLiteral("s3"));
+    QCOMPARE(wb.activeShapes().at(0).text, QStringLiteral("نکته مهم"));
+
+    // Seek backward to 3.5s: state rebuild restores page 1 and both shapes
+    wb.updatePosition(3.5);
+    QCOMPARE(wb.currentWbPage(), 1);
+    QCOMPARE(wb.activeShapeCount(), 2);
+
+    // Seek forward to 8.5s: PDF content active on page 3 (0-based 2 + 1)
+    wb.updatePosition(8.5);
+    QCOMPARE(wb.currentCtId(), 20);
+    QVERIFY(wb.currentContentIsPdf());
+    QCOMPARE(wb.currentPdfPage(), 3);
+    QCOMPARE(wb.expectedPdfName(), QStringLiteral("اسلاید فصل ۱.pdf"));
+    QVERIFY(qAbs(wb.currentPdfState().zoomRatio - 1.5) < 0.01);
+
+    // 2) Malformed / truncated XML resilience (must not crash)
+    const QDir badDir(QDir(tmpDir.path()).filePath(QStringLiteral("malformed")));
+    QVERIFY(badDir.mkpath(QStringLiteral(".")));
+    {
+        QFile badCat(badDir.filePath(QStringLiteral("indexstream.xml")));
+        QVERIFY(badCat.open(QIODevice::WriteOnly | QIODevice::Text));
+        badCat.write("<root><Object><ctID>10</ctID><theName>Broken");
+    }
+    {
+        QFile badFtc(badDir.filePath(QStringLiteral("ftcontent0.xml")));
+        QVERIFY(badFtc.open(QIODevice::WriteOnly | QIODevice::Text));
+        badFtc.write("<<<not-valid-xml><Message time=\"1000\"><Method>playEvent</Method><String>setWBSo");
+    }
+    auto badParsed = WhiteboardEngine::parseFromDirectory(badDir.path(), globalT0);
+    wb.applyParsedData(std::move(badParsed));
+    wb.updatePosition(5.0);
+    QVERIFY(!wb.hasContent());
+}
+
+void LiveTests::testChatXmlAndChatModelSync()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QDateTime globalT0 = QDateTime::fromString(QStringLiteral("2024-12-16T10:00:00"), Qt::ISODate);
+    const QString chatXmlPath = QDir(tmpDir.path()).filePath(QStringLiteral("ftchat_0.xml"));
+    {
+        QFile f(chatXmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        // Chat stream starts 5s after globalT0, with out-of-order timestamps, Persian UTF-8, XML entities, & empty text
+        f.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 10:00:05 2024</Date></Message>\n"
+            "  <Message time=\"30000\"><String>sendMessage6</String><Object>"
+            "<fromPID>user9876</fromPID><text>سوال سوم &quot;مهم&quot;</text><color>#ffffff</color>"
+            "</Object></Message>\n"
+            "  <Message time=\"5000\"><String>setHistory6</String><Object>"
+            "<fromName>استاد حسینی</fromName><text>سلام &amp; خوش آمدید &lt;کلاس ۱&gt;</text>"
+            "</Object></Message>\n"
+            "  <Message time=\"15000\"><String>sendMessage6</String><Object>"
+            "<fromName>EmptyMsg</fromName><text>   </text>"
+            "</Object></Message>\n"
+            "  <Message time=\"20000\"><String>sendMessage6</String><Object>"
+            "<fromName>سارا</fromName><text>بله تصویر واضح است</text>"
+            "</Object></Message>\n"
+            "</root>\n");
+    }
+
+    const QVector<LibreConnect::ChatEntry> parsed = TimelineEngine::parseChatXml(chatXmlPath, globalT0);
+    QCOMPARE(parsed.size(), 3);
+    QCOMPARE(parsed.at(0).sender, QStringLiteral("کاربر #9876"));
+    QCOMPARE(parsed.at(0).text, QStringLiteral("سوال سوم \"مهم\""));
+    QVERIFY(qAbs(parsed.at(0).recordingTimeSec - 35.0) < 0.01);
+    QCOMPARE(parsed.at(1).sender, QStringLiteral("استاد حسینی"));
+    QCOMPARE(parsed.at(1).text, QStringLiteral("سلام & خوش آمدید <کلاس ۱>"));
+    QVERIFY(qAbs(parsed.at(1).recordingTimeSec - 10.0) < 0.01);
+    QCOMPARE(parsed.at(2).sender, QStringLiteral("سارا"));
+    QVERIFY(qAbs(parsed.at(2).recordingTimeSec - 25.0) < 0.01);
+
+    ChatModel model;
+    QSignalSpy activeSpy(&model, &ChatModel::activeIndexChanged);
+    QSignalSpy dataSpy(&model, &ChatModel::dataChanged);
+    model.setMessages(parsed);
+
+    // ChatModel must sort chronologically: 10.0 -> 25.0 -> 35.0
+    QCOMPARE(model.totalCount(), 3);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.data(model.index(0), ChatModel::SenderRole).toString(), QStringLiteral("استاد حسینی"));
+    QCOMPARE(model.data(model.index(0), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:10"));
+    QCOMPARE(model.data(model.index(1), ChatModel::SenderRole).toString(), QStringLiteral("سارا"));
+    QCOMPARE(model.data(model.index(1), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:25"));
+    QCOMPARE(model.data(model.index(2), ChatModel::SenderRole).toString(), QStringLiteral("کاربر #9876"));
+    QCOMPARE(model.data(model.index(2), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:35"));
+
+    // Forward seek progression
+    model.updatePlaybackRecordingTime(0.0);
+    QCOMPARE(model.activeIndex(), -1);
+    QCOMPARE(model.data(model.index(0), ChatModel::IsPastRole).toBool(), false);
+
+    model.updatePlaybackRecordingTime(10.0);
+    QCOMPARE(model.activeIndex(), 0);
+    QCOMPARE(model.data(model.index(0), ChatModel::IsPastRole).toBool(), true);
+    QCOMPARE(model.data(model.index(1), ChatModel::IsPastRole).toBool(), false);
+
+    model.updatePlaybackRecordingTime(40.0);
+    QCOMPARE(model.activeIndex(), 2);
+    QCOMPARE(model.data(model.index(2), ChatModel::IsPastRole).toBool(), true);
+
+    // Backward seek resets activeIndex and IsPastRole accurately
+    model.updatePlaybackRecordingTime(24.8);
+    QCOMPARE(model.activeIndex(), 1);
+    QCOMPARE(model.data(model.index(1), ChatModel::IsPastRole).toBool(), true);
+    QCOMPARE(model.data(model.index(2), ChatModel::IsPastRole).toBool(), false);
+
+    model.updatePlaybackRecordingTime(5.0);
+    QCOMPARE(model.activeIndex(), -1);
+    QCOMPARE(model.data(model.index(0), ChatModel::IsPastRole).toBool(), false);
+    QVERIFY(activeSpy.count() >= 4);
+    QVERIFY(dataSpy.count() >= 4);
+
+    model.clear();
+    QCOMPARE(model.totalCount(), 0);
+    QCOMPARE(model.activeIndex(), -1);
+}
+
+void LiveTests::testSrtSubtitleWriterAndFfmpegProgressParser()
+{
+    // 1) SrtSubtitleWriter timecode formatting & Persian UTF-8 SRT generation
+    QCOMPARE(LibreConnect::formatSrtTime(0.0), QStringLiteral("00:00:00,000"));
+    QCOMPARE(LibreConnect::formatSrtTime(-3.5), QStringLiteral("00:00:00,000"));
+    QCOMPARE(LibreConnect::formatSrtTime(qQNaN()), QStringLiteral("00:00:00,000"));
+    QCOMPARE(LibreConnect::formatSrtTime(3661.25), QStringLiteral("01:01:01,250"));
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString emptySrtPath = QDir(tmpDir.path()).filePath(QStringLiteral("empty.srt"));
+    QVERIFY(!LibreConnect::writeChatSrtFile({}, 60.0, emptySrtPath));
+    QVERIFY(!LibreConnect::writeChatSrtFile({{1.0, QStringLiteral("Ali"), QStringLiteral("   \r\n  "), QString()}},
+                                            60.0, emptySrtPath));
+    QVERIFY(!QFileInfo::exists(emptySrtPath));
+
+    const QVector<LibreConnect::ChatEntry> cues = {
+        {2.0, QStringLiteral("استاد\nرضایی"), QStringLiteral("سلام بچه‌ها\r\nخط دوم"), QString()},
+        {5.0, QString(), QStringLiteral("سوال دارید؟"), QString()},
+        {59.8, QStringLiteral("علی"), QStringLiteral("بله استاد"), QString()}
+    };
+    const QString srtPath = QDir(tmpDir.path()).filePath(QStringLiteral("زیرنویس.srt"));
+    QVERIFY(LibreConnect::writeChatSrtFile(cues, 60.0, srtPath));
+
+    QFile srtFile(srtPath);
+    QVERIFY(srtFile.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString srtText = QString::fromUtf8(srtFile.readAll());
+    QVERIFY(srtText.contains(QStringLiteral("1\n00:00:02,000 --> 00:00:04,900\nاستاد رضایی: سلام بچه‌ها\nخط دوم\n")));
+    QVERIFY(srtText.contains(QStringLiteral("2\n00:00:05,000 --> 00:00:10,000\nسوال دارید؟\n")));
+    // Cue near totalDuration=60.0 is clamped inside [0, 60.0]
+    QVERIFY(srtText.contains(QStringLiteral("3\n00:00:59,500 --> 00:01:00,000\nعلی: بله استاد\n")));
+
+    // 2) FfmpegProgressParser: chunked normal lines, N/A, negative/malformed lines, reset, computeProgress
+    LibreConnect::FfmpegProgressParser parser;
+    QCOMPARE(parser.outTimeSec(), 0.0);
+    QVERIFY(parser.speedText().isEmpty());
+
+    parser.feed("frame=12\r\nout_time_");
+    parser.feed("us=1500000\r\nspeed= 2.4x\n");
+    QVERIFY(qAbs(parser.outTimeSec() - 1.5) < 0.0001);
+    QCOMPARE(parser.speedText(), QStringLiteral("\u20662.4x\u2069"));
+
+    // N/A and malformed values must not overwrite last valid progress
+    parser.feed("out_time_us=N/A\nspeed=N/A\nout_time_us=-500\nout_time_us=notanumber\npartial_garbage");
+    QVERIFY(qAbs(parser.outTimeSec() - 1.5) < 0.0001);
+    QCOMPARE(parser.speedText(), QStringLiteral("\u20662.4x\u2069"));
+
+    parser.reset();
+    QCOMPARE(parser.outTimeSec(), 0.0);
+    QVERIFY(parser.speedText().isEmpty());
+
+    const auto est = LibreConnect::computeProgress(30.0, 120.0, 10.0, 0.05, 0.95);
+    QVERIFY(qAbs(est.fraction - 0.25) < 0.0001);
+    QVERIFY(qAbs(est.rate - 3.0) < 0.0001);
+    QVERIFY(est.hasEta);
+    QVERIFY(qAbs(est.remainingSec - 30.0) < 0.01);
+
+    const auto zeroEst = LibreConnect::computeProgress(0.0, 0.0, 0.0, 0.1, 0.9);
+    QVERIFY(qAbs(zeroEst.fraction - 0.1) < 0.0001);
+    QVERIFY(!zeroEst.hasEta);
+}
+
+void LiveTests::testUnicodePersianZipPathExtraction()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QDir persianDir(QDir(tmpDir.path()).filePath(QStringLiteral("کلاس آزمایشی ۱")));
+    QVERIFY(persianDir.mkpath(QStringLiteral(".")));
+    const QString persianZipPath = persianDir.filePath(QStringLiteral("جلسه اول.zip"));
+
+    QByteArray audioFlv = LibreConnect::LiveFlvMuxer::flvHeader(true, false);
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0, QByteArrayLiteral("\xAF\x00\x12\x10")));
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 3500, QByteArrayLiteral("\xAF\x01\xCA\xFE")));
+
+    const QByteArray audioXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Mon Dec 16 10:00:00 2024</Date></Message></root>\n");
+
+    const QByteArray chatXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root>\n"
+        "  <Message time=\"0\"><Date>Mon Dec 16 10:00:00 2024</Date></Message>\n"
+        "  <Message time=\"1500\"><String>sendMessage6</String><Object>"
+        "<fromName>دانشجو</fromName><text>سلام استاد</text>"
+        "</Object></Message>\n"
+        "</root>\n");
+
+    const QByteArray zipBytes = makeStoredZip({
+        {QByteArrayLiteral("cameraVoip_0.flv"), audioFlv},
+        {QByteArrayLiteral("cameraVoip_0.xml"), audioXml},
+        {QByteArrayLiteral("ftchat_0.xml"), chatXml},
+    });
+    {
+        QFile zf(persianZipPath);
+        QVERIFY(zf.open(QIODevice::WriteOnly));
+        QCOMPARE(zf.write(zipBytes), zipBytes.size());
+    }
+
+    // 1) Direct extractZip() verification with Persian/spaced source AND destination paths
+    const QString persianExtractDir = QDir(tmpDir.path()).filePath(QStringLiteral("خروجی آزمایشی ۱"));
+    QVERIFY(QDir().mkpath(persianExtractDir));
+    QString extractErr;
+    QVERIFY2(TimelineEngine::extractZip(persianZipPath, persianExtractDir, extractErr), qPrintable(extractErr));
+    QVERIFY(QFileInfo::exists(QDir(persianExtractDir).filePath(QStringLiteral("cameraVoip_0.flv"))));
+    QVERIFY(QFileInfo::exists(QDir(persianExtractDir).filePath(QStringLiteral("ftchat_0.xml"))));
+
+    // 2) Full TimelineEngine::openZip() end-to-end on the Persian/spaced ZIP path
+    TimelineEngine tl;
+    QSignalSpy readySpy(&tl, &TimelineEngine::timelineReady);
+    tl.openZip(persianZipPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 10000);
+    QVERIFY2(tl.loaded(), qPrintable(tl.errorMessage()));
+    QVERIFY(tl.errorMessage().isEmpty());
+    QCOMPARE(tl.archiveName(), QStringLiteral("جلسه اول.zip"));
+    QCOMPARE(tl.audioSegments().size(), 1);
+    QVERIFY(qAbs(tl.audioSegments().first().durationSec - 3.5) < 0.05);
+    QCOMPARE(tl.chatModel()->totalCount(), 1);
+    QCOMPARE(tl.chatModel()->data(tl.chatModel()->index(0), ChatModel::SenderRole).toString(),
+             QStringLiteral("دانشجو"));
 }
 
 QTEST_MAIN(LiveTests)

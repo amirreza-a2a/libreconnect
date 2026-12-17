@@ -23,13 +23,55 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
-            qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev \
-            libmpv-dev libgl1-mesa-dev
+            qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+            qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtquick-dialogs \
+            qml6-module-qtqml-workerscript qml6-module-qtwebengine \
+            ffmpeg unzip libmpv-dev libgl1-mesa-dev
 
       - name: Configure & Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
+
+      - name: Run Unit & Integration Tests (CTest)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir build --output-on-failure -V
+
+      - name: Verify install.sh Syntax & Help
+        run: |
+          bash -n install.sh
+          ./install.sh --help
+
+      - name: Offscreen App Smoke Launch (3s)
+        run: |
+          TMP_XDG="$(mktemp -d)"
+          mkdir -p "$TMP_XDG/cfg" "$TMP_XDG/data" "$TMP_XDG/cache" "$TMP_XDG/runtime"
+          chmod 700 "$TMP_XDG/runtime"
+          set +e
+          XDG_CONFIG_HOME="$TMP_XDG/cfg" \
+          XDG_DATA_HOME="$TMP_XDG/data" \
+          XDG_CACHE_HOME="$TMP_XDG/cache" \
+          XDG_RUNTIME_DIR="$TMP_XDG/runtime" \
+          QT_QPA_PLATFORM=offscreen \
+          QTWEBENGINE_DISABLE_SANDBOX=1 \
+          timeout 3s ./build/libreconnect > "$TMP_XDG/smoke.log" 2>&1
+          rc=$?
+          set -e
+          cat "$TMP_XDG/smoke.log"
+          if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
+            echo "ERROR: Offscreen smoke launch failed with exit code $rc" >&2
+            rm -rf "$TMP_XDG"
+            exit 1
+          fi
+          if grep -E "TypeError|ReferenceError|Binding loop" "$TMP_XDG/smoke.log"; then
+            echo "ERROR: QML runtime error or binding loop detected during offscreen smoke launch!" >&2
+            rm -rf "$TMP_XDG"
+            exit 1
+          fi
+          rm -rf "$TMP_XDG"
 
   build-windows:
     name: Windows x64 (MSVC 2022 + Qt 6.8)
@@ -45,7 +87,7 @@ jobs:
           host: 'windows'
           target: 'desktop'
           arch: 'win64_msvc2022_64'
-          modules: 'qtwebengine qtpdf qtpositioning qtwebchannel'
+          modules: 'qtwebengine qtpdf qtwebsockets qtpositioning qtwebchannel'
 
       - name: Setup MSVC 2022 x64
         uses: ilammy/msvc-dev-cmd@v1
@@ -86,3 +128,32 @@ jobs:
           $mpvRoot = (Resolve-Path "deps/mpv").Path -replace '\\', '/'
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DMPV_ROOT=$mpvRoot"
           cmake --build build --parallel
+
+      - name: Copy Runtime DLLs & Run Unit Tests (CTest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $mpvDll = Get-ChildItem -Path "deps/mpv" -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $mpvDll) { throw "libmpv-2.dll not found under deps/mpv" }
+          Copy-Item $mpvDll.FullName "build/libmpv-2.dll" -Force
+
+          $qtBinCandidates = @()
+          if ($env:QT_ROOT_DIR) { $qtBinCandidates += (Join-Path $env:QT_ROOT_DIR "bin") }
+          if ($env:Qt6_DIR) {
+            $qtBinCandidates += (Join-Path $env:Qt6_DIR "bin")
+            $qtBinCandidates += (Join-Path (Split-Path (Split-Path (Split-Path $env:Qt6_DIR -Parent) -Parent) -Parent) "bin")
+          }
+          foreach ($cand in $qtBinCandidates) {
+            if ($cand -and (Test-Path (Join-Path $cand "Qt6Core.dll"))) {
+              if (-not (($env:PATH -split ';') -contains $cand)) {
+                $env:PATH = "$cand;$env:PATH"
+              }
+              break
+            }
+          }
+
+          $env:QT_QPA_PLATFORM = "offscreen"
+          ctest --test-dir build --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) {
+            throw "ctest failed with exit code $LASTEXITCODE"
+          }
