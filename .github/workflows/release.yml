@@ -129,6 +129,7 @@ jobs:
           Translations = translations
           EOF
 
+          rm -f AppDir/AppRun
           cat << 'EOF' > AppDir/AppRun
           #!/usr/bin/env bash
           set -e
@@ -526,6 +527,13 @@ jobs:
               throw "Could not locate Qt6Test.dll in Qt bin directory for test harness"
             }
             Copy-Item (Join-Path $qtBin "Qt6Test.dll") "$stageCopy/Qt6Test.dll" -Force
+            $qtRoot = Split-Path $qtBin -Parent
+            $qoffscreen = Join-Path $qtRoot "plugins\platforms\qoffscreen.dll"
+            if (-not (Test-Path $qoffscreen)) {
+              throw "Could not locate plugins\platforms\qoffscreen.dll for headless test harness"
+            }
+            New-Item -ItemType Directory -Force -Path "$stageCopy/platforms" | Out-Null
+            Copy-Item $qoffscreen "$stageCopy/platforms/qoffscreen.dll" -Force
 
             $env:PATH = "C:\Windows\System32;C:\Windows"
             $env:QT_QPA_PLATFORM = "offscreen"
@@ -533,12 +541,28 @@ jobs:
             Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
-            & "$stageCopy\libreconnect_live_tests.exe" -o -,txt `
-              testFlvNativeProbeAndNestedZipOpen `
-              testBundledModelExtraction `
-              testUnicodePersianZipPathExtraction
-            if ($LASTEXITCODE -ne 0) {
-              throw "Clean-PATH bundle smoke test failed with exit code $LASTEXITCODE"
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = "$stageCopy\libreconnect_live_tests.exe"
+            $psi.Arguments = "-o -,txt testFlvNativeProbeAndNestedZipOpen testBundledModelExtraction testUnicodePersianZipPathExtraction"
+            $psi.WorkingDirectory = $stageCopy
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(120000)) {
+              try { $proc.Kill($true) } catch {}
+              Write-Host "STDOUT (before timeout):`n$($stdoutTask.GetAwaiter().GetResult())"
+              Write-Host "STDERR (before timeout):`n$($stderrTask.GetAwaiter().GetResult())"
+              throw "Clean-PATH bundle smoke test timed out after 120s"
+            }
+            $proc.WaitForExit()
+            Write-Host $stdoutTask.GetAwaiter().GetResult()
+            $errOut = $stderrTask.GetAwaiter().GetResult()
+            if ($errOut) { Write-Host $errOut }
+            if ($proc.ExitCode -ne 0) {
+              throw ("Clean-PATH bundle smoke test failed with exit code {0} (0x{1:X8})" -f $proc.ExitCode, ([uint32]$proc.ExitCode))
             }
           } finally {
             $env:PATH = $prevPath
