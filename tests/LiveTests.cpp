@@ -1127,9 +1127,11 @@ void LiveTests::testPdfDownloadFormInterstitial()
     QVERIFY(okSpy1.wait(4000));
     QCOMPARE(okSpy1.count(), 1);
     QCOMPARE(postReqs.size(), 2);
-    QFile f1(okSpy1.at(0).at(0).toString());
-    QVERIFY(f1.open(QIODevice::ReadOnly));
-    QCOMPARE(f1.readAll(), fakePdf);
+    {
+        QFile f1(okSpy1.at(0).at(0).toString());
+        QVERIFY(f1.open(QIODevice::ReadOnly));
+        QCOMPARE(f1.readAll(), fakePdf);
+    }
 
     // 2) downloadForm with empty action -> fallback constructs /_a7/pkd3fgpo4p79/source/Elec1%20s11.pdf?download=true
     QTcpServer srvFallback;

@@ -464,7 +464,27 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
 
     const QString psScript = QStringLiteral(
         "$ErrorActionPreference = 'Stop'; "
-        "Expand-Archive -LiteralPath $env:LC_ZIP_PATH -DestinationPath $env:LC_DEST_DIR -Force -ErrorAction Stop");
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem; "
+        "$destFull = [System.IO.Path]::GetFullPath($env:LC_DEST_DIR); "
+        "$destPrefix = $destFull.TrimEnd('\\', '/') + '\\'; "
+        "[System.IO.Directory]::CreateDirectory($destFull) | Out-Null; "
+        "$zip = [System.IO.Compression.ZipFile]::OpenRead($env:LC_ZIP_PATH); "
+        "try { "
+        "  foreach ($entry in $zip.Entries) { "
+        "    $rel = $entry.FullName.Replace('/', '\\'); "
+        "    $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($destFull, $rel)); "
+        "    if (-not ($target.StartsWith($destPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or $target.Equals($destFull, [System.StringComparison]::OrdinalIgnoreCase))) { "
+        "      throw ('Unsafe zip entry: ' + $entry.FullName) "
+        "    } "
+        "    if ([string]::IsNullOrEmpty($entry.Name) -or $entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\\')) { "
+        "      [System.IO.Directory]::CreateDirectory($target) | Out-Null; "
+        "      continue "
+        "    } "
+        "    $parent = [System.IO.Path]::GetDirectoryName($target); "
+        "    if ($parent) { [System.IO.Directory]::CreateDirectory($parent) | Out-Null } "
+        "    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true) "
+        "  } "
+        "} finally { $zip.Dispose() }");
     const QByteArray utf16le(reinterpret_cast<const char *>(psScript.utf16()),
                              static_cast<qsizetype>(psScript.size() * sizeof(char16_t)));
     psProc.start(psExe,
