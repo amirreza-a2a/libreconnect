@@ -95,6 +95,7 @@ jobs:
             exit 1
           fi
           QT_ROOT="$(dirname "$(dirname "$QMAKE_BIN")")"
+          echo "QT_ROOT=$QT_ROOT" >> "$GITHUB_ENV"
           export QMAKE="$QMAKE_BIN"
           echo "Resolved QMAKE=$QMAKE, QT_ROOT=$QT_ROOT"
 
@@ -180,6 +181,18 @@ jobs:
           cp -a AppDir "$PORTABLE_DIR"
           ln -sf AppRun "$PORTABLE_DIR/run-libreconnect.sh"
 
+          ADDED_OFFSCREEN=0
+          if [ ! -f "$PORTABLE_DIR/usr/plugins/platforms/libqoffscreen.so" ]; then
+            if [ -n "${QT_ROOT:-}" ] && [ -f "$QT_ROOT/plugins/platforms/libqoffscreen.so" ]; then
+              mkdir -p "$PORTABLE_DIR/usr/plugins/platforms"
+              cp -a "$QT_ROOT/plugins/platforms/libqoffscreen.so" "$PORTABLE_DIR/usr/plugins/platforms/"
+              ADDED_OFFSCREEN=1
+            else
+              echo "ERROR: Could not locate libqoffscreen.so under QT_ROOT=${QT_ROOT:-<unset>}" >&2
+              exit 1
+            fi
+          fi
+
           echo "Running 3s clean-environment offscreen smoke launch on $PORTABLE_DIR..."
           SMOKE_TMP="$(mktemp -d)"
           mkdir -p "$SMOKE_TMP/cfg" "$SMOKE_TMP/data" "$SMOKE_TMP/cache" "$SMOKE_TMP/home" "$SMOKE_TMP/runtime"
@@ -201,6 +214,9 @@ jobs:
           rc=$?
           set -e
           cat "$SMOKE_TMP/smoke.log"
+          if [ "$ADDED_OFFSCREEN" -eq 1 ]; then
+            rm -f "$PORTABLE_DIR/usr/plugins/platforms/libqoffscreen.so"
+          fi
           if [ "$rc" -ne 124 ] && [ "$rc" -ne 0 ]; then
             echo "ERROR: Portable bundle offscreen smoke launch failed with exit code $rc" >&2
             rm -rf "$SMOKE_TMP"
@@ -541,9 +557,10 @@ jobs:
             Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
+            $smokeLog = "$stageCopy\smoke.log"
             $psi = [System.Diagnostics.ProcessStartInfo]::new()
             $psi.FileName = "$stageCopy\libreconnect_live_tests.exe"
-            $psi.Arguments = "-o -,txt testFlvNativeProbeAndNestedZipOpen testBundledModelExtraction testUnicodePersianZipPathExtraction"
+            $psi.Arguments = "-o `"$smokeLog,txt`" -v1 testFlvNativeProbeAndNestedZipOpen testBundledModelExtraction testUnicodePersianZipPathExtraction"
             $psi.WorkingDirectory = $stageCopy
             $psi.UseShellExecute = $false
             $psi.RedirectStandardOutput = $true
@@ -553,12 +570,15 @@ jobs:
             $stderrTask = $proc.StandardError.ReadToEndAsync()
             if (-not $proc.WaitForExit(120000)) {
               try { $proc.Kill($true) } catch {}
+              if (Test-Path $smokeLog) { Get-Content $smokeLog }
               Write-Host "STDOUT (before timeout):`n$($stdoutTask.GetAwaiter().GetResult())"
               Write-Host "STDERR (before timeout):`n$($stderrTask.GetAwaiter().GetResult())"
               throw "Clean-PATH bundle smoke test timed out after 120s"
             }
             $proc.WaitForExit()
-            Write-Host $stdoutTask.GetAwaiter().GetResult()
+            if (Test-Path $smokeLog) { Get-Content $smokeLog }
+            $stdOut = $stdoutTask.GetAwaiter().GetResult()
+            if ($stdOut) { Write-Host $stdOut }
             $errOut = $stderrTask.GetAwaiter().GetResult()
             if ($errOut) { Write-Host $errOut }
             if ($proc.ExitCode -ne 0) {
