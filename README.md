@@ -40,7 +40,7 @@
 
 | Shareable Export & DeepFilterNet3 Studio Audio | University Portal & Batch Downloader | 
 | ----- | ----- | 
-|  |  | 
+| <img src="docs/screenshots/export-studio.png" alt="Export Dialog with DeepFilterNet3 Studio Audio" /> | <img src="docs/screenshots/batch-downloader.png" alt="Batch Recording Downloader" /> |
 
 ## Download & Install
 
