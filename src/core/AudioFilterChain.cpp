@@ -17,6 +17,11 @@
 
 #include <algorithm>
 
+static void initAudioModelsResource()
+{
+    Q_INIT_RESOURCE(audio_models);
+}
+
 namespace LibreConnect {
 
 namespace {
@@ -105,6 +110,7 @@ QString ensureBundledRnnoiseModel(const QString &overrideTargetDir)
         return destPath;
     }
 
+    initAudioModelsResource();
     QFile res(QString::fromLatin1(kBdResourcePath));
     if (!res.open(QIODevice::ReadOnly)) {
         return {};

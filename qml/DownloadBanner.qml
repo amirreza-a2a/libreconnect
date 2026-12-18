@@ -67,6 +67,7 @@ Rectangle {
             clip: true
 
             Rectangle {
+                id: indeterminateBar
                 height: parent.height
                 radius: 4
                 color: "#3b82f6"
@@ -76,10 +77,14 @@ Rectangle {
                 x: root.webSession.downloadProgress >= 0 ? 0 : indeterminateOffset
 
                 property real indeterminateOffset: 0
-                SequentialAnimation on indeterminateOffset {
+                NumberAnimation {
+                    target: indeterminateBar
+                    property: "indeterminateOffset"
                     running: root.visible && root.webSession.downloading && root.webSession.downloadProgress < 0
                     loops: Animation.Infinite
-                    NumberAnimation { from: -70; to: 200; duration: 1100 }
+                    from: -70
+                    to: 200
+                    duration: 1100
                 }
             }
         }

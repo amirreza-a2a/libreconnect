@@ -10,20 +10,20 @@ UNINSTALL=0
 
 # Colors (disabled if stdout is not a TTY)
 if [ -t 1 ]; then
-  C_RESET='\033[0m'
-  C_BOLD='\033[1m'
-  C_BLUE='\033[0;34m'
-  C_GREEN='\033[0;32m'
-  C_YELLOW='\033[0;33m'
-  C_RED='\033[0;31m'
+  C_RESET=$'\033[0m'
+  C_BOLD=$'\033[1m'
+  C_BLUE=$'\033[0;34m'
+  C_GREEN=$'\033[0;32m'
+  C_YELLOW=$'\033[0;33m'
+  C_RED=$'\033[0;31m'
 else
   C_RESET='' C_BOLD='' C_BLUE='' C_GREEN='' C_YELLOW='' C_RED=''
 fi
 
-info()  { printf "${C_BLUE}[INFO]${C_RESET} %s\n" "$*"; }
-ok()    { printf "${C_GREEN}[OK]${C_RESET} %s\n" "$*"; }
-warn()  { printf "${C_YELLOW}[WARN]${C_RESET} %s\n" "$*"; }
-err()   { printf "${C_RED}[ERROR]${C_RESET} %s\n" "$*" >&2; exit 1; }
+info()  { printf '%s[INFO]%s %s\n' "$C_BLUE" "$C_RESET" "$*"; }
+ok()    { printf '%s[OK]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn()  { printf '%s[WARN]%s %s\n' "$C_YELLOW" "$C_RESET" "$*"; }
+err()   { printf '%s[ERROR]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; exit 1; }
 
 usage() {
   cat << 'EOF'

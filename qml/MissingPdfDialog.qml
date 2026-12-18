@@ -51,8 +51,8 @@ Rectangle {
                 spacing: 10
 
                 Rectangle {
-                    width: 10
-                    height: 10
+                    Layout.preferredWidth: 10
+                    Layout.preferredHeight: 10
                     radius: 5
                     color: "#3b82f6"
                 }

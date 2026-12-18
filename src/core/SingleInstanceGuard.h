@@ -12,7 +12,8 @@ class SingleInstanceGuard : public QObject
     QML_UNCREATABLE("Managed by main()")
 
 public:
-    explicit SingleInstanceGuard(QObject *parent = nullptr);
+    explicit SingleInstanceGuard(QObject *parent = nullptr,
+                                 const QString &serverNameOverride = QString());
     ~SingleInstanceGuard() override;
 
     // Attempts to forward an incoming URL, ZIP path, or raise command to an already-running

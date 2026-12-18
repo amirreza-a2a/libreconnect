@@ -530,7 +530,8 @@ jobs:
           $prevQml2 = $env:QML2_IMPORT_PATH
 
           try {
-            Copy-Item "build/libreconnect_live_tests.exe" "$stageCopy/libreconnect_live_tests.exe" -Force
+            Copy-Item "build/CoreTests.exe" "$stageCopy/CoreTests.exe" -Force
+            Copy-Item "build/PlayerTests.exe" "$stageCopy/PlayerTests.exe" -Force
 
             $qtBin = $null
             $windeploy = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
@@ -557,32 +558,37 @@ jobs:
             Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
-            $smokeLog = "$stageCopy\smoke.log"
-            $psi = [System.Diagnostics.ProcessStartInfo]::new()
-            $psi.FileName = "$stageCopy\libreconnect_live_tests.exe"
-            $psi.Arguments = "-o `"$smokeLog,txt`" -v1 testFlvNativeProbeAndNestedZipOpen testBundledModelExtraction testUnicodePersianZipPathExtraction"
-            $psi.WorkingDirectory = $stageCopy
-            $psi.UseShellExecute = $false
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $proc = [System.Diagnostics.Process]::Start($psi)
-            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-            $stderrTask = $proc.StandardError.ReadToEndAsync()
-            if (-not $proc.WaitForExit(120000)) {
-              try { $proc.Kill($true) } catch {}
-              if (Test-Path $smokeLog) { Get-Content $smokeLog }
-              Write-Host "STDOUT (before timeout):`n$($stdoutTask.GetAwaiter().GetResult())"
-              Write-Host "STDERR (before timeout):`n$($stderrTask.GetAwaiter().GetResult())"
-              throw "Clean-PATH bundle smoke test timed out after 120s"
-            }
-            $proc.WaitForExit()
-            if (Test-Path $smokeLog) { Get-Content $smokeLog }
-            $stdOut = $stdoutTask.GetAwaiter().GetResult()
-            if ($stdOut) { Write-Host $stdOut }
-            $errOut = $stderrTask.GetAwaiter().GetResult()
-            if ($errOut) { Write-Host $errOut }
-            if ($proc.ExitCode -ne 0) {
-              throw ("Clean-PATH bundle smoke test failed with exit code {0} (0x{1:X8})" -f $proc.ExitCode, ([uint32]$proc.ExitCode))
+            $smokeCases = @(
+              @{ Exe = "$stageCopy\CoreTests.exe"; Log = "$stageCopy\smoke-core.log"; Args = "testBundledModelExtraction" },
+              @{ Exe = "$stageCopy\PlayerTests.exe"; Log = "$stageCopy\smoke-player.log"; Args = "testFlvNativeProbeAndNestedZipOpen testUnicodePersianZipPathExtraction" }
+            )
+            foreach ($case in $smokeCases) {
+              $psi = [System.Diagnostics.ProcessStartInfo]::new()
+              $psi.FileName = $case.Exe
+              $psi.Arguments = "-o `"$($case.Log),txt`" -v1 $($case.Args)"
+              $psi.WorkingDirectory = $stageCopy
+              $psi.UseShellExecute = $false
+              $psi.RedirectStandardOutput = $true
+              $psi.RedirectStandardError = $true
+              $proc = [System.Diagnostics.Process]::Start($psi)
+              $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+              $stderrTask = $proc.StandardError.ReadToEndAsync()
+              if (-not $proc.WaitForExit(120000)) {
+                try { $proc.Kill($true) } catch {}
+                if (Test-Path $case.Log) { Get-Content $case.Log }
+                Write-Host "STDOUT (before timeout):`n$($stdoutTask.GetAwaiter().GetResult())"
+                Write-Host "STDERR (before timeout):`n$($stderrTask.GetAwaiter().GetResult())"
+                throw "Clean-PATH bundle smoke test ($($case.Exe)) timed out after 120s"
+              }
+              $proc.WaitForExit()
+              if (Test-Path $case.Log) { Get-Content $case.Log }
+              $stdOut = $stdoutTask.GetAwaiter().GetResult()
+              if ($stdOut) { Write-Host $stdOut }
+              $errOut = $stderrTask.GetAwaiter().GetResult()
+              if ($errOut) { Write-Host $errOut }
+              if ($proc.ExitCode -ne 0) {
+                throw ("Clean-PATH bundle smoke test ($($case.Exe)) failed with exit code {0} (0x{1:X8})" -f $proc.ExitCode, ([uint32]$proc.ExitCode))
+              }
             }
           } finally {
             $env:PATH = $prevPath

@@ -261,8 +261,8 @@ Rectangle {
 
                             // Checkbox
                             Rectangle {
-                                width: 20
-                                height: 20
+                                Layout.preferredWidth: 20
+                                Layout.preferredHeight: 20
                                 radius: 5
                                 color: rowWrapper.selected ? "#2563eb" : "#0b0e14"
                                 border.width: 1

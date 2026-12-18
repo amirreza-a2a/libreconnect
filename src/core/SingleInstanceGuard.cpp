@@ -36,9 +36,11 @@ QString classifyPayloadType(const QString &arg)
 
 } // namespace
 
-SingleInstanceGuard::SingleInstanceGuard(QObject *parent)
+SingleInstanceGuard::SingleInstanceGuard(QObject *parent, const QString &serverNameOverride)
     : QObject(parent)
-    , m_serverName(buildPerUserServerName())
+    , m_serverName(serverNameOverride.trimmed().isEmpty()
+                       ? buildPerUserServerName()
+                       : serverNameOverride.trimmed())
 {
     connect(&m_server, &QLocalServer::newConnection,
             this, &SingleInstanceGuard::handleNewConnection);

@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
+#include <QtQml/QQmlExtensionPlugin>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
@@ -16,6 +17,8 @@
 
 #include "DeepLinkParser.h"
 #include "SingleInstanceGuard.h"
+
+Q_IMPORT_QML_PLUGIN(LibreConnectPlugin)
 
 #ifndef LIBRECONNECT_VERSION
 #define LIBRECONNECT_VERSION "0.8.1"
@@ -28,6 +31,8 @@ int main(int argc, char *argv[])
     QtWebEngineQuick::initialize();
 
     QGuiApplication app(argc, argv);
+    Q_INIT_RESOURCE(app_fonts);
+    Q_INIT_RESOURCE(app_icons);
     app.setOrganizationName(QStringLiteral("LibreConnect"));
     app.setApplicationName(QStringLiteral("LibreConnect"));
     app.setApplicationVersion(QStringLiteral(LIBRECONNECT_VERSION));

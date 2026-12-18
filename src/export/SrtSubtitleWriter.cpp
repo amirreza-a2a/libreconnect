@@ -12,13 +12,27 @@ namespace LibreConnect {
 
 namespace {
 
-struct SanitizedCue {
-    double recordingTimeSec = 0.0;
-    QString sender;
-    QString text;
+constexpr qint64 kBurstWindowMs = 1500;
+constexpr int kMaxLinesPerCue = 4;
+constexpr qint64 kDefaultDurationMs = 5000;
+constexpr qint64 kMinReadableMs = 1500;
+constexpr qint64 kCueGapMs = 100;
+constexpr qint64 kTailReserveMs = 500;
+constexpr qint64 kMinTailCueMs = 250;
+
+struct SanitizedMsg {
+    qint64 timeMs = 0;
+    QStringList lines;
 };
 
-QString sanitizeCueText(const QString &raw)
+struct CueGroup {
+    qint64 anchorMs = 0;
+    qint64 startMs = 0;
+    qint64 endMs = 0;
+    QStringList lines;
+};
+
+QStringList sanitizeCueLines(const QString &raw)
 {
     QString normalized = raw;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -33,7 +47,7 @@ QString sanitizeCueText(const QString &raw)
             nonEmptyLines.append(trimmed);
         }
     }
-    return nonEmptyLines.join(QLatin1Char('\n'));
+    return nonEmptyLines;
 }
 
 QString sanitizeSender(const QString &raw)
@@ -45,14 +59,11 @@ QString sanitizeSender(const QString &raw)
     return normalized.trimmed();
 }
 
-} // namespace
-
-QString formatSrtTime(double sec)
+QString formatSrtTimeMs(qint64 totalMs)
 {
-    const double safeSec = (std::isfinite(sec) && sec > 0.0) ? sec : 0.0;
-    const qint64 totalMs = std::max<qint64>(0, static_cast<qint64>(std::llround(safeSec * 1000.0)));
-    const qint64 ms = totalMs % 1000;
-    const qint64 totalSec = totalMs / 1000;
+    const qint64 clampedMs = (std::max)(qint64{0}, totalMs);
+    const qint64 ms = clampedMs % 1000;
+    const qint64 totalSec = clampedMs / 1000;
     const qint64 s = totalSec % 60;
     const qint64 m = (totalSec / 60) % 60;
     const qint64 h = totalSec / 3600;
@@ -63,68 +74,179 @@ QString formatSrtTime(double sec)
         .arg(ms, 3, 10, QLatin1Char('0'));
 }
 
+} // namespace
+
+QString formatSrtTime(double sec)
+{
+    const double safeSec = (std::isfinite(sec) && sec > 0.0)
+                               ? (std::min)(sec, 86400.0 * 365.0)
+                               : 0.0;
+    const qint64 totalMs = (std::max)(qint64{0}, static_cast<qint64>(std::llround(safeSec * 1000.0)));
+    return formatSrtTimeMs(totalMs);
+}
+
 QString formatChatSrt(const QVector<ChatEntry> &messages, double totalDuration)
 {
     if (messages.isEmpty()) {
         return {};
     }
 
-    QVector<SanitizedCue> cues;
-    cues.reserve(messages.size());
+    const bool hasPositiveDuration = std::isfinite(totalDuration) && totalDuration > 0.0;
+    const double clampedTotalSec = hasPositiveDuration
+                                       ? (std::min)(totalDuration, 86400.0 * 365.0)
+                                       : 0.0;
+    const qint64 totalMs = hasPositiveDuration
+                               ? (std::max)(qint64{1}, static_cast<qint64>(std::llround(clampedTotalSec * 1000.0)))
+                               : 0;
+
+    QVector<SanitizedMsg> sanitized;
+    sanitized.reserve(messages.size());
     for (const ChatEntry &msg : messages) {
-        const QString cleanText = sanitizeCueText(msg.text);
-        if (cleanText.isEmpty()) {
+        QStringList lines = sanitizeCueLines(msg.text);
+        if (lines.isEmpty()) {
             continue;
         }
-        SanitizedCue cue;
-        cue.recordingTimeSec = std::isfinite(msg.recordingTimeSec) ? msg.recordingTimeSec : 0.0;
-        cue.sender = sanitizeSender(msg.sender);
-        cue.text = cleanText;
-        cues.append(std::move(cue));
+        const QString sender = sanitizeSender(msg.sender);
+        if (!sender.isEmpty()) {
+            lines[0] = sender + QStringLiteral(": ") + lines.at(0);
+        }
+
+        const double safeSec = (std::isfinite(msg.recordingTimeSec) && msg.recordingTimeSec > 0.0)
+                                   ? (std::min)(msg.recordingTimeSec, 86400.0 * 365.0)
+                                   : 0.0;
+        qint64 timeMs = (std::max)(qint64{0}, static_cast<qint64>(std::llround(safeSec * 1000.0)));
+        if (hasPositiveDuration) {
+            timeMs = (std::min)(timeMs, totalMs);
+        }
+
+        for (qsizetype off = 0; off < lines.size(); off += kMaxLinesPerCue) {
+            SanitizedMsg chunk;
+            chunk.timeMs = timeMs;
+            chunk.lines = lines.mid(off, kMaxLinesPerCue);
+            sanitized.append(std::move(chunk));
+        }
     }
 
-    if (cues.isEmpty()) {
+    if (sanitized.isEmpty()) {
         return {};
     }
 
-    const bool hasPositiveDuration = std::isfinite(totalDuration) && totalDuration > 0.0;
-    const double safeDuration = hasPositiveDuration ? totalDuration : 0.0;
+    std::stable_sort(sanitized.begin(), sanitized.end(), [](const SanitizedMsg &a, const SanitizedMsg &b) {
+        return a.timeMs < b.timeMs;
+    });
+
+    QVector<CueGroup> groups;
+    groups.reserve(sanitized.size());
+    for (const SanitizedMsg &msg : sanitized) {
+        if (!groups.isEmpty()
+            && (msg.timeMs - groups.last().anchorMs) < kBurstWindowMs
+            && (groups.last().lines.size() + msg.lines.size()) <= kMaxLinesPerCue) {
+            groups.last().lines.append(msg.lines);
+        } else {
+            CueGroup g;
+            g.anchorMs = msg.timeMs;
+            g.lines = msg.lines;
+            groups.append(std::move(g));
+        }
+    }
+
+    for (qsizetype i = 0; i < groups.size(); ++i) {
+        const qint64 minStart = (i == 0) ? 0 : (groups.at(i - 1).endMs + kCueGapMs);
+        qint64 startMs = (std::max)(groups.at(i).anchorMs, minStart);
+        if (hasPositiveDuration && i == groups.size() - 1) {
+            const qint64 tailAnchor = (std::max)(qint64{0}, totalMs - kTailReserveMs);
+            if (startMs > tailAnchor && tailAnchor >= minStart) {
+                startMs = tailAnchor;
+            }
+        }
+
+        qint64 targetEnd = startMs + kDefaultDurationMs;
+        if (i + 1 < groups.size()) {
+            const qint64 nextAnchor = groups.at(i + 1).anchorMs;
+            if (nextAnchor >= startMs + kMinReadableMs + kCueGapMs) {
+                targetEnd = (std::min)(targetEnd, nextAnchor - kCueGapMs);
+            } else {
+                targetEnd = (std::min)(targetEnd, startMs + kMinReadableMs);
+            }
+        }
+
+        groups[i].startMs = startMs;
+        groups[i].endMs = (std::max)(startMs + 100, targetEnd);
+    }
+
+    if (hasPositiveDuration && groups.last().endMs > totalMs) {
+        const qsizetype n = groups.size();
+        qsizetype tailStart = n - 1;
+        while (tailStart > 0 && groups.at(tailStart).startMs >= totalMs - kMinTailCueMs
+               && groups.at(tailStart).startMs <= groups.at(tailStart - 1).endMs + kCueGapMs) {
+            --tailStart;
+        }
+        // Also pull in contiguous burst cues whose end spilled or hit totalMs
+        while (tailStart > 0 && groups.at(tailStart).startMs == groups.at(tailStart - 1).endMs + kCueGapMs
+               && groups.at(tailStart - 1).endMs >= totalMs - kMinTailCueMs) {
+            --tailStart;
+        }
+
+        qint64 minAllowed = 0;
+        if (tailStart > 0) {
+            minAllowed = groups.at(tailStart - 1).endMs + kCueGapMs;
+            if (totalMs - minAllowed < kMinTailCueMs) {
+                const qint64 desiredMin = (std::max)(qint64{0}, totalMs - kTailReserveMs);
+                if (groups.at(tailStart - 1).startMs + kMinTailCueMs <= desiredMin - kCueGapMs) {
+                    groups[tailStart - 1].endMs = (std::max)(groups.at(tailStart - 1).startMs + 1, desiredMin - kCueGapMs);
+                    minAllowed = groups.at(tailStart - 1).endMs + kCueGapMs;
+                } else {
+                    --tailStart;
+                    minAllowed = (tailStart > 0) ? (groups.at(tailStart - 1).endMs + kCueGapMs) : 0;
+                }
+            }
+        }
+
+        qint64 windowStart = std::clamp(
+            groups.at(tailStart).anchorMs,
+            minAllowed,
+            (std::max)(minAllowed, totalMs - kTailReserveMs));
+        if (windowStart >= totalMs) {
+            windowStart = (std::max)(minAllowed, totalMs - 1);
+        }
+        const qint64 availMs = (std::max)(qint64{1}, totalMs - windowStart);
+        const qsizetype maxFit = (std::max)(qsizetype{1}, static_cast<qsizetype>(availMs / kMinTailCueMs));
+
+        while (groups.size() - tailStart > maxFit && groups.size() - tailStart > 1) {
+            CueGroup removed = groups.takeLast();
+            CueGroup &prev = groups.last();
+            for (const QString &line : std::as_const(removed.lines)) {
+                if (prev.lines.size() >= kMaxLinesPerCue) {
+                    break;
+                }
+                prev.lines.append(line);
+            }
+        }
+
+        const qsizetype k = groups.size() - tailStart;
+        if (k == 1) {
+            groups[tailStart].startMs = windowStart;
+            groups[tailStart].endMs = totalMs;
+        } else {
+            const qint64 gap = (availMs >= k * (kMinTailCueMs + 50)) ? 50 : 0;
+            for (qsizetype j = 0; j < k; ++j) {
+                const qint64 s = windowStart + (availMs * j) / k;
+                const qint64 nextS = windowStart + (availMs * (j + 1)) / k;
+                const qint64 e = (j + 1 < k) ? (std::max)(s + 1, nextS - gap) : totalMs;
+                groups[tailStart + j].startMs = s;
+                groups[tailStart + j].endMs = e;
+            }
+        }
+    }
 
     QString result;
     QTextStream out(&result);
 
-    for (qsizetype i = 0; i < cues.size(); ++i) {
-        const SanitizedCue &cue = cues.at(i);
-        const double maxStart = hasPositiveDuration ? std::max(0.0, safeDuration - 0.5) : std::max(0.0, cue.recordingTimeSec);
-        const double startSec = std::clamp(cue.recordingTimeSec, 0.0, maxStart);
-
-        double endSec = startSec + 5.0;
-        if (i + 1 < cues.size()) {
-            const double nextSec = cues.at(i + 1).recordingTimeSec;
-            if (nextSec > startSec + 1.5) {
-                endSec = std::min(endSec, nextSec - 0.1);
-            }
-        }
-
-        if (hasPositiveDuration) {
-            endSec = std::min(endSec, safeDuration);
-            if (endSec <= startSec) {
-                endSec = std::min(safeDuration, startSec + 0.1);
-                if (endSec <= startSec) {
-                    endSec = startSec + 0.001;
-                }
-            }
-        } else {
-            endSec = std::max(endSec, startSec + 0.1);
-        }
-
+    for (qsizetype i = 0; i < groups.size(); ++i) {
+        const CueGroup &cue = groups.at(i);
         out << (i + 1) << '\n';
-        out << formatSrtTime(startSec) << " --> " << formatSrtTime(endSec) << '\n';
-        if (!cue.sender.isEmpty()) {
-            out << cue.sender << ": " << cue.text << "\n\n";
-        } else {
-            out << cue.text << "\n\n";
-        }
+        out << formatSrtTimeMs(cue.startMs) << " --> " << formatSrtTimeMs(cue.endMs) << '\n';
+        out << cue.lines.join(QLatin1Char('\n')) << "\n\n";
     }
 
     return result;

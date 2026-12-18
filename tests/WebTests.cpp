@@ -1,0 +1,646 @@
+#include <QtTest/QtTest>
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QNetworkCookie>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QtQml/QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <memory>
+
+#include "LibraryModel.h"
+#include "RecordingQueueModel.h"
+#include "TestHelpers.h"
+#include "WebSessionManager.h"
+
+Q_IMPORT_QML_PLUGIN(LibreConnectPlugin)
+
+class WebTests : public QObject
+{
+    Q_OBJECT
+
+public:
+    static void initMain() { LibreConnectTest::initMainCommon(); }
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+
+    void testBatchDownloadPlayButtonAndQueuePaths();
+    void testPortalUrlsDoNotOverwriteAdobeServerUrl();
+    void testRecordingZipCookies404FallbackAndErrorClassification();
+    void testRecordingQueueModelLifecycleAndSsoRetry();
+
+private:
+    LibreConnectTest::IsolatedTestEnv m_env;
+};
+
+void WebTests::initTestCase()
+{
+    m_env.init(QStringLiteral("LibreConnectWebTests"));
+}
+
+void WebTests::cleanupTestCase()
+{
+    m_env.cleanup();
+}
+
+void WebTests::testBatchDownloadPlayButtonAndQueuePaths()
+{
+    QTemporaryDir dlBase;
+    QVERIFY(dlBase.isValid());
+
+    RecordingQueueModel queue;
+    queue.setBaseDownloadsDir(dlBase.path());
+
+    QSignalSpy detectedSpy(&queue, &RecordingQueueModel::detectedRecordingUrl);
+    QVariantMap payload;
+    payload.insert(QStringLiteral("courseName"), QStringLiteral("Signal & Systems"));
+    payload.insert(QStringLiteral("portalOrigin"), QStringLiteral("https://sess.shirazu.ac.ir"));
+    payload.insert(QStringLiteral("sessions"), QVariantList{
+        QVariantMap{
+            {QStringLiteral("rowNumber"), QStringLiteral("1")},
+            {QStringLiteral("date"), QStringLiteral("1405-09-20")},
+            {QStringLiteral("time"), QStringLiteral("10:00")},
+            {QStringLiteral("title"), QStringLiteral("Session 1")},
+            {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")}
+        }
+    });
+    queue.loadDetectedSessions(payload);
+    QCOMPARE(queue.rowCount(), 1);
+    QCOMPARE(detectedSpy.count(), 1);
+    QCOMPARE(detectedSpy.at(0).at(0).toString(), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/"));
+
+    const QString targetPath = queue.data(queue.index(0), RecordingQueueModel::FilePathRole).toString();
+    QVERIFY(!targetPath.isEmpty());
+    QCOMPARE(targetPath, QDir::cleanPath(targetPath));
+
+    // Create a valid >1024-byte ZIP artifact on disk so the row transitions to "exists" and shows "پخش"
+    QDir().mkpath(QFileInfo(targetPath).absolutePath());
+    {
+        QFile zipFile(targetPath);
+        QVERIFY(zipFile.open(QIODevice::WriteOnly));
+        const QByteArray dummyZip = QByteArrayLiteral("PK\x03\x04") + QByteArray(4096, 'Z');
+        QCOMPARE(zipFile.write(dummyZip), dummyZip.size());
+    }
+    queue.loadDetectedSessions(payload);
+    QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::ExistsOnDiskRole).toBool(), true);
+    QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::StatusRole).toString(), QStringLiteral("exists"));
+
+    LibraryModel library;
+    library.setDownloadsDir(dlBase.path());
+    library.refresh();
+    QCOMPARE(library.totalCount(), 1);
+    QCOMPARE(library.data(library.index(0), LibraryModel::FilePathRole).toString(), targetPath);
+
+    // Load BatchDownloadDialog inside a Loader matching Main.qml and trigger the real "پخش" button click
+    QQmlEngine qmlEngine;
+    qmlEngine.rootContext()->setContextProperty(QStringLiteral("testQueueModel"), &queue);
+
+    const QByteArray qmlSrc = QByteArrayLiteral(
+        "import QtQuick\n"
+        "import LibreConnect\n"
+        "Item {\n"
+        "    id: host\n"
+        "    width: 900\n"
+        "    height: 760\n"
+        "    property bool showBatchDownload: true\n"
+        "    property int currentTab: 1\n"
+        "    property bool libraryRefreshed: false\n"
+        "    property string openedZipPath: \"\"\n"
+        "    Loader {\n"
+        "        id: batchDownloadLoader\n"
+        "        anchors.fill: parent\n"
+        "        active: host.showBatchDownload\n"
+        "        sourceComponent: Component {\n"
+        "            BatchDownloadDialog {\n"
+        "                queueModel: testQueueModel\n"
+        "                onPlayDownloadedZipRequested: (filePath) => {\n"
+        "                    host.showBatchDownload = false\n"
+        "                    host.libraryRefreshed = true\n"
+        "                    host.currentTab = 0\n"
+        "                    host.openedZipPath = filePath\n"
+        "                }\n"
+        "                onClosed: host.showBatchDownload = false\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    );
+
+    QQmlComponent comp(&qmlEngine);
+    comp.setData(qmlSrc, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestBatchHarness.qml")));
+    QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+
+    std::unique_ptr<QObject> rootObj(comp.create());
+    QVERIFY(rootObj != nullptr);
+    QCoreApplication::processEvents();
+
+    QQuickItem *listView = nullptr;
+    const QList<QQuickItem *> allItems = rootObj->findChildren<QQuickItem *>();
+    for (QQuickItem *item : allItems) {
+        if (QString::fromLatin1(item->metaObject()->className()).contains(QLatin1String("QQuickListView"))) {
+            listView = item;
+            break;
+        }
+    }
+    QVERIFY(listView != nullptr);
+    listView->setSize(QSizeF(720.0, 400.0));
+    QVERIFY(QMetaObject::invokeMethod(listView, "forceLayout"));
+    QCoreApplication::processEvents();
+
+    // Walk QQuickItem visual hierarchy (ListView delegates have visual parentItem, not QObject parent)
+    QQuickItem *playBtn = nullptr;
+    QList<QQuickItem *> stack{qobject_cast<QQuickItem *>(rootObj.get())};
+    while (!stack.isEmpty() && !playBtn) {
+        QQuickItem *cur = stack.takeLast();
+        if (!cur) {
+            continue;
+        }
+        if (cur->property("text").toString() == QStringLiteral("پخش")) {
+            playBtn = cur;
+            break;
+        }
+        const QList<QQuickItem *> children = cur->childItems();
+        for (QQuickItem *ch : children) {
+            stack.append(ch);
+        }
+    }
+    QVERIFY(playBtn != nullptr);
+    QCOMPARE(playBtn->property("visible").toBool(), true);
+    QVERIFY(QMetaObject::invokeMethod(playBtn, "clicked"));
+    QTRY_VERIFY_WITH_TIMEOUT(!rootObj->property("showBatchDownload").toBool(), 2000);
+
+    QCOMPARE(rootObj->property("showBatchDownload").toBool(), false);
+    QCOMPARE(rootObj->property("currentTab").toInt(), 0);
+    QCOMPARE(rootObj->property("libraryRefreshed").toBool(), true);
+    QCOMPARE(rootObj->property("openedZipPath").toString(), targetPath);
+}
+
+void WebTests::testPortalUrlsDoNotOverwriteAdobeServerUrl()
+{
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://sess.shirazu.ac.ir/sess/")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("sess2.shirazu.ac.ir")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://lms.ut.ac.ir/course/view.php?id=1")));
+    QVERIFY(WebSessionManager::isGenericPortalHost(QStringLiteral("https://golestan.iau.ac.ir")));
+    QVERIFY(!WebSessionManager::isGenericPortalHost(QStringLiteral("https://vc2.shirazu.ac.ir")));
+    QVERIFY(!WebSessionManager::isGenericPortalHost(QStringLiteral("https://session.vc2.shirazu.ac.ir")));
+
+    // 1) Startup self-healing: polluted web/serverBaseUrl=https://sess.shirazu.ac.ir reverts to vc2
+    {
+        QSettings seed;
+        seed.setValue(QStringLiteral("web/serverBaseUrl"), QStringLiteral("https://sess.shirazu.ac.ir"));
+        seed.sync();
+    }
+    WebSessionManager session;
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 2) Selecting SESS profile in serverProfiles must not overwrite remembered Adobe Connect server URL
+    int sessIdx = -1;
+    const QVariantList profiles = session.serverProfiles();
+    for (int i = 0; i < profiles.size(); ++i) {
+        if (profiles.at(i).toMap().value(QStringLiteral("url")).toString().contains(QLatin1String("sess."))) {
+            sessIdx = i;
+            break;
+        }
+    }
+    QVERIFY(sessIdx >= 0);
+    QVERIFY(!session.selectServerProfile(sessIdx));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 3) Visiting portal hosts or unconfirmed bare hosts never overwrites serverBaseUrl
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://sess.shirazu.ac.ir/sess/Script/main.aspx")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://sess.shirazu.ac.ir/system/login")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://lms.example.edu/common/meetinghtml/index.html")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://golestan.example.edu/_a7/p123/source/slides.pdf")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://vc9.unconfirmed.edu/")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+
+    // 4) Genuine Adobe Connect endpoints update serverBaseUrl and confirm the host
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://classes.uni.edu/system/login")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+    QVERIFY(session.isConfirmedAdobeHost(QStringLiteral("classes.uni.edu")));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("http://webinar2.uni.edu/common/meetinghtml/index.html")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar2.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://webinar3.uni.edu/_a7/pkd3fgpo4p79/source/Elec1.pdf")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar3.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://webinar4.uni.edu/api/xml?action=common-info")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar4.uni.edu"));
+
+    session.noteVisitedUrl(QUrl(QStringLiteral("connectpro://webinar5.uni.edu/r12345/?session=breezxyz")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://webinar5.uni.edu"));
+
+    // Bare revisit on an already confirmed Adobe host updates serverBaseUrl again
+    session.noteVisitedUrl(QUrl(QStringLiteral("https://classes.uni.edu/")));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+
+    // Portal navigation still cannot overwrite the confirmed Adobe host
+    session.resolveAndPrepareUrl(QStringLiteral("https://sess.shirazu.ac.ir/sess/Service/VirtualClassRequest.aspx"));
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://classes.uni.edu"));
+
+    // 5) Scanning a SESS page with Adobe Connect recording links confirms the recording host
+    session.recordingQueue()->loadDetectedSessions(QVariantMap{
+        {QStringLiteral("courseName"), QStringLiteral("TestCourse")},
+        {QStringLiteral("portalOrigin"), QStringLiteral("https://sess.shirazu.ac.ir")},
+        {QStringLiteral("sessions"), QVariantList{
+            QVariantMap{
+                {QStringLiteral("title"), QStringLiteral("Lecture 1")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")}
+            }
+        }}
+    });
+    QCOMPARE(session.serverBaseUrl(), QStringLiteral("https://vc2.shirazu.ac.ir"));
+    QVERIFY(session.isConfirmedAdobeHost(QStringLiteral("vc2.shirazu.ac.ir")));
+    QVERIFY(!session.isConfirmedAdobeHost(QStringLiteral("sess.shirazu.ac.ir")));
+}
+
+void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    WebSessionManager session;
+    session.setDownloadsDir(dlDir.path());
+
+    // Inject HttpOnly + Secure BREEZESESSION cookie for 127.0.0.1
+    QNetworkCookie breeze(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("sbu_sess_tok_99"));
+    breeze.setDomain(QStringLiteral("127.0.0.1"));
+    breeze.setPath(QStringLiteral("/"));
+    breeze.setHttpOnly(true);
+    breeze.setSecure(true);
+    session.injectCookieForTest(breeze);
+
+    enum class ServerMode {
+        Fallback404ThenZip,
+        Always404,
+        Forbidden403,
+        LoginHtml,
+        LargeSsoLoginHtml,
+        UnsupportedHtmlWithHex404
+    };
+    ServerMode mode = ServerMode::Fallback404ThenZip;
+    QStringList seenRequests;
+
+    QTcpServer srv;
+    QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, &mode, &seenRequests]() {
+        while (srv.hasPendingConnections()) {
+            QTcpSocket *sock = srv.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &mode, &seenRequests]() {
+                const QByteArray raw = sock->readAll();
+                const QString reqText = QString::fromUtf8(raw);
+                seenRequests.append(reqText);
+                const QString firstLine = reqText.section(QLatin1Char('\n'), 0, 0).trimmed();
+
+                auto sendResp = [sock](const QByteArray &statusLine, const QByteArray &contentType, const QByteArray &body) {
+                    const QByteArray hdr =
+                        "HTTP/1.1 " + statusLine + "\r\n"
+                        "Content-Type: " + contentType + "\r\n"
+                        "Content-Length: " + QByteArray::number(body.size()) + "\r\n"
+                        "Connection: close\r\n\r\n";
+                    sock->write(hdr + body);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                };
+
+                if (mode == ServerMode::Fallback404ThenZip) {
+                    if (firstLine.contains(QStringLiteral("?download=zip"))) {
+                        sendResp("404 Not Found", "text/html; charset=utf-8", "<html><title>404 Not Found</title><body>Not Found</body></html>");
+                    } else {
+                        const QByteArray zipBody = QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'A');
+                        sendResp("200 OK", "application/zip", zipBody);
+                    }
+                } else if (mode == ServerMode::Always404) {
+                    sendResp("404 Not Found", "text/html; charset=utf-8", "<html><title>404 Not Found</title><body>Not Found</body></html>");
+                } else if (mode == ServerMode::Forbidden403) {
+                    sendResp("403 Forbidden", "text/html; charset=utf-8", "<html><title>403 Forbidden</title><body>Access Denied</body></html>");
+                } else if (mode == ServerMode::LoginHtml) {
+                    sendResp("200 OK", "text/html; charset=utf-8",
+                             "<html><head><title>Adobe Connect Login</title></head><body><form action=\"/system/login\"><input type=\"password\"></form></body></html>");
+                } else if (mode == ServerMode::LargeSsoLoginHtml) {
+                    const QByteArray largeHead(24000, ' ');
+                    sendResp("200 OK", "text/html; charset=utf-8",
+                             "<html><head><style>body{color:#404040}</style>" + largeHead
+                             + "</head><body><form action=\"/auth/realms/sbu/login\"><input type=\"password\"></form></body></html>");
+                } else {
+                    sendResp("200 OK", "text/html; charset=utf-8",
+                             "<html><head><title>University Portal</title><style>.box{color:#404040;width:404px}</style></head><body><div>Welcome to portal</div></body></html>");
+                }
+            });
+        }
+    });
+
+    const QString baseRecUrl = QStringLiteral("http://127.0.0.1:%1/ac/p1234567/").arg(srv.serverPort());
+
+    // 1) Cookie attachment + 404 fallback from ?download=zip to direct /output/p1234567.zip
+    {
+        QSignalSpy doneSpy(&session, &WebSessionManager::zipDownloadCompleted);
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Session 1"));
+        QVERIFY(doneSpy.wait(4000));
+        QCOMPARE(doneSpy.count(), 1);
+        QVERIFY(session.lastError().isEmpty());
+        QVERIFY(seenRequests.size() >= 2);
+        QVERIFY(seenRequests.at(0).contains(QStringLiteral("BREEZESESSION=sbu_sess_tok_99")));
+        QVERIFY(seenRequests.at(0).contains(QStringLiteral("/ac/p1234567/output/p1234567.zip?download=zip")));
+        QVERIFY(seenRequests.at(1).contains(QStringLiteral("/ac/p1234567/output/p1234567.zip HTTP")));
+    }
+
+    // 2) Always 404 -> actionable 404 Persian error
+    mode = ServerMode::Always404;
+    {
+        QSignalSpy errSpy(&session, &WebSessionManager::lastErrorChanged);
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Missing"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(errSpy.count() >= 1);
+        QVERIFY(session.lastError().contains(QStringLiteral("۴۰۴")));
+        QVERIFY(session.lastError().contains(QStringLiteral("p1234567")));
+    }
+
+    // 3) 403 Forbidden -> actionable 403 Persian error
+    mode = ServerMode::Forbidden403;
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Forbidden"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(session.lastError().contains(QStringLiteral("۴۰۳")));
+    }
+
+    // 4) Login page HTML -> actionable session/login Persian error
+    mode = ServerMode::LoginHtml;
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Login"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
+    }
+
+    // 4b) Large >16KB SSO login page with #404040 in CSS -> still classified as login/session-expired, NOT 404
+    mode = ServerMode::LargeSsoLoginHtml;
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Large SSO"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
+        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
+    }
+
+    // 5) Unsupported non-Adobe HTML page containing #404040 / 404px -> NOT misclassified as 404
+    mode = ServerMode::UnsupportedHtmlWithHex404;
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Unsupported"));
+        QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
+        QVERIFY(session.lastError().contains(QStringLiteral("غیرپشتیبانی")) || session.lastError().contains(QStringLiteral("غیرادوبی")));
+        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
+    }
+
+    // 6) LMS wrapper URL rejected immediately with clear message
+    {
+        session.clearLastError();
+        session.downloadRecordingZip(QStringLiteral("https://lms.sbu.ac.ir/mod/adobeconnect/view.php?id=99"),
+                                     QStringLiteral("Moodle Link"));
+        QVERIFY(!session.downloading());
+        QVERIFY(session.lastError().contains(QStringLiteral("LMS")) || session.lastError().contains(QStringLiteral("مودل")));
+    }
+
+    // 7) RecordingQueueModel: non-Shiraz portal does NOT trigger Shiraz SESS SSO, uses 404 fallback, and classifies errors
+    {
+        RecordingQueueModel queue;
+        queue.setBaseDownloadsDir(dlDir.path());
+        QList<QVariantList> requestedDownloads;
+        QObject::connect(&queue, &RecordingQueueModel::browserDownloadRequested,
+                         &queue, [&requestedDownloads](const QString &dlUrl, const QString &recUrl, const QString &portal, bool runSso) {
+            requestedDownloads.append(QVariantList{dlUrl, recUrl, portal, runSso});
+        });
+
+        queue.loadDetectedSessions(QVariantMap{
+            {QStringLiteral("courseName"), QStringLiteral("SBU Physics")},
+            {QStringLiteral("portalOrigin"), QStringLiteral("https://lms.sbu.ac.ir")},
+            {QStringLiteral("sessions"), QVariantList{
+                QVariantMap{
+                    {QStringLiteral("title"), QStringLiteral("Lecture 1")},
+                    {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654321/")}
+                },
+                QVariantMap{
+                    {QStringLiteral("title"), QStringLiteral("Lecture 2")},
+                    {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654322/")}
+                },
+                QVariantMap{
+                    {QStringLiteral("title"), QStringLiteral("Lecture 3")},
+                    {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654323/")}
+                },
+                QVariantMap{
+                    {QStringLiteral("title"), QStringLiteral("Lecture 4")},
+                    {QStringLiteral("url"), QStringLiteral("https://vc.sbu.ac.ir/p7654324/")}
+                }
+            }}
+        });
+        QCOMPARE(queue.rowCount(), 4);
+        queue.startSelectedDownloads();
+
+        // Item 0: primary ?download=zip gets 404 -> fallback to direct .zip -> second 404 -> clear 404 error
+        QCOMPARE(requestedDownloads.size(), 1);
+        QCOMPARE(requestedDownloads.at(0).at(0).toString(),
+                 QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip?download=zip"));
+        QCOMPARE(requestedDownloads.at(0).at(3).toBool(), false);
+
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("HTTP error 404 Not Found"), false,
+                                                  QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip?download=zip"),
+                                                  QString());
+        QTRY_COMPARE_WITH_TIMEOUT(requestedDownloads.size(), 2, 2000);
+        QCOMPARE(requestedDownloads.at(1).at(0).toString(),
+                 QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip"));
+        QCOMPARE(requestedDownloads.at(1).at(3).toBool(), false);
+
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("404 Not Found"), true,
+                                                  QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip"),
+                                                  QStringLiteral("Not Found"));
+        QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+        QVERIFY(queue.data(queue.index(0), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("۴۰۴")));
+
+        // Item 1 started automatically: simulate 403 Forbidden -> immediate clear 403 error
+        QCOMPARE(requestedDownloads.size(), 3);
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("403 Forbidden"), true,
+                                                  QStringLiteral("https://vc.sbu.ac.ir/p7654322/output/p7654322.zip?download=zip"),
+                                                  QStringLiteral("Access Denied"));
+        QCOMPARE(queue.data(queue.index(1), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+        QVERIFY(queue.data(queue.index(1), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("۴۰۳")));
+
+        // Item 2 started automatically: simulate login redirect -> immediate clear login error
+        QCOMPARE(requestedDownloads.size(), 4);
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("Adobe Connect Login"), true,
+                                                  QStringLiteral("https://vc.sbu.ac.ir/system/login"),
+                                                  QStringLiteral("Login Password"));
+        QCOMPARE(queue.data(queue.index(2), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+        QVERIFY(queue.data(queue.index(2), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
+
+        // Item 3 started automatically: Persian SSO page with password input marker -> immediate clear login error
+        QCOMPARE(requestedDownloads.size(), 5);
+        queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("احراز هویت مرکزی"), true,
+                                                  QStringLiteral("https://sso.sbu.ac.ir/login"),
+                                                  QStringLiteral("نام کاربری رمز عبور [LC_PWD_INPUT]"));
+        QCOMPARE(queue.data(queue.index(3), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+        QVERIFY(queue.data(queue.index(3), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
+    }
+}
+
+void WebTests::testRecordingQueueModelLifecycleAndSsoRetry()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    RecordingQueueModel queue;
+    queue.setBaseDownloadsDir(dlDir.path());
+
+    // Empty payload is ignored
+    queue.loadDetectedSessions(QVariantMap{{QStringLiteral("sessions"), QVariantList{}}});
+    QCOMPARE(queue.totalCount(), 0);
+
+    // Pre-create one existing valid ZIP on disk for item 2
+    const QString existingFolder = QDir(dlDir.path()).filePath(QStringLiteral("Linear Algebra"));
+    QVERIFY(QDir().mkpath(existingFolder));
+    const QString existingZip = QDir(existingFolder).filePath(QStringLiteral("1405-09-02_Existing Lecture.zip"));
+    {
+        QFile f(existingZip);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'X'));
+    }
+
+    const QVariantMap payload{
+        {QStringLiteral("courseName"), QStringLiteral("Linear Algebra")},
+        {QStringLiteral("teacherName"), QStringLiteral("Dr. Rahimi")},
+        {QStringLiteral("semester"), QStringLiteral("1405-1")},
+        {QStringLiteral("portalOrigin"), QStringLiteral("https://sess.shirazu.ac.ir")},
+        {QStringLiteral("sessions"), QVariantList{
+            QVariantMap{
+                {QStringLiteral("date"), QStringLiteral("1405-09-01")},
+                {QStringLiteral("title"), QStringLiteral("Intro")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p1111111/")}
+            },
+            // Duplicate slug must be deduplicated
+            QVariantMap{
+                {QStringLiteral("date"), QStringLiteral("1405-09-01")},
+                {QStringLiteral("title"), QStringLiteral("Intro Duplicate")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p1111111/")}
+            },
+            QVariantMap{
+                {QStringLiteral("date"), QStringLiteral("1405-09-02")},
+                {QStringLiteral("title"), QStringLiteral("Existing Lecture")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/p2222222/")}
+            },
+            QVariantMap{
+                {QStringLiteral("date"), QStringLiteral("1405-09-03")},
+                {QStringLiteral("title"), QStringLiteral("")},
+                {QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir/ac/p3333333/")}
+            }
+        }}
+    };
+
+    queue.loadDetectedSessions(payload);
+    QCOMPARE(queue.totalCount(), 3);
+    QCOMPARE(queue.courseName(), QStringLiteral("Linear Algebra"));
+    QCOMPARE(queue.teacherName(), QStringLiteral("Dr. Rahimi"));
+    QCOMPARE(queue.semester(), QStringLiteral("1405-1"));
+    QCOMPARE(queue.data(queue.index(1), RecordingQueueModel::StatusRole).toString(), QStringLiteral("exists"));
+    QCOMPARE(queue.data(queue.index(1), RecordingQueueModel::SelectedRole).toBool(), false);
+    QCOMPARE(queue.selectedCount(), 2);
+
+    // Selection controls
+    queue.selectNone();
+    QCOMPARE(queue.selectedCount(), 0);
+    queue.selectAll();
+    QCOMPARE(queue.selectedCount(), 3);
+    queue.selectNotDownloaded();
+    QCOMPARE(queue.selectedCount(), 2);
+    queue.toggleSelected(0);
+    QCOMPARE(queue.selectedCount(), 1);
+    queue.toggleSelected(0);
+    QCOMPARE(queue.selectedCount(), 2);
+
+    QList<QVariantList> requested;
+    QObject::connect(&queue, &RecordingQueueModel::browserDownloadRequested,
+                     &queue, [&requested](const QString &dlUrl, const QString &recUrl, const QString &portal, bool runSso) {
+        requested.append(QVariantList{dlUrl, recUrl, portal, runSso});
+    });
+    QSignalSpy cancelSpy(&queue, &RecordingQueueModel::browserTransferCancelled);
+
+    queue.startSelectedDownloads();
+    QVERIFY(queue.running());
+    QCOMPARE(queue.completedCount(), 0);
+    QCOMPARE(queue.overallProgress(), 0.0);
+    QCOMPARE(requested.size(), 1);
+    QCOMPARE(requested.at(0).at(3).toBool(), false);
+
+    // Selection/clear/load must be no-ops while queue is running
+    queue.selectNone();
+    QCOMPARE(queue.selectedCount(), 2);
+    queue.clearSessions();
+    QCOMPARE(queue.totalCount(), 3);
+
+    // Item 0: Shiraz SESS HTML login failure triggers exactly ONE SSO retry (runSsoFirst=true)
+    queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("Login required"), true,
+                                              QStringLiteral("https://vc2.shirazu.ac.ir/system/login"),
+                                              QStringLiteral("Adobe Connect Login"));
+    QTRY_COMPARE_WITH_TIMEOUT(requested.size(), 2, 2000);
+    QCOMPARE(requested.at(1).at(3).toBool(), true);
+
+    // Second HTML login failure on Item 0 must NOT loop SSO again -> transitions to error and starts Item 2
+    queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("Login required"), true,
+                                              QStringLiteral("https://vc2.shirazu.ac.ir/system/login"),
+                                              QStringLiteral("Adobe Connect Login"));
+    QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
+    QCOMPARE(queue.failedCount(), 1);
+    QCOMPARE(requested.size(), 3);
+
+    // Item 2 (subpath /ac/p3333333/): 404 progresses across candidates
+    queue.notifyBrowserDownloadFailedDetailed(QStringLiteral("404 Not Found"), false,
+                                              QStringLiteral("https://vc2.shirazu.ac.ir/ac/p3333333/output/p3333333.zip?download=zip"),
+                                              QString());
+    QTRY_COMPARE_WITH_TIMEOUT(requested.size(), 4, 2000);
+    QCOMPARE(requested.at(3).at(0).toString(),
+             QStringLiteral("https://vc2.shirazu.ac.ir/ac/p3333333/output/p3333333.zip"));
+
+    // Cancel while Item 2 is downloading
+    queue.cancelAllDownloads();
+    QVERIFY(!queue.running());
+    QCOMPARE(cancelSpy.count(), 1);
+    QCOMPARE(queue.data(queue.index(2), RecordingQueueModel::StatusRole).toString(), QStringLiteral("cancelled"));
+
+    // Retry failed re-queues ONLY Item 0 (status == "error")
+    requested.clear();
+    queue.retryFailed();
+    QVERIFY(queue.running());
+    QCOMPARE(requested.size(), 1);
+    QCOMPARE(requested.at(0).at(1).toString(), QStringLiteral("https://vc2.shirazu.ac.ir/p1111111/"));
+
+    queue.cancelAllDownloads();
+    QVERIFY(!queue.running());
+
+    // Clear sessions when idle
+    queue.clearSessions();
+    QCOMPARE(queue.totalCount(), 0);
+    QVERIFY(queue.courseName().isEmpty());
+    QVERIFY(queue.targetFolder().isEmpty());
+}
+
+QTEST_MAIN(WebTests)
+#include "WebTests.moc"

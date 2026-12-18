@@ -85,8 +85,8 @@ Rectangle {
         }
 
         Rectangle {
-            width: 44
-            height: 24
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 24
             radius: 12
             LayoutMirroring.enabled: false
             LayoutMirroring.childrenInherit: false
