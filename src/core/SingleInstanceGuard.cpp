@@ -65,7 +65,7 @@ QString SingleInstanceGuard::buildPerUserServerName()
 bool SingleInstanceGuard::tryActivateExisting(const QString &payloadArg)
 {
     QLocalSocket probe;
-    probe.connectToServer(m_serverName, QIODevice::WriteOnly);
+    probe.connectToServer(m_serverName, QIODevice::ReadWrite);
     if (probe.waitForConnected(kConnectTimeoutMs)) {
         const QString trimmed = payloadArg.trimmed();
         QString normalizedPayload = trimmed;
@@ -87,15 +87,22 @@ bool SingleInstanceGuard::tryActivateExisting(const QString &payloadArg)
 
         probe.write(frame);
         probe.flush();
-        probe.waitForBytesWritten(kWriteTimeoutMs);
-        probe.disconnectFromServer();
+        while (probe.bytesToWrite() > 0 && probe.waitForBytesWritten(kWriteTimeoutMs)) {
+        }
+        probe.waitForDisconnected(kWriteTimeoutMs);
+        if (probe.state() != QLocalSocket::UnconnectedState) {
+            probe.disconnectFromServer();
+        }
         return true;
     }
 
     // No live primary instance responded — clear any stale Unix socket file left by a prior crash
     QLocalServer::removeServer(m_serverName);
     m_server.setSocketOptions(QLocalServer::UserAccessOption);
-    m_server.listen(m_serverName);
+    if (!m_server.listen(m_serverName)) {
+        m_server.setSocketOptions(QLocalServer::NoOptions);
+        m_server.listen(m_serverName);
+    }
     return false;
 }
 
@@ -132,7 +139,7 @@ void SingleInstanceGuard::handleNewConnection()
             }
         };
 
-        connect(client, &QLocalSocket::readyRead, client, [clientPtr, buffer, finalize]() {
+        auto readAvailable = [clientPtr, buffer, finalize]() {
             if (!clientPtr) {
                 return;
             }
@@ -145,11 +152,19 @@ void SingleInstanceGuard::handleNewConnection()
             if (buffer->contains('\n') || buffer->size() >= kMaxPayloadBytes) {
                 finalize();
             }
-        });
+        };
 
+        connect(client, &QLocalSocket::readyRead, client, readAvailable);
         connect(client, &QLocalSocket::disconnected, client, [finalize]() {
             finalize();
         });
+
+        if (client->bytesAvailable() > 0) {
+            readAvailable();
+        }
+        if (!(*processed) && client->state() == QLocalSocket::UnconnectedState) {
+            finalize();
+        }
     }
 }
 

@@ -886,9 +886,20 @@ void CoreTests::testSingleInstanceGuard()
     QSignalSpy recoveredRaiseSpy(&recovered, &SingleInstanceGuard::raiseWindowRequested);
     QVERIFY(!recovered.tryActivateExisting(QString()));
 
-    SingleInstanceGuard clientAfterRecovery(nullptr, staleSocketPath);
-    QVERIFY(clientAfterRecovery.tryActivateExisting(QString()));
-    QTRY_COMPARE_WITH_TIMEOUT(recoveredRaiseSpy.count(), 1, 2000);
+    std::atomic<bool> recoveredActivated{false};
+    std::unique_ptr<QThread> recoveryWorker(QThread::create([&staleSocketPath, &recoveredActivated]() {
+        SingleInstanceGuard clientAfterRecovery(nullptr, staleSocketPath);
+        recoveredActivated.store(clientAfterRecovery.tryActivateExisting(QString()));
+    }));
+    auto recoveryJoin = qScopeGuard([&recoveryWorker]() {
+        if (recoveryWorker && recoveryWorker->isRunning()) {
+            recoveryWorker->wait(3000);
+        }
+    });
+    recoveryWorker->start();
+    QTRY_COMPARE_WITH_TIMEOUT(recoveredRaiseSpy.count(), 1, 3000);
+    QVERIFY(recoveryWorker->wait(3000));
+    QVERIFY(recoveredActivated.load());
 #endif
 }
 
