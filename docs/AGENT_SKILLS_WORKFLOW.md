@@ -19,8 +19,8 @@ This machine has both `mattpocock/skills` and the `obra/superpowers` plugin inst
 | `cpp-pro` | Installed | Writing, optimizing, or refactoring C++20 | `src/core/`, `src/player/`, `src/live/`, `src/export/`, `src/web/`, `tests/` |
 | `qt-qml` | Installed | Creating, editing, or debugging any QML UI | `qml/*.qml` (RTL/BiDi, bindings, `Loader` safety, `qsTr()`, popup clamping) |
 | `qt-cmake-project` | Installed | Editing build, QML modules, resources, packaging | `CMakeLists.txt`, `packaging/`, CPack (`DEB`/`RPM`/Windows) |
-| `qt-cpp-review` | Recommended (`TheQtCompanyRnD/agent-skills`) | Deep Qt C++ review (ownership, threading, lifetimes) | Run before committing medium/large C++ changes (fallback: `code-review` + `cpp-pro`) |
-| `qt-qml-review` | Recommended (`TheQtCompanyRnD/agent-skills`) | Deterministic QML linting (48+ rules) & review | Run before committing QML UI changes (fallback: `code-review` + `qt-qml`) |
+| `qt-cpp-review` | Installed | Deep Qt C++ review (ownership, threading, lifetimes) | Run before committing medium/large C++ changes (fallback: `code-review` + `cpp-pro`) |
+| `qt-qml-review` | Installed | Deterministic QML linting (48+ rules) & review | Run before committing QML UI changes (fallback: `code-review` + `qt-qml`) |
 | `persian-writing` | Installed | Writing or editing any Persian text | QML `qsTr(...)` strings, Persian errors, Telegram/release copy |
 | `humanizer` | Installed | Polishing user-facing prose | `README.md`, release notes, GitHub issue replies, docs |
 
@@ -51,7 +51,6 @@ This machine has both `mattpocock/skills` and the `obra/superpowers` plugin inst
 | `code-review` | Pre-commit self-review for C++ lifetimes, thread safety, Qt 6.4 vs Windows MSVC 6.8 parity, and RTL UI. |
 | `verify-and-stop` | **Mandatory** before claiming completion: run build + `QT_QPA_PLATFORM=offscreen ctest` and report fresh output. |
 | `git-guardrails-claude-code` | Any git branch, staging, commit, or push work (blocks destructive operations). |
-| `resolving-merge-conflicts` | Rebasing or resolving merge conflicts cleanly. |
 | `handoff` / `claude-handoff` | Clean state handoff when pausing mid-task or switching sessions. |
 
 ## 3. Recommended End-to-End Playbooks
