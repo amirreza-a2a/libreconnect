@@ -196,7 +196,22 @@ jobs:
           ctest --test-dir build --output-on-failure --parallel -V
           if ($LASTEXITCODE -ne 0) {
             $ctestRc = $LASTEXITCODE
-            Write-Host "ctest failed with exit code $ctestRc; rerunning failed CTest suites with verbose output..."
-            ctest --test-dir build --rerun-failed --output-on-failure -V
+            Write-Host "ctest failed with exit code $ctestRc; capturing QTest file logs for failed suites..."
+            $failedFile = "build/Testing/Temporary/LastTestsFailed.log"
+            $suites = @()
+            if (Test-Path $failedFile) {
+              $suites = Get-Content $failedFile | ForEach-Object { ($_ -split ':')[1] } | Where-Object { $_ }
+            }
+            if (-not $suites) { $suites = @("CoreTests", "PlayerTests", "LiveTests", "ExportTests", "WebTests", "QmlSmokeTests") }
+            foreach ($suite in $suites) {
+              $exe = Join-Path "build" "$suite.exe"
+              $log = Join-Path "build" "qtest-$suite.log"
+              if (Test-Path $exe) {
+                Write-Host "=== Running $suite.exe -o $log,txt -v1 ==="
+                & $exe -o "$log,txt" -v1
+                Write-Host ("{0} exit code: {1} (0x{2:X8})" -f $suite, $LASTEXITCODE, ([uint32]$LASTEXITCODE))
+                if (Test-Path $log) { Get-Content $log }
+              }
+            }
             throw "ctest failed with exit code $ctestRc"
           }

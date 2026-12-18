@@ -12,6 +12,9 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
+#include <atomic>
+#include <memory>
 #include <QUrl>
 #include <QUuid>
 #include <QVariantList>
@@ -825,12 +828,28 @@ void CoreTests::testSingleInstanceGuard()
     QSignalSpy zipSpy(&primary, &SingleInstanceGuard::externalZipReceived);
     QSignalSpy raiseSpy(&primary, &SingleInstanceGuard::raiseWindowRequested);
 
+    auto forwardFromWorker = [&](const QString &payloadArg, QSignalSpy &spy) {
+        std::atomic<bool> activated{false};
+        std::unique_ptr<QThread> worker(QThread::create([&serverName, payloadArg, &activated]() {
+            SingleInstanceGuard secondary(nullptr, serverName);
+            activated.store(secondary.tryActivateExisting(payloadArg));
+        }));
+        auto joinGuard = qScopeGuard([&worker]() {
+            if (worker && worker->isRunning()) {
+                worker->wait(3000);
+            }
+        });
+        worker->start();
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 3000);
+        QVERIFY(worker->wait(3000));
+        QVERIFY(activated.load());
+    };
+
     // 2) Secondary forwarding: connectpro:// deep link -> externalUrlReceived
     {
-        SingleInstanceGuard secondary(nullptr, serverName);
         const QString deepUrl = QStringLiteral("connectpro://vc2.shirazu.ac.ir/r123?session=tok123456");
-        QVERIFY(secondary.tryActivateExisting(deepUrl));
-        QTRY_COMPARE_WITH_TIMEOUT(urlSpy.count(), 1, 2000);
+        forwardFromWorker(deepUrl, urlSpy);
+        QVERIFY(!QTest::currentTestFailed());
         QCOMPARE(urlSpy.at(0).at(0).toString(), deepUrl);
     }
 
@@ -842,17 +861,15 @@ void CoreTests::testSingleInstanceGuard()
         f.write("PK\x03\x04");
     }
     {
-        SingleInstanceGuard secondary(nullptr, serverName);
-        QVERIFY(secondary.tryActivateExisting(zipPath));
-        QTRY_COMPARE_WITH_TIMEOUT(zipSpy.count(), 1, 2000);
+        forwardFromWorker(zipPath, zipSpy);
+        QVERIFY(!QTest::currentTestFailed());
         QCOMPARE(zipSpy.at(0).at(0).toString(), QFileInfo(zipPath).absoluteFilePath());
     }
 
     // 4) Secondary forwarding: empty argument -> raiseWindowRequested
     {
-        SingleInstanceGuard secondary(nullptr, serverName);
-        QVERIFY(secondary.tryActivateExisting(QStringLiteral("   ")));
-        QTRY_COMPARE_WITH_TIMEOUT(raiseSpy.count(), 1, 2000);
+        forwardFromWorker(QStringLiteral("   "), raiseSpy);
+        QVERIFY(!QTest::currentTestFailed());
     }
 
 #ifndef Q_OS_WIN
