@@ -259,7 +259,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config dpkg-dev fakeroot \
-            qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
             libmpv-dev libgl1-mesa-dev
 
       - name: Configure, Build & Package DEB
@@ -308,7 +308,7 @@ jobs:
             https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-41.noarch.rpm
           dnf -y install \
             gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build \
-            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist qt6-qtwebengine-devel \
             qt6-qtwebsockets-devel mpv-libs-devel mesa-libGL-devel
 
       - name: Configure, Build & Package RPM
@@ -355,7 +355,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             base-devel cmake ninja pkgconf \
-            qt6-base qt6-declarative qt6-webengine qt6-websockets \
+            qt6-base qt6-declarative qt6-tools qt6-webengine qt6-websockets \
             mpv ffmpeg hicolor-icon-theme
 
       - name: Build Native Arch Package (.pkg.tar.zst)
@@ -559,7 +559,7 @@ jobs:
             Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
 
             $smokeCases = @(
-              @{ Exe = "$stageCopy\CoreTests.exe"; Log = "$stageCopy\smoke-core.log"; Args = "testBundledModelExtraction" },
+              @{ Exe = "$stageCopy\CoreTests.exe"; Log = "$stageCopy\smoke-core.log"; Args = "testBundledModelExtraction testTranslationManagerAndLanguageSettings" },
               @{ Exe = "$stageCopy\PlayerTests.exe"; Log = "$stageCopy\smoke-player.log"; Args = "testFlvNativeProbeAndNestedZipOpen testUnicodePersianZipPathExtraction" }
             )
             foreach ($case in $smokeCases) {

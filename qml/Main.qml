@@ -11,11 +11,14 @@ ApplicationWindow {
     property string initialZipPath: ""
     property string initialUrl: ""
     property var instanceGuard: null
+    required property AppSettings settingsStore
+    required property TranslationManager translationStore
     property string pendingLiveUrl: ""
     property string toastMessage: ""
     property bool toastIsError: false
     property int currentTab: 0 // 0 = Offline Player, 1 = Live Class & Portal
     property bool liveTabEverOpened: false
+    property bool showLanguagePicker: false
     property bool showMissingPdfPrompt: false
     property bool showSettings: false
     property bool showBatchDownload: false
@@ -33,7 +36,8 @@ ApplicationWindow {
                                               && root.overlayDrawerMode
                                               && (settingsStore.libraryPanelVisible || settingsStore.chatPanelVisible)
 
-    readonly property bool modalOpen: root.showMissingPdfPrompt
+    readonly property bool modalOpen: root.showLanguagePicker
+                                      || root.showMissingPdfPrompt
                                       || root.showSettings
                                       || root.showBatchDownload
                                       || root.showExportDialog
@@ -150,6 +154,9 @@ ApplicationWindow {
     }
 
     function handleEscape() {
+        if (root.showLanguagePicker) {
+            return
+        }
         if (root.showSettings) {
             root.showSettings = false
         } else if (root.showExportDialog) {
@@ -205,14 +212,10 @@ ApplicationWindow {
            : qsTr("LibreConnect — کلاینت و پخش‌کنندهٔ کلاس")
     color: "#0b0e14"
 
-    LayoutMirroring.enabled: true
+    LayoutMirroring.enabled: root.translationStore ? root.translationStore.isRtl : true
     LayoutMirroring.childrenInherit: true
 
     // Distinct IDs (never matching child property names like appSettings / webSession / libraryModel)
-    AppSettings {
-        id: settingsStore
-    }
-
     DeepFilterManager {
         id: deepFilterStore
     }
@@ -331,6 +334,8 @@ ApplicationWindow {
 
     header: AppHeader {
         visible: !root.fullscreenMode
+        enabled: !root.showLanguagePicker
+        opacity: root.showLanguagePicker ? 0.25 : 1.0
         compactHeader: root.compactHeader
         currentTab: root.currentTab
         showSettings: root.showSettings
@@ -355,6 +360,7 @@ ApplicationWindow {
 
         StackLayout {
             anchors.fill: parent
+            enabled: !root.showLanguagePicker
             currentIndex: root.currentTab
 
             // Tab 0: Resizable 3-Pane Studio Workspace (docked on wide/medium; overlay drawers on < 800px)
@@ -455,6 +461,7 @@ ApplicationWindow {
             anchors.fill: parent
             color: "#9905080f"
             visible: root.overlayDrawerOpen
+            enabled: !root.showLanguagePicker
             z: 30
 
             MouseArea {
@@ -527,6 +534,7 @@ ApplicationWindow {
             id: missingPdfLoader
             anchors.fill: parent
             active: root.showMissingPdfPrompt
+            enabled: !root.showLanguagePicker
             z: 50
             sourceComponent: Component {
                 MissingPdfDialog {
@@ -587,9 +595,30 @@ ApplicationWindow {
             sourceComponent: Component {
                 SettingsDialog {
                     appSettings: settingsStore
+                    translationManager: root.translationStore
                     deepFilterManager: deepFilterStore
                     webSession: sessionManager
                     onClosed: root.showSettings = false
+                }
+            }
+        }
+
+        // First-Run Bilingual Language Picker
+        Loader {
+            id: languagePickerLoader
+            anchors.fill: parent
+            active: root.showLanguagePicker
+            z: 70
+            sourceComponent: Component {
+                LanguagePickerDialog {
+                    onLanguageSelected: (lang) => {
+                        if (root.translationStore.applyLanguage(lang)) {
+                            root.settingsStore.selectInitialLanguage(lang)
+                            root.showLanguagePicker = false
+                        } else {
+                            root.showToast(qsTr("تغییر زبان برنامه انجام نشد."), true)
+                        }
+                    }
                 }
             }
         }
@@ -642,6 +671,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        root.showLanguagePicker = root.settingsStore.languagePromptNeeded
         if (root.singleSidePaneMode && settingsStore.libraryPanelVisible && settingsStore.chatPanelVisible) {
             settingsStore.libraryPanelVisible = false
         }

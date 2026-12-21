@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
@@ -30,6 +31,7 @@
 #include "LiveSessionRecorder.h"
 #include "SingleInstanceGuard.h"
 #include "TestHelpers.h"
+#include "TranslationManager.h"
 #include "WebSessionManager.h"
 
 class CoreTests : public QObject
@@ -48,6 +50,7 @@ private slots:
     void testAppSettingsVoiceEnhanceMigration();
     void testDeepFilterManagerDownloadVerifyUninstall();
     void testAppSettingsAutoRecordLiveSessions();
+    void testTranslationManagerAndLanguageSettings();
     void testLibraryCourseManagementAndRouting();
     void testDeepLinkParserEdgeCases();
     void testMultiUniversityUrlAndSlugHandling();
@@ -374,6 +377,165 @@ void CoreTests::testAppSettingsAutoRecordLiveSessions()
     reloaded.resetToDefaults();
     QCOMPARE(reloaded.autoRecordLiveSessions(), false);
     QCOMPARE(QSettings().value(QStringLiteral("live/autoRecordSessions")).toBool(), false);
+}
+
+void CoreTests::testTranslationManagerAndLanguageSettings()
+{
+    QVERIFY(QStandardPaths::isTestModeEnabled());
+
+    QTemporaryDir cfgDir;
+    QVERIFY(cfgDir.isValid());
+    const QString prevOrg = QCoreApplication::organizationName();
+    const QString prevApp = QCoreApplication::applicationName();
+    const Qt::LayoutDirection prevDir = QGuiApplication::layoutDirection();
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfgDir.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfgDir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("LanguageSettingsTest"));
+    auto restore = qScopeGuard([this, prevOrg, prevApp, prevDir]() {
+        QGuiApplication::setLayoutDirection(prevDir);
+        {
+            QSettings cleanup;
+            cleanup.clear();
+            cleanup.sync();
+        }
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_env.configDirPath());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_env.configDirPath());
+        QCoreApplication::setOrganizationName(prevOrg);
+        QCoreApplication::setApplicationName(prevApp);
+    });
+
+    {
+        QSettings s;
+        s.clear();
+        s.sync();
+    }
+
+    // 1) Normalization edge cases
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("en")), QStringLiteral("en"));
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral(" EN_US ")), QStringLiteral("en"));
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("en-GB")), QStringLiteral("en"));
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("fa")), QStringLiteral("fa"));
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("FA_IR.UTF-8")), QStringLiteral("fa"));
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("fa-IR")), QStringLiteral("fa"));
+    QCOMPARE(AppSettings::normalizeLanguage(QString()), QString());
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("fr")), QString());
+    QCOMPARE(AppSettings::normalizeLanguage(QStringLiteral("english")), QString());
+
+    // 2) Unset ui/language -> defaults to "fa" with languagePromptNeeded == true, without writing to QSettings
+    {
+        AppSettings fresh;
+        QCOMPARE(fresh.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(fresh.languagePromptNeeded(), true);
+        QVERIFY(!QSettings().contains(QStringLiteral("ui/language")));
+
+        // Selecting "fa" explicitly while prompt is needed must still persist, clear prompt, and emit signal
+        QSignalSpy spy(&fresh, &AppSettings::uiLanguageChanged);
+        fresh.selectInitialLanguage(QStringLiteral("fa"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(fresh.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(fresh.languagePromptNeeded(), false);
+        QCOMPARE(QSettings().value(QStringLiteral("ui/language")).toString(), QStringLiteral("fa"));
+
+        // Redundant set to same language with prompt already cleared must not emit
+        fresh.setUiLanguage(QStringLiteral("fa-IR"));
+        QCOMPARE(spy.count(), 1);
+
+        // Invalid setUiLanguage is ignored
+        fresh.setUiLanguage(QStringLiteral("de"));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(fresh.uiLanguage(), QStringLiteral("fa"));
+
+        // Switching to en-US normalizes, persists, and emits
+        fresh.setUiLanguage(QStringLiteral("en-US"));
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(fresh.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(fresh.languagePromptNeeded(), false);
+        QCOMPARE(QSettings().value(QStringLiteral("ui/language")).toString(), QStringLiteral("en"));
+
+        // resetToDefaults must not erase chosen language or re-open prompt
+        fresh.resetToDefaults();
+        QCOMPARE(fresh.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(fresh.languagePromptNeeded(), false);
+        QCOMPARE(QSettings().value(QStringLiteral("ui/language")).toString(), QStringLiteral("en"));
+    }
+
+    // 3) Reloaded AppSettings remembers "en"
+    {
+        AppSettings reloaded;
+        QCOMPARE(reloaded.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(reloaded.languagePromptNeeded(), false);
+    }
+
+    // 4) Invalid stored value re-triggers prompt; selectInitialLanguage("fr") falls back to "fa"
+    {
+        QSettings s;
+        s.setValue(QStringLiteral("ui/language"), QStringLiteral("invalid_locale"));
+        s.sync();
+
+        AppSettings badStored;
+        QCOMPARE(badStored.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(badStored.languagePromptNeeded(), true);
+
+        badStored.selectInitialLanguage(QStringLiteral("fr"));
+        QCOMPARE(badStored.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(badStored.languagePromptNeeded(), false);
+        QCOMPARE(QSettings().value(QStringLiteral("ui/language")).toString(), QStringLiteral("fa"));
+    }
+
+    // 5) TranslationManager loads embedded :/i18n/libreconnect_fa.qm, switches fa <-> en, updates layoutDirection
+    {
+        TranslationManager tm;
+        QSignalSpy spy(&tm, &TranslationManager::languageChanged);
+
+        QVERIFY(!tm.applyLanguage(QStringLiteral("fr")));
+        QCOMPARE(spy.count(), 0);
+
+        QVERIFY(tm.applyLanguage(QStringLiteral("fa")));
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(tm.currentLanguage(), QStringLiteral("fa"));
+        QCOMPARE(tm.isRtl(), true);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QCOMPARE(QCoreApplication::translate("LanguagePickerDialog", "You can change this later in Settings."),
+                 QStringLiteral("می‌توانید این گزینه را هر زمان در تنظیمات تغییر دهید."));
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language"),
+                 QStringLiteral("زبان برنامه"));
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Change the interface language and layout direction immediately."),
+                 QStringLiteral("زبان رابط کاربری و جهت چیدمان را بی‌درنگ تغییر می‌دهد."));
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Failed to switch language."),
+                 QStringLiteral("تغییر زبان برنامه انجام نشد."));
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language changed to %1.").arg(QStringLiteral("English")),
+                 QStringLiteral("زبان برنامه به English تغییر کرد."));
+
+        // Re-applying active language is a no-op
+        QVERIFY(tm.applyLanguage(QStringLiteral("fa_IR")));
+        QCOMPARE(spy.count(), 1);
+
+        // Invalid input while active preserves current language and translator
+        QVERIFY(!tm.applyLanguage(QStringLiteral("xx")));
+        QCOMPARE(tm.currentLanguage(), QStringLiteral("fa"));
+        QCOMPARE(tm.isRtl(), true);
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language"),
+                 QStringLiteral("زبان برنامه"));
+
+        // Switch to English -> translator removed, LTR restored
+        QVERIFY(tm.applyLanguage(QStringLiteral("en")));
+        QCOMPARE(spy.count(), 2);
+        QCOMPARE(tm.currentLanguage(), QStringLiteral("en"));
+        QCOMPARE(tm.isRtl(), false);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language"),
+                 QStringLiteral("Language"));
+
+        // Re-apply Persian before leaving scope to verify destructor cleans up QTranslator
+        QVERIFY(tm.applyLanguage(QStringLiteral("fa")));
+        QCOMPARE(spy.count(), 3);
+        QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language"),
+                 QStringLiteral("زبان برنامه"));
+    }
+
+    QCOMPARE(QCoreApplication::translate("SettingsDialog", "Language"),
+             QStringLiteral("Language"));
 }
 
 void CoreTests::testLibraryCourseManagementAndRouting()

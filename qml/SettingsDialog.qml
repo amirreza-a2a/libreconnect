@@ -8,6 +8,7 @@ Rectangle {
 
     required property AppSettings appSettings
     required property WebSessionManager webSession
+    property var translationManager: null
     property var deepFilterManager: null
     property string feedbackText: ""
     property bool feedbackIsError: false
@@ -136,6 +137,58 @@ Rectangle {
                             color: root.feedbackIsError ? "#fca5a5" : "#86efac"
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
+                        }
+                    }
+
+                    SettingsSectionCard {
+                        heading: qsTr("Language")
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Change the interface language and layout direction immediately.")
+                                color: "#cbd5e1"
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+
+                            RowLayout {
+                                LayoutMirroring.enabled: false
+                                LayoutMirroring.childrenInherit: false
+                                spacing: 8
+
+                                Repeater {
+                                    model: [
+                                        { code: "en", label: "English" },
+                                        { code: "fa", label: "فارسی" }
+                                    ]
+
+                                    delegate: AppButton {
+                                        id: langBtn
+                                        required property var modelData
+                                        objectName: "settingsLangBtn_" + langBtn.modelData.code
+                                        compact: true
+                                        active: (root.translationManager
+                                                 ? root.translationManager.currentLanguage
+                                                 : root.appSettings.uiLanguage) === langBtn.modelData.code
+                                        text: langBtn.modelData.label
+                                        onClicked: {
+                                            const lang = langBtn.modelData.code
+                                            if (root.translationManager) {
+                                                if (!root.translationManager.applyLanguage(lang)) {
+                                                    root.showFeedback(qsTr("Failed to switch language."), true)
+                                                    return
+                                                }
+                                            }
+                                            root.appSettings.uiLanguage = lang
+                                            root.showFeedback(qsTr("Language changed to %1.").arg(langBtn.modelData.label), false)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

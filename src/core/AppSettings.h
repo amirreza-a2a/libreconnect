@@ -23,6 +23,8 @@ class AppSettings : public QObject
     Q_PROPERTY(bool promptMissingPdf READ promptMissingPdf WRITE setPromptMissingPdf NOTIFY promptMissingPdfChanged)
     Q_PROPERTY(int rememberedPdfCount READ rememberedPdfCount NOTIFY rememberedPdfCountChanged)
     Q_PROPERTY(bool autoRecordLiveSessions READ autoRecordLiveSessions WRITE setAutoRecordLiveSessions NOTIFY autoRecordLiveSessionsChanged)
+    Q_PROPERTY(QString uiLanguage READ uiLanguage WRITE setUiLanguage NOTIFY uiLanguageChanged)
+    Q_PROPERTY(bool languagePromptNeeded READ languagePromptNeeded NOTIFY uiLanguageChanged)
 
 public:
     enum VoiceEnhanceMode {
@@ -74,6 +76,14 @@ public:
     bool autoRecordLiveSessions() const { return m_autoRecordLiveSessions; }
     void setAutoRecordLiveSessions(bool enabled);
 
+    QString uiLanguage() const { return m_uiLanguage; }
+    void setUiLanguage(const QString &lang);
+
+    bool languagePromptNeeded() const { return m_languagePromptNeeded; }
+    Q_INVOKABLE void selectInitialLanguage(const QString &lang);
+
+    static QString normalizeLanguage(const QString &raw);
+
     Q_INVOKABLE void refreshRememberedPdfCount();
     Q_INVOKABLE void clearRememberedPdfs();
     Q_INVOKABLE void resetToDefaults();
@@ -103,6 +113,7 @@ signals:
     void rememberedPdfCountChanged();
     void resumePositionsChanged();
     void autoRecordLiveSessionsChanged();
+    void uiLanguageChanged();
 
 private:
     static void saveBookmarksList(const QString &key, const QVariantList &list);
@@ -118,4 +129,6 @@ private:
     bool m_promptMissingPdf = true;
     int m_rememberedPdfCount = 0;
     bool m_autoRecordLiveSessions = false;
+    QString m_uiLanguage = QStringLiteral("fa");
+    bool m_languagePromptNeeded = true;
 };

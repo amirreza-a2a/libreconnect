@@ -42,7 +42,33 @@ AppSettings::AppSettings(QObject *parent)
     m_deepFilterEnabled = s.value(QStringLiteral("audio/deepFilterEnabled"), false).toBool();
     m_promptMissingPdf = s.value(QStringLiteral("privacy/promptMissingPdf"), true).toBool();
     m_autoRecordLiveSessions = s.value(QStringLiteral("live/autoRecordSessions"), false).toBool();
+
+    const QString normLang = normalizeLanguage(s.value(QStringLiteral("ui/language")).toString());
+    if (normLang.isEmpty()) {
+        m_uiLanguage = QStringLiteral("fa");
+        m_languagePromptNeeded = true;
+    } else {
+        m_uiLanguage = normLang;
+        m_languagePromptNeeded = false;
+    }
+
     refreshRememberedPdfCount();
+}
+
+QString AppSettings::normalizeLanguage(const QString &raw)
+{
+    const QString cleaned = raw.trimmed().toLower();
+    if (cleaned == QLatin1String("en")
+        || cleaned.startsWith(QLatin1String("en_"))
+        || cleaned.startsWith(QLatin1String("en-"))) {
+        return QStringLiteral("en");
+    }
+    if (cleaned == QLatin1String("fa")
+        || cleaned.startsWith(QLatin1String("fa_"))
+        || cleaned.startsWith(QLatin1String("fa-"))) {
+        return QStringLiteral("fa");
+    }
+    return QString();
 }
 
 void AppSettings::saveBookmarksList(const QString &key, const QVariantList &list)
@@ -209,6 +235,29 @@ void AppSettings::setAutoRecordLiveSessions(bool enabled)
     s.setValue(QStringLiteral("live/autoRecordSessions"), m_autoRecordLiveSessions);
     s.sync();
     emit autoRecordLiveSessionsChanged();
+}
+
+void AppSettings::setUiLanguage(const QString &lang)
+{
+    const QString norm = normalizeLanguage(lang);
+    if (norm.isEmpty()) {
+        return;
+    }
+    if (m_uiLanguage == norm && !m_languagePromptNeeded) {
+        return;
+    }
+    m_uiLanguage = norm;
+    m_languagePromptNeeded = false;
+    QSettings s;
+    s.setValue(QStringLiteral("ui/language"), m_uiLanguage);
+    s.sync();
+    emit uiLanguageChanged();
+}
+
+void AppSettings::selectInitialLanguage(const QString &lang)
+{
+    const QString norm = normalizeLanguage(lang);
+    setUiLanguage(norm.isEmpty() ? QStringLiteral("fa") : norm);
 }
 
 void AppSettings::refreshRememberedPdfCount()

@@ -19,6 +19,7 @@ makedepends=(
   'cmake'
   'ninja'
   'pkgconf'
+  'qt6-tools'
 )
 optdepends=(
   'poppler: fallback PDF rendering via pdftoppm'

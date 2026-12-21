@@ -17,6 +17,7 @@ option(LIBRECONNECT_ENABLE_SANITIZERS "Enable ASAN/UBSAN sanitizers on GCC/Clang
 find_package(Qt6 6.4 REQUIRED COMPONENTS
     Core
     Gui
+    LinguistTools
     Network
     OpenGL
     Qml
@@ -112,6 +113,31 @@ qt_add_resources(libreconnect_lib "audio_models"
         resources/models/bd.rnnn
 )
 
+if(Qt6_VERSION VERSION_GREATER_EQUAL "6.7.0")
+    qt_add_lrelease(
+        TS_FILES
+            translations/libreconnect_fa.ts
+        LRELEASE_TARGET libreconnect_lib_lrelease
+        QM_FILES_OUTPUT_VARIABLE LIBRECONNECT_QM_FILES
+        OPTIONS -compress -nounfinished
+    )
+    add_dependencies(libreconnect_lib libreconnect_lib_lrelease)
+else()
+    qt_add_lrelease(libreconnect_lib
+        TS_FILES
+            translations/libreconnect_fa.ts
+        QM_FILES_OUTPUT_VARIABLE LIBRECONNECT_QM_FILES
+        OPTIONS -compress -nounfinished
+    )
+endif()
+
+qt_add_resources(libreconnect_lib "app_i18n"
+    PREFIX "/i18n"
+    BASE "${CMAKE_CURRENT_BINARY_DIR}"
+    FILES
+        ${LIBRECONNECT_QM_FILES}
+)
+
 qt_add_qml_module(libreconnect_lib
     URI LibreConnect
     VERSION 1.0
@@ -132,6 +158,8 @@ qt_add_qml_module(libreconnect_lib
         src/core/FfmpegLocator.cpp
         src/core/SingleInstanceGuard.h
         src/core/SingleInstanceGuard.cpp
+        src/core/TranslationManager.h
+        src/core/TranslationManager.cpp
         src/core/ProtocolRegistrar.h
         src/core/ProtocolRegistrar.cpp
         src/core/LibraryModel.h
@@ -211,6 +239,7 @@ qt_add_qml_module(libreconnect_lib
         qml/NativeLiveDevicePopup.qml
         qml/NativeLivePanel.qml
         qml/MissingPdfDialog.qml
+        qml/LanguagePickerDialog.qml
         qml/DownloadBanner.qml
         qml/SettingsSectionCard.qml
         qml/SettingsToggleRow.qml

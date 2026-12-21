@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPointF>
@@ -14,6 +15,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -31,6 +33,7 @@
 #include "RecordingQueueModel.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
+#include "TranslationManager.h"
 #include "VideoExporter.h"
 #include "WebSessionManager.h"
 #include "WhiteboardEngine.h"
@@ -87,6 +90,7 @@ private slots:
     void testLibraryPanelLayoutAndMenus();
     void testAllComponentsOffscreenSmoke();
     void testPhase2BInteractiveContracts();
+    void testLanguagePickerAndLiveSwitch();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1006,6 +1010,492 @@ void QmlSmokeTests::testPhase2BInteractiveContracts()
         QCOMPARE(inputs[1]->property("text").toString(), QString());
         QCOMPARE(inputs[2]->property("text").toString(), QString());
         QCOMPARE(inputs[0]->property("text").toString(), QStringLiteral("https://connect.testuni.edu"));
+    }
+
+    QMutexLocker locker(&capturedLog().mutex);
+    QVERIFY2(capturedLog().runtimeErrors.isEmpty(),
+             qPrintable(capturedLog().runtimeErrors.join(QLatin1Char('\n'))));
+}
+
+void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
+{
+    QVERIFY(QStandardPaths::isTestModeEnabled());
+
+    QTemporaryDir cfgDir;
+    QVERIFY(cfgDir.isValid());
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    const QString prevOrg = QCoreApplication::organizationName();
+    const QString prevApp = QCoreApplication::applicationName();
+    const Qt::LayoutDirection prevDir = QGuiApplication::layoutDirection();
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfgDir.path());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfgDir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("LibreConnectTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("LanguagePickerQmlTest"));
+
+    {
+        QMutexLocker locker(&capturedLog().mutex);
+        capturedLog().runtimeErrors.clear();
+    }
+    g_prevHandler = qInstallMessageHandler(qmlSmokeMessageHandler);
+    auto restoreAll = qScopeGuard([this, prevOrg, prevApp, prevDir]() {
+        qInstallMessageHandler(g_prevHandler);
+        g_prevHandler = nullptr;
+        QGuiApplication::setLayoutDirection(prevDir);
+        {
+            QSettings cleanup;
+            cleanup.clear();
+            cleanup.sync();
+        }
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_env.configDirPath());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_env.configDirPath());
+        QCoreApplication::setOrganizationName(prevOrg);
+        QCoreApplication::setApplicationName(prevApp);
+    });
+
+    {
+        QSettings s;
+        s.clear();
+        s.sync();
+    }
+
+    AppSettings appSettings;
+    TranslationManager translationManager;
+    WebSessionManager webSession;
+    webSession.setDownloadsDir(dlDir.path());
+
+    QQmlEngine engine;
+    translationManager.attachEngine(&engine);
+    engine.rootContext()->setContextProperty(QStringLiteral("testAppSettings"), &appSettings);
+    engine.rootContext()->setContextProperty(QStringLiteral("testTranslationManager"), &translationManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("testWebSession"), &webSession);
+
+    QVERIFY(appSettings.languagePromptNeeded());
+    QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+
+    std::function<QQuickItem *(QQuickItem *, const QString &)> findItemByObjectName =
+        [&findItemByObjectName](QQuickItem *rootItem, const QString &name) -> QQuickItem * {
+            if (!rootItem) {
+                return nullptr;
+            }
+            if (rootItem->objectName() == name) {
+                return rootItem;
+            }
+            for (QQuickItem *ch : rootItem->childItems()) {
+                if (QQuickItem *found = findItemByObjectName(ch, name)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+    auto findByObjectName = [&findItemByObjectName](QObject *rootObj, const QString &name) -> QObject * {
+        if (!rootObj) {
+            return nullptr;
+        }
+        if (auto *win = qobject_cast<QQuickWindow *>(rootObj)) {
+            if (QQuickItem *found = findItemByObjectName(win->contentItem(), name)) {
+                return found;
+            }
+        }
+        if (auto *item = qobject_cast<QQuickItem *>(rootObj)) {
+            if (QQuickItem *found = findItemByObjectName(item, name)) {
+                return found;
+            }
+        }
+        return rootObj->findChild<QObject *>(name);
+    };
+    std::function<bool(QQuickItem *, const QString &)> itemTreeHasText =
+        [&itemTreeHasText](QQuickItem *rootItem, const QString &expected) -> bool {
+            if (!rootItem) {
+                return false;
+            }
+            if (rootItem->property("text").toString() == expected) {
+                return true;
+            }
+            for (QQuickItem *ch : rootItem->childItems()) {
+                if (itemTreeHasText(ch, expected)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+    auto hasLabelText = [&itemTreeHasText](QObject *rootObj, const QString &expected) -> bool {
+        if (auto *win = qobject_cast<QQuickWindow *>(rootObj)) {
+            if (itemTreeHasText(win->contentItem(), expected)) {
+                return true;
+            }
+        }
+        if (auto *item = qobject_cast<QQuickItem *>(rootObj)) {
+            if (itemTreeHasText(item, expected)) {
+                return true;
+            }
+        }
+        for (QQuickItem *it : rootObj->findChildren<QQuickItem *>()) {
+            if (it->property("text").toString() == expected) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1) LanguagePickerDialog in English (LTR) and Persian (RTL) with Escape swallowed and fixed card order
+    {
+        const QByteArray hostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    id: win\n"
+            "    width: 720\n"
+            "    height: 520\n"
+            "    visible: true\n"
+            "    LayoutMirroring.enabled: testTranslationManager.isRtl\n"
+            "    LayoutMirroring.childrenInherit: true\n"
+            "    property string lastPicked: ''\n"
+            "    property int pickCount: 0\n"
+            "    Button {\n"
+            "        objectName: 'bgFocusTrapSentinel'\n"
+            "        text: 'Background'\n"
+            "        activeFocusOnTab: true\n"
+            "    }\n"
+            "    LanguagePickerDialog {\n"
+            "        id: picker\n"
+            "        anchors.fill: parent\n"
+            "        onLanguageSelected: (lang) => {\n"
+            "            win.lastPicked = lang\n"
+            "            win.pickCount++\n"
+            "            if (testTranslationManager.applyLanguage(lang)) {\n"
+            "                testAppSettings.selectInitialLanguage(lang)\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        QQmlComponent comp(&engine);
+        comp.setData(hostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestLanguagePickerHost.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.create());
+        QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+        auto *win = qobject_cast<QQuickWindow *>(winObj.get());
+        QVERIFY(win != nullptr);
+        QCoreApplication::processEvents();
+        QTest::qWait(25);
+
+        QVERIFY(hasLabelText(winObj.get(), QStringLiteral("You can change this later in Settings.")));
+        auto *enCard = qobject_cast<QQuickItem *>(findByObjectName(winObj.get(), QStringLiteral("languageCard_en")));
+        auto *faCard = qobject_cast<QQuickItem *>(findByObjectName(winObj.get(), QStringLiteral("languageCard_fa")));
+        QVERIFY(enCard != nullptr && faCard != nullptr);
+        const double enSceneX = enCard->mapToScene(QPointF(0, 0)).x();
+        const double faSceneX = faCard->mapToScene(QPointF(0, 0)).x();
+        QVERIFY2(enSceneX < faSceneX,
+                 qPrintable(QStringLiteral("Expected English left of Persian in LTR: en=%1 fa=%2")
+                                .arg(enSceneX).arg(faSceneX)));
+
+        // Escape must be swallowed without selecting a language
+        QTest::keyClick(win, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QCOMPARE(winObj->property("pickCount").toInt(), 0);
+        QVERIFY(appSettings.languagePromptNeeded());
+
+        // Focus trap: Tab and Shift+Tab must cycle inside the dialog cards and never escape to background controls
+        enCard->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QVERIFY(enCard->hasActiveFocus());
+        QTest::keyClick(win, Qt::Key_Tab);
+        QCoreApplication::processEvents();
+        QVERIFY2(faCard->hasActiveFocus(), "Expected Tab from English card to move focus to Persian card");
+        QTest::keyClick(win, Qt::Key_Tab);
+        QCoreApplication::processEvents();
+        QVERIFY2(enCard->hasActiveFocus(), "Expected Tab from Persian card to wrap focus back to English card");
+        QTest::keyClick(win, Qt::Key_Tab, Qt::ShiftModifier);
+        QCoreApplication::processEvents();
+        QVERIFY2(faCard->hasActiveFocus(), "Expected Shift+Tab from English card to wrap focus to Persian card");
+        QTest::keyClick(win, Qt::Key_Right);
+        QCoreApplication::processEvents();
+        QVERIFY2(enCard->hasActiveFocus(), "Expected Right arrow from Persian card to wrap focus to English card");
+        QTest::keyClick(win, Qt::Key_Left);
+        QCoreApplication::processEvents();
+        QVERIFY2(faCard->hasActiveFocus(), "Expected Left arrow from English card to wrap focus to Persian card");
+
+        // Keyboard Return on Persian card selects "fa", persists setting, updates RTL, and retranslates live
+        faCard->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(win, Qt::Key_Return);
+        QCoreApplication::processEvents();
+        QTest::qWait(25);
+
+        QCOMPARE(winObj->property("pickCount").toInt(), 1);
+        QCOMPARE(winObj->property("lastPicked").toString(), QStringLiteral("fa"));
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(appSettings.languagePromptNeeded(), false);
+        QCOMPARE(translationManager.currentLanguage(), QStringLiteral("fa"));
+        QCOMPARE(translationManager.isRtl(), true);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QVERIFY(hasLabelText(winObj.get(), QStringLiteral("می‌توانید این گزینه را هر زمان در تنظیمات تغییر دهید.")));
+
+        // Cards stay in fixed order even while window is mirrored RTL
+        const double enSceneXRtl = enCard->mapToScene(QPointF(0, 0)).x();
+        const double faSceneXRtl = faCard->mapToScene(QPointF(0, 0)).x();
+        QVERIFY2(enSceneXRtl < faSceneXRtl,
+                 qPrintable(QStringLiteral("Expected fixed English-left order in RTL: en=%1 fa=%2")
+                                .arg(enSceneXRtl).arg(faSceneXRtl)));
+
+        // Real mouse click on English card switches live back to English LTR
+        const QPoint enClickPos = enCard->mapToScene(QPointF(enCard->width() / 2.0, enCard->height() / 2.0)).toPoint();
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, enClickPos);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(winObj->property("pickCount").toInt(), 2);
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(translationManager.isRtl(), false);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+        QVERIFY(hasLabelText(winObj.get(), QStringLiteral("You can change this later in Settings.")));
+
+        // Keyboard Space on Persian card selects "fa" and Enter on English card switches back to "en"
+        faCard->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(win, Qt::Key_Space);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(winObj->property("pickCount").toInt(), 3);
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("fa"));
+
+        enCard->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QTest::keyClick(win, Qt::Key_Enter);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(winObj->property("pickCount").toInt(), 4);
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+
+        // Tiny geometry clamping must never give Flickable negative width/height
+        win->resize(32, 32);
+        QCoreApplication::processEvents();
+        QTest::qWait(15);
+        std::function<bool(QQuickItem *)> hasNegativeFlickable =
+            [&hasNegativeFlickable](QQuickItem *item) -> bool {
+                if (!item) {
+                    return false;
+                }
+                if (item->inherits("QQuickFlickable")
+                    && (item->width() < 0.0 || item->height() < 0.0)) {
+                    return true;
+                }
+                for (QQuickItem *ch : item->childItems()) {
+                    if (hasNegativeFlickable(ch)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+        QVERIFY2(!hasNegativeFlickable(win->contentItem()),
+                 "LanguagePickerDialog Flickable must not have negative dimensions on tiny windows");
+    }
+
+    // 1b) Main.qml-style Loader self-teardown via mouse click and keyboard Space
+    {
+        const QByteArray loaderHostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    id: win\n"
+            "    width: 720\n"
+            "    height: 520\n"
+            "    visible: true\n"
+            "    property bool showPicker: true\n"
+            "    property string picked: ''\n"
+            "    Loader {\n"
+            "        anchors.fill: parent\n"
+            "        active: win.showPicker\n"
+            "        sourceComponent: Component {\n"
+            "            LanguagePickerDialog {\n"
+            "                onLanguageSelected: (lang) => {\n"
+            "                    win.picked = lang\n"
+            "                    win.showPicker = false\n"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+
+        QQmlComponent comp(&engine);
+        comp.setData(loaderHostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestPickerLoaderHost.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.create());
+        QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+        auto *win = qobject_cast<QQuickWindow *>(winObj.get());
+        QVERIFY(win != nullptr);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+
+        auto *faCard = qobject_cast<QQuickItem *>(findByObjectName(winObj.get(), QStringLiteral("languageCard_fa")));
+        QVERIFY(faCard != nullptr);
+        const QPoint faClickPos = faCard->mapToScene(QPointF(faCard->width() / 2.0, faCard->height() / 2.0)).toPoint();
+        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, faClickPos);
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(winObj->property("showPicker").toBool(), false);
+        QCOMPARE(winObj->property("picked").toString(), QStringLiteral("fa"));
+    }
+
+    // 2) SettingsDialog live language switch via buttons
+    {
+        const QByteArray hostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    id: win\n"
+            "    width: 900\n"
+            "    height: 760\n"
+            "    visible: true\n"
+            "    LayoutMirroring.enabled: testTranslationManager.isRtl\n"
+            "    LayoutMirroring.childrenInherit: true\n"
+            "    SettingsDialog {\n"
+            "        id: dlg\n"
+            "        anchors.fill: parent\n"
+            "        appSettings: testAppSettings\n"
+            "        translationManager: testTranslationManager\n"
+            "        webSession: testWebSession\n"
+            "    }\n"
+            "}\n");
+
+        QQmlComponent comp(&engine);
+        comp.setData(hostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestSettingsLangHost.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.create());
+        QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+
+        QObject *dlg = nullptr;
+        for (QObject *ch : winObj->findChildren<QObject *>()) {
+            if (ch->metaObject()->indexOfProperty("feedbackText") >= 0) {
+                dlg = ch;
+                break;
+            }
+        }
+        QVERIFY(dlg != nullptr);
+        QObject *enBtn = findByObjectName(dlg, QStringLiteral("settingsLangBtn_en"));
+        QObject *faBtn = findByObjectName(dlg, QStringLiteral("settingsLangBtn_fa"));
+        QVERIFY(enBtn != nullptr && faBtn != nullptr);
+        QCOMPARE(enBtn->property("active").toBool(), true);
+        QCOMPARE(faBtn->property("active").toBool(), false);
+        QVERIFY(hasLabelText(dlg, QStringLiteral("Language")));
+
+        // Switch live to Persian
+        QVERIFY(QMetaObject::invokeMethod(faBtn, "clicked"));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(translationManager.currentLanguage(), QStringLiteral("fa"));
+        QCOMPARE(translationManager.isRtl(), true);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("fa"));
+        QCOMPARE(faBtn->property("active").toBool(), true);
+        QCOMPARE(enBtn->property("active").toBool(), false);
+        QVERIFY(hasLabelText(dlg, QStringLiteral("زبان برنامه")));
+        QCOMPARE(dlg->property("feedbackText").toString(), QStringLiteral("زبان برنامه به فارسی تغییر کرد."));
+        QCOMPARE(dlg->property("feedbackIsError").toBool(), false);
+
+        // Switch live back to English
+        QVERIFY(QMetaObject::invokeMethod(enBtn, "clicked"));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(translationManager.currentLanguage(), QStringLiteral("en"));
+        QCOMPARE(translationManager.isRtl(), false);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(enBtn->property("active").toBool(), true);
+        QCOMPARE(faBtn->property("active").toBool(), false);
+        QVERIFY(hasLabelText(dlg, QStringLiteral("Language")));
+        QCOMPARE(dlg->property("feedbackText").toString(), QStringLiteral("Language changed to English."));
+        QCOMPARE(dlg->property("feedbackIsError").toBool(), false);
+    }
+
+    // 3) Backward-compatible SettingsDialog with translationManager: null
+    {
+        appSettings.setUiLanguage(QStringLiteral("fa"));
+        QQmlComponent comp(&engine, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/SettingsDialog.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> dlg(comp.createWithInitialProperties({
+            {QStringLiteral("width"), 900},
+            {QStringLiteral("height"), 760},
+            {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
+            {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}
+        }));
+        QVERIFY2(dlg != nullptr, qPrintable(comp.errorString()));
+        QCoreApplication::processEvents();
+
+        QObject *enBtn = findByObjectName(dlg.get(), QStringLiteral("settingsLangBtn_en"));
+        QObject *faBtn = findByObjectName(dlg.get(), QStringLiteral("settingsLangBtn_fa"));
+        QVERIFY(enBtn != nullptr && faBtn != nullptr);
+        QCOMPARE(faBtn->property("active").toBool(), true);
+
+        QVERIFY(QMetaObject::invokeMethod(enBtn, "clicked"));
+        QCoreApplication::processEvents();
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(enBtn->property("active").toBool(), true);
+        QCOMPARE(dlg->property("feedbackIsError").toBool(), false);
+    }
+
+    // 4) SettingsDialog error path when applyLanguage() returns false preserves persisted language
+    {
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        appSettings.setUiLanguage(QStringLiteral("en"));
+
+        const QByteArray failHostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    width: 900\n"
+            "    height: 760\n"
+            "    visible: true\n"
+            "    QtObject {\n"
+            "        id: failingTm\n"
+            "        property string currentLanguage: 'en'\n"
+            "        function applyLanguage(lang) { return false }\n"
+            "    }\n"
+            "    SettingsDialog {\n"
+            "        anchors.fill: parent\n"
+            "        appSettings: testAppSettings\n"
+            "        translationManager: failingTm\n"
+            "        webSession: testWebSession\n"
+            "    }\n"
+            "}\n");
+
+        QQmlComponent comp(&engine);
+        comp.setData(failHostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestSettingsFailHost.qml")));
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.create());
+        QVERIFY2(winObj != nullptr, qPrintable(comp.errorString()));
+        QCoreApplication::processEvents();
+
+        QObject *dlg = nullptr;
+        for (QObject *ch : winObj->findChildren<QObject *>()) {
+            if (ch->metaObject()->indexOfProperty("feedbackText") >= 0) {
+                dlg = ch;
+                break;
+            }
+        }
+        QVERIFY(dlg != nullptr);
+        QObject *faBtn = findByObjectName(dlg, QStringLiteral("settingsLangBtn_fa"));
+        QVERIFY(faBtn != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(faBtn, "clicked"));
+        QCoreApplication::processEvents();
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(dlg->property("feedbackIsError").toBool(), true);
+        QCOMPARE(dlg->property("feedbackText").toString(), QStringLiteral("Failed to switch language."));
+
+        // Same failure check while Persian translator is active
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("fa")));
+        QVERIFY(QMetaObject::invokeMethod(faBtn, "clicked"));
+        QCoreApplication::processEvents();
+        QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
+        QCOMPARE(dlg->property("feedbackIsError").toBool(), true);
+        QCOMPARE(dlg->property("feedbackText").toString(), QStringLiteral("تغییر زبان برنامه انجام نشد."));
     }
 
     QMutexLocker locker(&capturedLog().mutex);

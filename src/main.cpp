@@ -15,8 +15,10 @@
 #include <QUrl>
 #include <QtWebEngineQuick/QtWebEngineQuick>
 
+#include "AppSettings.h"
 #include "DeepLinkParser.h"
 #include "SingleInstanceGuard.h"
+#include "TranslationManager.h"
 
 Q_IMPORT_QML_PLUGIN(LibreConnectPlugin)
 
@@ -103,11 +105,18 @@ int main(int argc, char *argv[])
         return 0;
     }
 
+    AppSettings appSettings;
+    TranslationManager translationManager;
+    translationManager.applyLanguage(appSettings.uiLanguage());
+
     QQmlApplicationEngine engine;
+    translationManager.attachEngine(&engine);
     engine.setInitialProperties({
         {QStringLiteral("initialZipPath"), initialZipPath},
         {QStringLiteral("initialUrl"), initialUrl},
-        {QStringLiteral("instanceGuard"), QVariant::fromValue(&instanceGuard)}
+        {QStringLiteral("instanceGuard"), QVariant::fromValue(&instanceGuard)},
+        {QStringLiteral("settingsStore"), QVariant::fromValue(&appSettings)},
+        {QStringLiteral("translationStore"), QVariant::fromValue(&translationManager)}
     });
 
     QObject::connect(
