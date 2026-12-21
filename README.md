@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/amirreza-a2a/libreconnect/main/inst
 
 ### Manual Downloads
 
-Grab the latest prebuilt package for your platform from the [**Releases**](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Famirreza-a2a%2Flibreconnect%2Freleases) page:
+Grab the latest prebuilt package for your platform from the [**Releases**](https://github.com/amirreza-a2a/libreconnect/releases) page:
 
 | Platform | Package | Install / Run | 
 | ----- | ----- | ----- | 
@@ -139,6 +139,13 @@ cmake --build build -j"$(nproc)"
 
 ```
 
+## Documentation
+
+* [**Architecture**](docs/ARCHITECTURE.md): module map, Mermaid dataflows, and core engineering invariants.
+* [**Troubleshooting (Persian)**](docs/TROUBLESHOOTING.md): fixes for subtitles, university login/VPN, missing PDFs, Linux Wayland/Qt, FFmpeg, and redacted debug logs.
+* [**Contributing**](CONTRIBUTING.md): build prerequisites (Ubuntu, Arch, Fedora, Windows), verification gates, and PR checklist.
+* [**Changelog**](CHANGELOG.md): release history and unreleased changes.
+
 ## License
 
-Licensed under the [GNU General Public License v3.0](https://www.google.com/search?q=LICENSE).
+Licensed under the [GNU General Public License v3.0](LICENSE).

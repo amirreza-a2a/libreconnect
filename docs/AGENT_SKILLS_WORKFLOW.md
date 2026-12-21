@@ -43,7 +43,7 @@ This machine has both `mattpocock/skills` and the `obra/superpowers` plugin inst
 
 | Skill | When to Load |
 | :--- | :--- |
-| `tdd` | Bug fixes, parsers, URL builders, audio filter chains, subtitle writers, and recorders: write a failing test in `tests/LiveTests.cpp` first, then implement. |
+| `tdd` | Bug fixes, parsers, URL builders, audio filter chains, subtitle writers, and recorders: write a failing test in the matching suite (`CoreTests`, `PlayerTests`, `LiveTests`, `ExportTests`, `WebTests`, or `QmlSmokeTests`) first, then implement. |
 | `surgical-patch` | Hotfixes, CI fixes, and targeted bug fixes (minimal diff, zero unrelated churn). |
 | `implement` / `implement-spec` | Executing an approved spec or ticket step by step without scope creep. |
 | `safe-refactor` | Behavior-preserving structural refactors backed by `ctest` green checkpoints. |
@@ -57,11 +57,11 @@ This machine has both `mattpocock/skills` and the `obra/superpowers` plugin inst
 
 ### Playbook 1: Bug Fix / Hotfix (Windows ZIP, Audio Underrun, University SSO)
 1. **Investigate:** Load `codebase-memory` + `investigate-first` + `diagnosing-bugs`. Verify root cause from logs/code before editing.
-2. **Lock with Test:** Load `tdd` and add a failing regression test in `tests/LiveTests.cpp` (`QStandardPaths::setTestModeEnabled(true)`).
+2. **Lock with Test:** Load `tdd` and add a failing regression test in the matching suite among `CoreTests`, `PlayerTests`, `LiveTests`, `ExportTests`, `WebTests`, and `QmlSmokeTests` (`QStandardPaths::setTestModeEnabled(true)`).
 3. **Patch:** Load `surgical-patch` + matching stack skill (`cpp-pro`, `qt-qml`, or `qt-cmake-project`, plus `persian-writing` if UI copy changes).
 4. **Verify & Stop:** Load `verify-and-stop` and run:
    ```bash
-   cmake -B build -G Ninja && cmake --build build -j"$(nproc)" && QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -V
+   cmake -B build -G Ninja && cmake --build build -j"$(nproc)" && QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --parallel -V
    ```
 
 ### Playbook 2: New Feature (Single-Session or Multi-Session)

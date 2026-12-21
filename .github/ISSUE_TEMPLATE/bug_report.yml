@@ -1,0 +1,87 @@
+name: Bug report
+description: Report a crash, playback issue, export bug, or UI glitch in LibreConnect.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check [docs/TROUBLESHOOTING.md](https://github.com/amirreza-a2a/libreconnect/blob/main/docs/TROUBLESHOOTING.md) first for common fixes (VPN, cookies, `mov_text` subtitles, Wayland/QtWebEngine, FFmpeg).
+        **Never paste raw cookies, `BREEZESESSION`, tokens, or passwords.**
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / distribution
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Ubuntu 24.04 / Debian
+        - Arch Linux / Manjaro / EndeavourOS
+        - Fedora 41+
+        - Other Linux distribution
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - Windows Setup EXE (*-win64-setup.exe)
+        - Windows Portable ZIP (*-win64-portable.zip)
+        - Linux Auto-Installer (install.sh)
+        - Linux AppImage
+        - Linux Portable tar.gz
+        - Ubuntu/Debian .deb
+        - Fedora .rpm
+        - Arch .pkg.tar.zst
+        - Built from source
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: LibreConnect version or commit
+      placeholder: "e.g. v0.8.3 or 12d73bf"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps that trigger the problem.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs actual behavior
+      placeholder: |
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted debug logs (optional)
+      description: |
+        Run with `LIBRECONNECT_LIVE_DEBUG=1` (see docs/TROUBLESHOOTING.md) and double-check that no personal data, cookies, `BREEZESESSION`, or passwords remain.
+      render: shell
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed any raw cookies, `BREEZESESSION`, tokens, and passwords from this report.
+          required: true

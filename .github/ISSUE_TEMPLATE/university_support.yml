@@ -1,0 +1,86 @@
+name: University support request
+description: Request compatibility fixes for a university Adobe Connect server or LMS portal.
+title: "[University]: "
+labels: ["university-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use masked placeholders for any private identifiers (for example `<slug>`, `<id>`, `<REDACTED>`).
+        **Do NOT paste real session tokens, `ticket=...`, `BREEZESESSION`, cookies, or passwords.**
+
+  - type: input
+    id: university
+    attributes:
+      label: University / institution name
+      placeholder: "e.g. Shiraz University / Sharif University of Technology"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Ubuntu 24.04 / Debian
+        - Arch Linux / Manjaro / EndeavourOS
+        - Fedora 41+
+        - Other Linux distribution
+    validations:
+      required: true
+
+  - type: textarea
+    id: url_patterns
+    attributes:
+      label: Masked URL patterns
+      description: Replace real meeting IDs, slugs, and query tokens with placeholders.
+      placeholder: |
+        Recording list page (LMS/portal): https://lms.example.ac.ir/course/view.php?id=<id>
+        Live class room URL: https://connect.example.ac.ir/<room-slug>/
+        Recorded session URL: https://connect.example.ac.ir/<recording-slug>/?session=<REDACTED>
+    validations:
+      required: true
+
+  - type: dropdown
+    id: manual_zip_test
+    attributes:
+      label: Manual `/output/<slug>.zip?download=zip` test result
+      description: While logged in inside your browser, try opening `https://<adobe-host>/<slug>/output/<slug>.zip?download=zip`.
+      options:
+        - Downloaded a valid .zip archive
+        - Returned 404 / Not Found
+        - Returned 401 / 403 / Not Authorized
+        - Redirected to a login or SSO page
+        - Downloaded an HTML page instead of a .zip
+        - Did not test yet
+    validations:
+      required: true
+
+  - type: dropdown
+    id: webview_status
+    attributes:
+      label: Web View status inside LibreConnect
+      options:
+        - Portal login and live class both work in Web View
+        - Portal login works, but Native Live Mode fails
+        - Login succeeds, but batch download fails
+        - Stuck in login/SSO redirect loop
+        - Fails to load (blank page or error)
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional notes or redacted `LIBRECONNECT_LIVE_DEBUG=1` logs
+      render: shell
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy check
+      options:
+        - label: All URLs and logs are masked and contain no cookies, `BREEZESESSION`, `ticket`, or passwords.
+          required: true

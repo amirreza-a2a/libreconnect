@@ -34,7 +34,7 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
 - **Stable App Identity:** Never rename `OrganizationName` or `ApplicationName` (`"LibreConnect"`) — existing users' settings, bookmarks, and `QtWebEngine` SSO sessions depend on them.
 - **Model/Plugin Storage & Migrations:** Store downloaded models/plugins (`bd.rnnn`, `DeepFilterNet3`) under `QStandardPaths::AppLocalDataLocation` (Windows `%LOCALAPPDATA%`, Linux `~/.local/share/LibreConnect/LibreConnect/`), never `AppDataLocation` (Windows Roaming). Increment `app/settingsVersion` in `AppSettings` for any future schema migration.
 - **Library Metadata Integrity (`LibraryModel`):** Rename/move operations MUST migrate `resumePositions`, `bookmarks`, `pdfMappings`, and update `TimelineEngine::updateArchivePathIfMatching()`. Deletions use `QFile::moveToTrash()` (never silent permanent delete).
-- **Strict Test Isolation:** Every test in `tests/LiveTests.cpp` MUST run with `QStandardPaths::setTestModeEnabled(true)` and isolated `QSettings` inside `QTemporaryDir`; tests must NEVER modify `~/.config/LibreConnect/LibreConnect.conf` or real user data.
+- **Strict Test Isolation:** Every test across the 6 CTest suites (`CoreTests`, `PlayerTests`, `LiveTests`, `ExportTests`, `WebTests`, `QmlSmokeTests`) MUST run with `QStandardPaths::setTestModeEnabled(true)` and isolated `QSettings` inside `QTemporaryDir`; tests must NEVER modify `~/.config/LibreConnect/LibreConnect.conf` or real user data.
 
 ## 4. Architectural Invariants
 
@@ -58,9 +58,9 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
 ## 5. Development Workflow & Standard Verification Gate
 
 - Work in small, verifiable tickets or plans (`docs/tickets/Txx.md` or `docs/superpowers/plans/`).
-- Add regression tests in `tests/LiveTests.cpp` for every bug fix or new core/parser/exporter behavior.
+- Add regression tests to the matching suite among the 6 modular CTest targets (`CoreTests`, `PlayerTests`, `LiveTests`, `ExportTests`, `WebTests`, `QmlSmokeTests`) for every bug fix or new core/player/live/web/export/QML behavior.
 - Run the full verification gate before reporting completion (both locally and matching `.github/workflows/ci.yml` on Ubuntu 24.04 + Windows x64):
   ```bash
-  cmake -B build -G Ninja && cmake --build build -j"$(nproc)" && QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure -V
+  cmake -B build -G Ninja && cmake --build build -j"$(nproc)" && QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --parallel -V
   ```
 - For packaging or `install.sh` changes, also run `bash -n install.sh` and verify clean-environment smoke checks match `.github/workflows/release.yml`.
