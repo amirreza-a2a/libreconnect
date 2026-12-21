@@ -207,7 +207,7 @@ bool runDeepFilterPrepass(const QString &ffmpegExe,
             return false;
         }
         postProgress(0.01 + 0.08 * (static_cast<double>(i) / std::max(1, segCount)),
-                     VideoExporter::tr("حذف نویز استودیویی DeepFilterNet3 (بخش %1 از %2)...")
+                     VideoExporter::tr("DeepFilterNet3 studio denoising (part %1 of %2)...")
                          .arg(i + 1)
                          .arg(segCount),
                      QString(),
@@ -364,7 +364,7 @@ void VideoExporter::cancelExportInternal(bool emitSignals)
         m_cancelToken->store(true, std::memory_order_relaxed);
     }
     if (m_exporting) {
-        m_stageText = tr("در حال لغو خروجی...");
+        m_stageText = tr("Canceling export...");
         if (emitSignals) {
             emit progressChanged();
         }
@@ -425,14 +425,14 @@ void VideoExporter::startExport(TimelineEngine *engine,
         m_ffmpegExecutable = findFfmpegExecutable();
     }
     if (m_ffmpegExecutable.isEmpty()) {
-        m_errorMessage = tr("ابزار FFmpeg روی سیستم پیدا نشد. در اوبونتو با دستور sudo apt install ffmpeg نصب کنید.");
+        m_errorMessage = tr("FFmpeg was not found on your system. On Ubuntu, install it with: sudo apt install ffmpeg.");
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;
     }
 
     if (!engine || !engine->loaded()) {
-        m_errorMessage = tr("ابتدا یک فایل زیپ کلاس را در پخش‌کننده باز کنید.");
+        m_errorMessage = tr("Open a session ZIP file in the player first.");
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;
@@ -440,7 +440,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
 
     QString outPath = urlToLocalPath(outputPathOrUrl);
     if (outPath.isEmpty()) {
-        m_errorMessage = tr("مسیر ذخیرهٔ فایل خروجی مشخص نشده است.");
+        m_errorMessage = tr("Output file path is not set.");
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;
@@ -455,7 +455,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
 
     const QString outDir = QFileInfo(outPath).absolutePath();
     if (outDir.isEmpty() || !QDir().mkpath(outDir)) {
-        m_errorMessage = tr("ساخت پوشهٔ ذخیرهٔ فایل خروجی ممکن نشد: %1").arg(outDir);
+        m_errorMessage = tr("Failed to create output directory: %1").arg(outDir);
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;
@@ -493,7 +493,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
     m_exporting = true;
     m_completed = false;
     m_progress = 0.0;
-    m_stageText = tr("در حال آماده‌سازی خروجی...");
+    m_stageText = tr("Preparing export...");
     m_speedText.clear();
     m_etaText.clear();
     m_outputFilePath = outPath;
@@ -607,8 +607,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
             const bool isAudioOnly = (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly);
             postProgress(0.02,
                          isAudioOnly
-                             ? VideoExporter::tr("در حال میکس و ساخت فایل صوتی...")
-                             : VideoExporter::tr("در حال رندر ویدیوی اسکرین‌شیر با FFmpeg..."),
+                             ? VideoExporter::tr("Mixing and building audio file...")
+                             : VideoExporter::tr("Rendering screen-share video with FFmpeg..."),
                          QString(),
                          QString());
 
@@ -618,7 +618,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 QProcess &proc = scopedProc.process();
                 proc.start(job->ffmpegExe, ffmpegArgs);
                 if (!proc.waitForStarted(8000)) {
-                    errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
+                    errMsg = VideoExporter::tr("Failed to start FFmpeg: %1").arg(proc.errorString());
                     return;
                 }
                 LibreConnect::FfmpegProgressParser progressParser;
@@ -646,8 +646,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
                             0.98);
                         postProgress(est.fraction,
                                      isAudioOnly
-                                         ? VideoExporter::tr("در حال خروجی صدا...")
-                                         : VideoExporter::tr("در حال رندر ویدیو..."),
+                                         ? VideoExporter::tr("Exporting audio...")
+                                         : VideoExporter::tr("Rendering video..."),
                                      progressParser.speedText(),
                                      est.hasEta ? VideoExporter::formatDurationCompact(est.remainingSec) : QString());
                     }
@@ -662,8 +662,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
                     } else {
                         const QString stderrStr = QString::fromUtf8(stderrTail).trimmed();
                         errMsg = stderrStr.isEmpty()
-                                     ? VideoExporter::tr("خروجی FFmpeg با کد خطای %1 متوقف شد.").arg(proc.exitCode())
-                                     : VideoExporter::tr("خطای FFmpeg: %1").arg(stderrStr.right(240));
+                                     ? VideoExporter::tr("FFmpeg export stopped with exit code %1.").arg(proc.exitCode())
+                                     : VideoExporter::tr("FFmpeg error: %1").arg(stderrStr.right(240));
                     }
                 }
             };
@@ -688,7 +688,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
             const qint64 totalFrames = std::max<qint64>(1, static_cast<qint64>(std::ceil(job->totalDuration * fps)));
 
             postProgress(0.01,
-                         VideoExporter::tr("در حال راه‌اندازی موتور رندر وایت‌برد و PDF..."),
+                         VideoExporter::tr("Starting whiteboard and PDF renderer..."),
                          QString(),
                          QString());
 
@@ -696,7 +696,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
             QProcess &proc = scopedProc.process();
             proc.start(job->ffmpegExe, plan.arguments);
             if (!proc.waitForStarted(8000)) {
-                errMsg = VideoExporter::tr("اجرای FFmpeg با خطا مواجه شد: %1").arg(proc.errorString());
+                errMsg = VideoExporter::tr("Failed to start FFmpeg: %1").arg(proc.errorString());
             } else {
                 WhiteboardEngine localWb;
                 if (job->hasWhiteboard) {
@@ -792,7 +792,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                                   ? QStringLiteral("\u2066%1x\u2069").arg(QString::number(est.rate, 'f', 1))
                                                   : QString();
                         postProgress(est.fraction,
-                                     VideoExporter::tr("در حال رندر فریم‌های تخته و PDF..."),
+                                     VideoExporter::tr("Rendering whiteboard and PDF frames..."),
                                      spStr,
                                      est.hasEta ? VideoExporter::formatDurationCompact(est.remainingSec) : QString());
                     }
@@ -800,7 +800,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
 
                 if (!cancelled) {
                     postProgress(0.97,
-                                 VideoExporter::tr("در حال نهایی‌سازی فایل MP4 (FastStart)..."),
+                                 VideoExporter::tr("Finalizing MP4 file (FastStart)..."),
                                  QString(),
                                  QString());
                     proc.closeWriteChannel();
@@ -820,8 +820,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         } else {
                             const QString stderrStr = QString::fromUtf8(stderrTail).trimmed();
                             errMsg = stderrStr.isEmpty()
-                                         ? VideoExporter::tr("رندر ویدیو با خطای FFmpeg (کد %1) متوقف شد.").arg(proc.exitCode())
-                                         : VideoExporter::tr("خطای FFmpeg: %1").arg(stderrStr.right(240));
+                                         ? VideoExporter::tr("Video render stopped with FFmpeg error (code %1).").arg(proc.exitCode())
+                                         : VideoExporter::tr("FFmpeg error: %1").arg(stderrStr.right(240));
                         }
                     }
                 }
@@ -837,11 +837,11 @@ void VideoExporter::startExport(TimelineEngine *engine,
                     finalBytes = stagedFi.size();
                 } else {
                     ok = false;
-                    errMsg = VideoExporter::tr("انتقال فایل نهایی خروجی ممکن نشد: %1").arg(renameErr);
+                    errMsg = VideoExporter::tr("Failed to move final export file: %1").arg(renameErr);
                 }
             } else {
                 ok = false;
-                errMsg = VideoExporter::tr("فایل خروجی ساخته نشد یا حجم آن معتبر نیست.");
+                errMsg = VideoExporter::tr("The output file was not created or its size is invalid.");
             }
         }
 
@@ -861,7 +861,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         if (ok) {
                             self->m_completed = true;
                             self->m_progress = 1.0;
-                            self->m_stageText = VideoExporter::tr("خروجی با موفقیت ساخته شد!");
+                            self->m_stageText = VideoExporter::tr("Export completed successfully.");
                             self->m_speedText.clear();
                             self->m_etaText.clear();
                             self->m_outputSizeText = VideoExporter::formatBytes(finalBytes);
@@ -872,7 +872,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         } else if (cancelled) {
                             self->m_completed = false;
                             self->m_progress = 0.0;
-                            self->m_stageText = VideoExporter::tr("خروجی توسط شما لغو شد.");
+                            self->m_stageText = VideoExporter::tr("Export canceled.");
                             self->m_speedText.clear();
                             self->m_etaText.clear();
                             self->m_errorMessage.clear();

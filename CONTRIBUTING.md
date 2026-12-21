@@ -4,7 +4,7 @@ This guide covers setting up a local build on Linux and Windows, running the sam
 
 ## Build prerequisites
 
-Every platform requires CMake 3.22+, Ninja, a C++20 compiler, Qt 6.4+ (`Core`, `Gui`, `Network`, `OpenGL`, `Qml`, `Quick`, `QuickControls2`, `WebEngineCore`, `WebEngineQuick`, plus optional `Pdf`, `WebSockets`, and `Test`), and `libmpv`.
+Every platform requires CMake 3.22+, Ninja, a C++20 compiler, Qt 6.4+ (`Core`, `Gui`, `LinguistTools`, `Network`, `OpenGL`, `Qml`, `Quick`, `QuickControls2`, `WebEngineCore`, `WebEngineQuick`, plus optional `Pdf`, `WebSockets`, and `Test`), and `libmpv`.
 
 ### Ubuntu 24.04 / Debian
 
@@ -14,7 +14,7 @@ Matches `.github/workflows/ci.yml` (adds `poppler-utils` for optional `pdftoppm`
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential cmake ninja-build pkg-config shellcheck \
-  qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
+  qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-tools-dev \
   qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
   qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls \
   qml6-module-qtquick-layouts qml6-module-qtquick-templates \
@@ -35,7 +35,7 @@ Matches [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) (with `poppler` as 
 ```bash
 sudo pacman -Syu --needed \
   base-devel cmake ninja pkgconf \
-  qt6-base qt6-declarative qt6-webengine qt6-websockets \
+  qt6-base qt6-declarative qt6-tools qt6-webengine qt6-websockets \
   mpv ffmpeg hicolor-icon-theme poppler
 
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -51,7 +51,7 @@ sudo dnf -y install \
   https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-41.noarch.rpm
 sudo dnf -y install \
   gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build \
-  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel \
+  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist qt6-qtwebengine-devel \
   qt6-qtwebsockets-devel mpv-libs-devel mesa-libGL-devel \
   ffmpeg poppler-utils
 
@@ -178,7 +178,7 @@ Verify that no `TypeError`, `ReferenceError`, or `Binding loop` lines appear.
 - Use C++20 (`CMAKE_CXX_STANDARD 20`, no compiler extensions) and keep builds warning-free under `-Wall -Wextra` (GCC/Clang) and `/W4 /utf-8 /permissive-` (MSVC).
 - Keep Qt 6.4 compatibility for Ubuntu 24.04; guard Qt 6.5+-only APIs with `#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)`.
 - Use Qt 6 CMake APIs (`qt_add_qml_module`, `qt_add_resources`, `qt_add_executable`). Keep all QML imports unversioned (`import QtQuick`, never `import QtQuick 2.15`).
-- Wrap every user-visible QML string in `qsTr()`, use natural Persian with proper ZWNJ (`U+200C`, `‌`), Persian `ی`/`ک`, and `هٔ`, and keep RTL/BiDi safety in mind (explicit menu widths with `popupMenuSafely()`, `LayoutMirroring.enabled: false` on URL/code inputs and progress bars).
+- Wrap every user-visible QML/C++ string in `qsTr()` / `tr()` / `QCoreApplication::translate()` with English source strings, and keep `translations/libreconnect_fa.ts` updated via `lupdate` with 100% finished natural Persian (proper ZWNJ `U+200C`, Persian `ی`/`ک`, `هٔ`, exact `%N` parity, and BiDi isolates only in `.ts` where needed). Keep RTL/BiDi safety in mind (explicit menu widths with `popupMenuSafely()`, `isRtl`-aware alignment/digits, and `LayoutMirroring.enabled: false` on URL/code inputs and progress bars).
 - Avoid Linux-only hardcoded paths (`/tmp`, `$HOME`). Use `QStandardPaths`, `QDir`, and `QTemporaryDir`.
 - Never log raw cookies, `BREEZESESSION`, tokens, or passwords under `LIBRECONNECT_LIVE_DEBUG=1`; pass URLs through `LibreConnect::FormatUtils::redactUrlForDebug()`.
 - Never rename `OrganizationName` or `ApplicationName` (`"LibreConnect"`), and keep `*.rnnn binary` in `.gitattributes`.
@@ -190,7 +190,7 @@ Put every bug-fix or feature test in the matching suite rather than appending ev
 
 | Suite | Subsystem & topics |
 | :--- | :--- |
-| `CoreTests` | `AudioFilterChain`, `bd.rnnn`, `AppSettings`, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator` |
+| `CoreTests` | `AudioFilterChain`, `bd.rnnn`, `AppSettings`, `TranslationManager`, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator` |
 | `PlayerTests` | `MpvItem` error handling, `TimelineEngine` probing & nested ZIPs, `WhiteboardEngine`, `ChatModel`, Unicode/Persian ZIP extraction |
 | `LiveTests` | `LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `LiveRoomBootstrap`, `LiveRoomClient`, `LiveFlvMuxer`, `LiveFlvTagReader`, `LiveMediaPublisher`, `LiveSessionRecorder`, PDF download interstitials |
 | `ExportTests` | `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser` |
@@ -205,4 +205,4 @@ Put every bug-fix or feature test in the matching suite rather than appending ev
 - Regression tests added to the matching suite among the 6 CTest targets, using isolated `QStandardPaths`/`QSettings`.
 - `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --parallel -V` passes (and ASan/UBSan passes for C++ memory/concurrency changes).
 - `bash -n install.sh && shellcheck -S warning install.sh` passes if `install.sh` was modified.
-- `AGENTS.md`, `docs/ARCHITECTURE.md`, or `docs/TROUBLESHOOTING.md` updated if invariants, modules, or user-facing behavior changed.
+- `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/TROUBLESHOOTING.md`, or `docs/TROUBLESHOOTING.fa.md` updated if invariants, modules, or user-facing behavior changed.

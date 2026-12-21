@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please check [docs/TROUBLESHOOTING.md](https://github.com/amirreza-a2a/libreconnect/blob/main/docs/TROUBLESHOOTING.md) first for common fixes (VPN, cookies, `mov_text` subtitles, Wayland/QtWebEngine, FFmpeg).
+        Please check [docs/TROUBLESHOOTING.md](https://github.com/amirreza-a2a/libreconnect/blob/main/docs/TROUBLESHOOTING.md) ([فارسی](https://github.com/amirreza-a2a/libreconnect/blob/main/docs/TROUBLESHOOTING.fa.md)) first for common fixes (VPN, cookies, `mov_text` subtitles, Wayland/QtWebEngine, FFmpeg).
         **Never paste raw cookies, `BREEZESESSION`, tokens, or passwords.**
 
   - type: dropdown
@@ -75,7 +75,7 @@ body:
     attributes:
       label: Redacted debug logs (optional)
       description: |
-        Run with `LIBRECONNECT_LIVE_DEBUG=1` (see docs/TROUBLESHOOTING.md) and double-check that no personal data, cookies, `BREEZESESSION`, or passwords remain.
+        Run with `LIBRECONNECT_LIVE_DEBUG=1` (see docs/TROUBLESHOOTING.md or docs/TROUBLESHOOTING.fa.md) and double-check that no personal data, cookies, `BREEZESESSION`, or passwords remain.
       render: shell
 
   - type: checkboxes

@@ -81,7 +81,7 @@ ColumnLayout {
 
                     Label {
                         Layout.fillWidth: true
-                        text: root.liveClient.roomName !== "" ? root.liveClient.roomName : qsTr("کلاینت نیتیو کلاس زنده (بتا)")
+                        text: root.liveClient.roomName !== "" ? root.liveClient.roomName : qsTr("Native Live Class Client (Beta)")
                         color: "#f1f5f9"
                         font.pixelSize: 13
                         font.bold: true
@@ -100,10 +100,10 @@ ColumnLayout {
 
             Flow {
                 Layout.fillWidth: root.width < 980
-                Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                Layout.alignment: Qt.AlignVCenter | (root.LayoutMirroring.enabled ? Qt.AlignLeft : Qt.AlignRight)
                 spacing: 8
 
-                // Recording Status Light (چراغ وضعیت ضبط)
+                // Recording Status Light
                 Rectangle {
                     id: recStatusPill
                     width: Math.min(240, recStatusRow.implicitWidth + 16)
@@ -201,20 +201,20 @@ ColumnLayout {
                             }
                             text: {
                                 if (root.liveClient.recordingState === LiveRoomClient.RecordingActive) {
-                                    return qsTr("در حال ضبط · %1 · %2")
+                                    return qsTr("Recording · %1 · %2")
                                         .arg(root.formatRecordingDuration(root.liveClient.recordingDurationSec))
                                         .arg(root.formatBytes(root.liveClient.recordingBytesWritten))
                                 }
                                 if (root.liveClient.recordingState === LiveRoomClient.RecordingFinalizing) {
-                                    return qsTr("در حال ذخیره...")
+                                    return qsTr("Saving...")
                                 }
                                 if (root.liveClient.recordingState === LiveRoomClient.RecordingSaved) {
-                                    return qsTr("در کتابخانه ذخیره شد")
+                                    return qsTr("Saved to library")
                                 }
                                 if (root.liveClient.recordingState === LiveRoomClient.RecordingError) {
-                                    return qsTr("خطا در ضبط کلاس")
+                                    return qsTr("Recording error")
                                 }
-                                return qsTr("آماده ضبط")
+                                return qsTr("Ready to record")
                             }
                         }
                     }
@@ -224,11 +224,11 @@ ColumnLayout {
                     compact: true
                     danger: root.liveClient.isRecording
                     enabled: root.liveClient.connected && root.liveClient.recordingState !== LiveRoomClient.RecordingFinalizing
-                    text: root.liveClient.isRecording ? qsTr("توقف ضبط") : qsTr("ضبط کلاس")
+                    text: root.liveClient.isRecording ? qsTr("Stop Recording") : qsTr("Record Class")
                     ToolTip.visible: hovered
                     ToolTip.text: root.liveClient.isRecording
-                                  ? qsTr("توقف ضبط و ذخیرهٔ بستهٔ آفلاین ‎.zip در کتابخانه")
-                                  : qsTr("شروع ضبط مستقیم کلاس در قالب ‎.zip آفلاین")
+                                  ? qsTr("Stop recording and save offline .zip package to library")
+                                  : qsTr("Start recording class directly as an offline .zip package")
                     onClicked: {
                         if (root.liveClient.isRecording) {
                             root.liveClient.stopRecording()
@@ -243,8 +243,8 @@ ColumnLayout {
                     primary: !root.liveClient.connected && !root.liveClient.connecting
                     enabled: root.liveClient.webSocketsSupported
                     text: (root.liveClient.connected || root.liveClient.connecting)
-                          ? qsTr("قطع اتصال")
-                          : qsTr("اتصال زنده به کلاس")
+                          ? qsTr("Disconnect")
+                          : qsTr("Connect to Live Class")
                     onClicked: {
                         if (root.liveClient.connected || root.liveClient.connecting) {
                             root.disconnectRequested()
@@ -258,13 +258,13 @@ ColumnLayout {
                     compact: true
                     primary: root.liveClient.handRaised
                     visible: root.liveClient.connected
-                    text: root.liveClient.handRaised ? qsTr("پایین آوردن دست") : qsTr("بالا بردن دست")
+                    text: root.liveClient.handRaised ? qsTr("Lower Hand") : qsTr("Raise Hand")
                     onClicked: root.liveClient.toggleRaiseHand()
                 }
 
                 AppButton {
                     compact: true
-                    text: qsTr("بازگشت به نمای وب")
+                    text: qsTr("Back to Web View")
                     onClicked: {
                         root.disconnectRequested()
                         root.switchToWebModeRequested()
@@ -303,7 +303,7 @@ ColumnLayout {
             color: "#fecaca"
             font.pixelSize: 12
             text: !root.liveClient.webSocketsSupported
-                  ? qsTr("ماژول Qt6::WebSockets هنگام کامپایل نصب نبوده است. برای فعال‌سازی حالت نیتیو، بستهٔ qt6-websockets-dev را نصب کرده و برنامه را دوباره بیلد کنید.")
+                  ? qsTr("Qt6::WebSockets was not installed at build time. To enable Native View, install qt6-websockets-dev and rebuild.")
                   : (root.liveClient.lastError !== "" ? root.liveClient.lastError : root.liveClient.publishError)
         }
     }
@@ -339,11 +339,11 @@ ColumnLayout {
                 font.pixelSize: 12
                 color: root.liveClient.recordingState === LiveRoomClient.RecordingSaved ? "#bbf7d0" : "#fecaca"
                 text: root.liveClient.recordingState === LiveRoomClient.RecordingSaved
-                      ? qsTr("در کتابخانه ذخیره شد: \u2066%1\u2069")
+                      ? qsTr("Saved to library: %1")
                             .arg(root.recordingFileNameOnly(root.liveClient.lastRecordedZipPath))
                       : (root.liveClient.recordingError !== ""
                          ? root.liveClient.recordingError
-                         : qsTr("ذخیره‌سازی ضبط کلاس با خطا مواجه شد."))
+                         : qsTr("Failed to save class recording."))
             }
 
             AppButton {
@@ -351,7 +351,7 @@ ColumnLayout {
                 primary: true
                 visible: root.liveClient.recordingState === LiveRoomClient.RecordingSaved
                          && root.liveClient.lastRecordedZipPath !== ""
-                text: qsTr("پخش در پخش‌کننده")
+                text: qsTr("Open in Player")
                 onClicked: {
                     const zipPath = root.liveClient.lastRecordedZipPath
                     root.dismissRecordingBannerRequested()

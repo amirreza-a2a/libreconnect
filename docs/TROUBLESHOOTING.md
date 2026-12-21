@@ -1,150 +1,152 @@
-# راهنمای رفع اشکال LibreConnect
+# LibreConnect Troubleshooting Guide
 
-این راهنما رایج‌ترین مشکلات هنگام پخش جلسات آفلاین، ورود به سامانهٔ دانشگاه، خروجی ویدیو و اجرا در لینوکس یا ویندوز را پوشش می‌دهد. اگر مشکل شما در این صفحه حل نشد، از بخش [گزارش مشکل جدید](https://github.com/amirreza-a2a/libreconnect/issues/new/choose) کمک بگیرید و لاگ پاک‌سازی‌شده را پیوست کنید.
+**English** | [فارسی](TROUBLESHOOTING.fa.md)
 
-## ۱. زیرنویس چت در ویدیوی MP4 خروجی دیده نمی‌شود
+This guide covers the most common issues with offline playback, university portal login, video export, and running LibreConnect on Linux or Windows. If your issue is not solved here, open a report on the [GitHub Issues](https://github.com/amirreza-a2a/libreconnect/issues/new/choose) page and attach a redacted debug log.
 
-**علامت مشکل:** گزینهٔ «افزودن چت کلاس به‌عنوان زیرنویس نرم» را در پنجرهٔ خروجی فعال کرده‌اید، اما هنگام پخش فایل MP4 در پخش‌کنندهٔ پیش‌فرض ویندوز (یا برخی پخش‌کننده‌های سبک)، پیام‌های چت نمایش داده نمی‌شوند.
+## 1. Chat subtitles do not appear in exported MP4 videos
 
-**علت:** برنامه چت کلاس را موقتاً در یک فایل `chat.srt` می‌سازد و آن را به‌صورت زیرنویس نرم (`mov_text` با برچسب `language=fas` و `title=Chat`) درون فایل MP4 قرار می‌دهد تا حجم ویدیو بالا نرود و متن روی تصویر حک نشود. در پنجرهٔ خروجی (`ExportDialog.qml`) هیچ گزینهٔ مستقلی برای ذخیرهٔ فایل جداگانهٔ `.srt` در کنار ویدیو وجود ندارد. برخی پخش‌کننده‌های پیش‌فرض (از جمله پخش‌کنندهٔ پیش‌فرض ویندوز) زیرنویس‌های نرم `mov_text` را به‌صورت پیش‌فرض خاموش نگه می‌دارند یا اصلاً نمایش نمی‌دهند.
+**Symptom:** You enabled "Include class chat as soft subtitles" in the export dialog, but when playing the MP4 in the default Windows media player (or another lightweight player), chat messages do not appear.
 
-**راه‌حل:**
+**Cause:** LibreConnect writes class chat to a temporary `chat.srt` file and muxes it into the MP4 as a soft subtitle track (`mov_text` with `language=fas` and `title=Chat`) so file sizes stay small and text is not burned into the video. `ExportDialog.qml` does not currently offer a separate sidecar `.srt` export toggle. Some default players (including Windows Media Player) keep `mov_text` subtitles off by default or ignore them altogether.
 
-۱. فایل MP4 را با یکی از پخش‌کننده‌هایی که از `mov_text` پشتیبانی کامل دارند باز کنید:
-- در برنامهٔ VLC: از منوی بالا مسیر `Subtitle → Sub Track → Chat - [Persian]` را انتخاب کنید.
-- در برنامهٔ mpv: با کلید `j` بین ترک‌های زیرنویس جابه‌جا شوید یا با کلید `v` زیرنویس را روشن و خاموش کنید.
-- در برنامهٔ PotPlayer (ویندوز): روی تصویر راست‌کلیک کرده و از منوی `Subtitles → Select Subtitles` ترک `Chat` را فعال کنید.
-۲. در تلگرام نیز می‌توانید هنگام پخش ویدیو، دکمهٔ زیرنویس (`CC`) را بزنید تا چت کلاس به‌صورت اختیاری نمایش داده شود.
-۳. اگر به فایل متنی جداگانهٔ چت نیاز دارید، فعلاً خروجی جداگانهٔ `.srt` از داخل برنامه ارائه نمی‌شود؛ باید با دستور زیر از فایل MP4 استخراجش کنید:
+**Fix:**
+
+1. Open the MP4 in a player with full `mov_text` support:
+   - **VLC:** Choose `Subtitle → Sub Track → Chat - [Persian]` from the menu bar.
+   - **mpv:** Press `j` to cycle subtitle tracks or `v` to toggle visibility.
+   - **PotPlayer (Windows):** Right-click the video and enable the `Chat` track under `Subtitles → Select Subtitles`.
+2. In Telegram, tap the subtitle (`CC`) button during playback to toggle class chat on or off.
+3. If you need a standalone `.srt` file, extract it from the MP4 with FFmpeg:
 
 ```bash
 ffmpeg -i lecture.mp4 -map 0:s:0 chat.srt
 ```
 
-## ۲. خطای ورود، `Not Authorized`، `Not Found` یا تداخل فیلترشکن (VPN)
+## 2. Sign-in errors, `Not Authorized`, `Not Found`, or VPN conflicts
 
-**علامت مشکل:** هنگام دانلود خودکار جزوه، دانلود دسته‌جمعی جلسات ضبط‌شده یا ورود به کلاس آنلاین، یکی از خطاهای `Not Authorized`، `Not Found`، هدایت دوباره به صفحهٔ لاگین یا قطع‌شدن ارتباط ظاهر می‌شود.
+**Symptom:** Automatic PDF downloads, batch recording downloads, or live class connections fail with `Not Authorized`, `Not Found`, redirect loops back to a login page, or sudden disconnects.
 
-**علت:** سه دلیل اصلی دارد:
-- روشن بودن VPN یا پروکسی روی دامنه‌های دانشگاهی (`*.ac.ir`) باعث می‌شود سرور دانشگاه نشست شما را رد کند یا اتصال را ببندد.
-- کوکی‌های نشست قبلی (به‌ویژه `BREEZESESSION`) منقضی یا خراب شده‌اند.
-- آدرس ذخیره‌شده در بخش سرور به پورتال عمومی (مثل `sess.*` یا `lms.*`) اشاره می‌کند و نه به سرور واقعی ادوبی کانکت (مثل `vc2.shirazu.ac.ir`).
+**Cause:** There are three common causes:
+- An active VPN or proxy on university domains (`*.ac.ir`) causes the server to reject or drop your session.
+- Stored session cookies (especially `BREEZESESSION`) are expired or corrupted.
+- The saved server URL points to a generic portal (`sess.*`, `lms.*`) rather than the actual Adobe Connect host (for example, `vc2.shirazu.ac.ir`).
 
-**راه‌حل:**
+**Fix:**
 
-۱. ابتدا VPN را برای دامنه‌های `*.ac.ir` خاموش یا روی حالت Bypass بگذارید و دوباره امتحان کنید.
-۲. پنجرهٔ «تنظیمات LibreConnect» را باز کنید و در بخش «حریم خصوصی و حافظهٔ برنامه»:
-- اگر فقط با یک دانشگاه مشکل دارید، روی دکمهٔ «پاک کردن همین سرور» بزنید.
-- اگر مشکل روی چند سرور یا پس از تغییر حساب کاربری تکرار می‌شود، روی دکمهٔ «پاک کردن همه» بزنید.
-۳. در تب کلاس آنلاین، دوباره از طریق سامانهٔ دانشگاه (SSO) وارد شوید تا نشست تازه ذخیره شود.
-۴. در بخش «سرور دانشگاه و دانلودها» بررسی کنید که فیلد «آدرس پیش‌فرض سامانهٔ کلاس آنلاین دانشگاه:» نشانی مستقیم سرور ادوبی کانکت را دارد، نه نشانی صفحهٔ ورود پورتال یا سامانهٔ گلستان. در صورت تغییر، نشانی درست را بنویسید و دکمهٔ «ذخیره» (یا «افزودن» برای دانشگاه تازه) را بزنید.
-۵. اگر نشانی دانلود ضبط‌شده همچنان `Not Found` برمی‌گرداند، الگوی آدرس را در مرورگر خودتان آزمایش کنید و با باز کردن یک گزارش با قالب پشتیبانی دانشگاه (University Support) نشانی‌های پاک‌سازی‌شده را برای ما بفرستید.
+1. Turn off your VPN or add a bypass rule for `*.ac.ir` domains and retry.
+2. Open **LibreConnect Settings** and go to **Privacy & App Storage**:
+   - Click **Clear This Server** if only one university is affected.
+   - Click **Clear All** if the problem affects multiple servers or happens after switching accounts.
+3. Sign back in via your university SSO portal in the **Live Class & Portal** tab so fresh session cookies are saved.
+4. Under **University Server & Downloads**, verify that **Default university Adobe Connect server URL:** points to the Adobe Connect host itself, not a generic login portal or LMS wrapper. Update it and click **Save** (or **Add** for a new university).
+5. If a recording download still returns `Not Found`, test the URL pattern in your browser and submit a **University Support** issue with redacted URLs.
 
-## ۳. فایل PDF اسلایدها در آرشیو آفلاین `.zip` دیده نمی‌شود
+## 3. Instructor PDF slides are missing from an offline `.zip` archive
 
-**علامت مشکل:** جلسهٔ ضبط‌شده باز می‌شود و صدا و خط‌کشی‌های وایت‌برد پخش می‌شوند، اما جزوهٔ استاد زیر دست‌خط نیست و پنجرهٔ «فایل PDF استاد در این زیپ وجود ندارد» باز می‌شود.
+**Symptom:** The recorded session opens with audio and whiteboard strokes, but the instructor's slides are missing beneath the annotations and the dialog **"Instructor PDF is missing from this ZIP"** appears.
 
-**علت:** سرور ادوبی کانکت فایل PDF آپلودشدهٔ استاد را درون آرشیو `.zip` ضبط‌شده قرار نمی‌دهد؛ فقط مسیر دانلود آن در فایل متادیتا (`ftcontent*.xml`) ثبت می‌شود. برای حفظ حریم خصوصی، برنامه هیچ‌گاه بدون اجازهٔ کاربر پوشه‌های سیستم را جست‌وجو نمی‌کند.
+**Cause:** Adobe Connect does not bundle uploaded instructor PDFs inside recorded `.zip` archives; it only stores the download path in metadata (`ftcontent*.xml`). For privacy, LibreConnect never scans system folders without your permission.
 
-**راه‌حل:** از میان گزینه‌های پنجرهٔ «فایل PDF استاد در این زیپ وجود ندارد»، یکی را انتخاب کنید:
+**Fix:** Choose one of the options in the **"Instructor PDF is missing from this ZIP"** dialog:
 
-- اگر به اینترنت دانشگاه دسترسی دارید و در تب کلاس آنلاین وارد شده‌اید، دکمهٔ «دانلود خودکار از سرور دانشگاه» را بزنید. در صورت نیاز به احراز هویت تازه، دکمهٔ «رفتن به تب کلاس آنلاین برای ورود به سامانه» ظاهر می‌شود؛ وارد سامانه شوید و دانلود را تکرار کنید.
-- اگر فایل جزوه را قبلاً روی سیستم ذخیره کرده‌اید، دکمهٔ «جست‌وجو در پوشه‌های سیستم (پوشهٔ کلاس و Downloads)» را بزنید تا برنامه فقط همان دو محل را بررسی کند.
-- اگر فایل جای دیگری است، دکمهٔ «انتخاب دستی فایل PDF» را بزنید و فایل را معرفی کنید. مسیر انتخاب‌شده برای دفعات بعد به خاطر سپرده می‌شود.
-- برای تماشای جلسه بدون اسلاید، روی «ادامه بدون PDF» بزنید. در صورت نیاز به لغو دانلود در حال انجام نیز دکمهٔ «لغو دانلود» فعال است.
+- Click **Download Automatically from Server** if you can reach your university server and have signed in on the **Live Class & Portal** tab. If fresh authentication is required, click **Open Live Class tab to sign in**, sign in, and retry.
+- Click **Search system folders (class folder, Downloads, Documents)** if you already downloaded the PDF locally. LibreConnect checks only those three locations.
+- Click **Choose PDF Manually** if the file is stored elsewhere. The chosen path is remembered for future sessions.
+- Click **Continue Without PDF** to watch without slides (or **Cancel Download** to abort an active download).
 
-## ۴. مشکل گرافیک، Wayland، QtWebEngine یا ناسازگاری Qt در آرچ لینوکس
+## 4. Graphics issues, Wayland, QtWebEngine, or Qt ABI mismatches on Arch Linux
 
-**علامت مشکل:** پنجرهٔ برنامه سیاه باز می‌شود، هنگام پخش ویدیو یا باز کردن تب کلاس آنلاین بسته می‌شود (crash)، یا در آرچ لینوکس، مانجارو و EndeavourOS بعد از به‌روزرسانی سیستم خطای ABI یا پیدانشدن کتابخانهٔ Qt می‌گیرید.
+**Symptom:** The window renders black, crashes during playback or when opening the Live Class tab, or reports missing Qt libraries / ABI mismatches after a rolling system update on Arch Linux, Manjaro, or EndeavourOS.
 
-**علت:** ترکیب رندر OpenGL (لازم برای `libmpv` و `QtWebEngineQuick`) روی برخی درایورهای Wayland یا سندباکس Chromium باعث کرش می‌شود. در توزیع‌های rolling-release مثل آرچ لینوکس، به‌روزرسانی نسخهٔ سیستم `qt6-base` یا `mpv` گاهی با بستهٔ `.pkg.tar.zst` ساخته‌شده روی نسخهٔ قدیمی‌تر ناسازگار می‌شود.
+**Cause:** OpenGL RHI rendering (required by `libmpv` and `QtWebEngineQuick`) or Chromium's sandbox can fail on certain Wayland drivers. On rolling-release distros, upgrading system `qt6-base` or `mpv` can temporarily break a `.pkg.tar.zst` built against older libraries.
 
-**راه‌حل:**
+**Fix:**
 
-۱. اگر روی Wayland با صفحهٔ سیاه یا کرش روبه‌رو شدید، برنامه را موقتاً با لایهٔ XWayland اجرا کنید:
+1. On Wayland black screens or crashes, launch temporarily via XWayland:
 
 ```bash
 QT_QPA_PLATFORM=xcb libreconnect
 ```
 
-۲. اگر تب کلاس آنلاین (`QtWebEngine`) بسته می‌شود یا پیام sandbox می‌دهد، متغیر محیطی زیر را هنگام اجرا اضافه کنید (در AppImage و بستهٔ پرتابل لینوکس این مقدار به‌صورت خودکار تنظیم می‌شود):
+2. If the Live Class tab (`QtWebEngine`) crashes or reports a sandbox error, set `QTWEBENGINE_DISABLE_SANDBOX=1` (already applied automatically inside the Linux AppImage and portable bundle):
 
 ```bash
 QTWEBENGINE_DISABLE_SANDBOX=1 libreconnect
 ```
 
-۳. روی آرچ لینوکس و مانجارو، اگر پس از آپدیت سیستم خطای کتابخانه یا ABI گرفتید، تا زمان بازسازی بستهٔ بومی می‌توانید از نسخهٔ خودکفای AppImage (یا نسخهٔ پرتابل بدون نیاز به FUSE) استفاده کنید. این بسته‌ها تمام کتابخانه‌های Qt 6، `libmpv` و `FFmpeg` را داخل خودشان دارند و تحت تأثیر آپدیت سیستم قرار نمی‌گیرند:
+3. On Arch Linux / Manjaro, if a system upgrade causes ABI or shared-library errors before the native package is rebuilt, switch to the self-contained AppImage (or FUSE-free portable bundle), which ships Qt 6, `libmpv`, and `FFmpeg` together:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amirreza-a2a/libreconnect/main/install.sh | bash -s -- --method appimage
 ```
 
-## ۵. خطای `FFmpeg`، `libmpv`، صدا و موتور DeepFilterNet3
+## 5. `FFmpeg`, `libmpv`, audio, and DeepFilterNet3 errors
 
-**علامت مشکل:** دکمهٔ خروجی MP4/M4A هشدار نبود `FFmpeg` نشان می‌دهد، برنامه هنگام اجرا یا پخش خطای نبود یا بارگذاری‌نشدن `libmpv` می‌دهد، حالت «استودیو» صدای خفه یا قطع‌ووصلی دارد، یا میکروفون و وب‌کم در حالت زندهٔ بومی (Native Live Mode) کار نمی‌کنند.
+**Symptom:** The export dialog warns that `FFmpeg` is missing, startup or playback reports missing/unloadable `libmpv`, **Studio** mode sounds muffled or stutters, or microphone/webcam capture fails in Native Live Mode.
 
-**علت:** ابزار `FFmpeg` یا کتابخانهٔ `libmpv` روی سیستم نصب یا کنار فایل اجرایی قرار نگرفته است، افزونهٔ زندهٔ DeepFilterNet3 در برخی سیستم‌های ضعیف‌تر یا پس از تغییر پیکربندی خطا می‌دهد، یا دسترسی سیستم‌عامل به میکروفون و دوربین محدود شده است.
+**Cause:** `FFmpeg` or `libmpv` is missing or not next to the executable, live DeepFilterNet3 processing is struggling on weaker hardware or hit a filter error, or OS microphone/camera permissions are blocked.
 
-**راه‌حل:**
+**Fix:**
 
-### نبود ابزار `FFmpeg` هنگام خروجی گرفتن
+### Missing `FFmpeg` during export
 
-هشدار داخل پنجرهٔ خروجی (`ExportDialog.qml`) فعلاً روی همهٔ سیستم‌عامل‌ها متن `sudo apt install ffmpeg` را نشان می‌دهد، اما دستور نصب بسته به سیستم‌عامل شما فرق دارد:
+The in-app warning inside `ExportDialog.qml` currently prints `sudo apt install ffmpeg` across all platforms, but the exact install command depends on your OS:
 
-- در اوبونتو و دبیان:
+- **Ubuntu / Debian:**
 
 ```bash
 sudo apt install ffmpeg
 ```
 
-- در آرچ لینوکس و مانجارو:
+- **Arch Linux / Manjaro:**
 
 ```bash
 sudo pacman -S ffmpeg
 ```
 
-- در فدورا ۴۱ به بالا (پس از فعال‌سازی RPM Fusion Free):
+- **Fedora 41+ (after enabling RPM Fusion Free):**
 
 ```bash
 sudo dnf install ffmpeg
 ```
 
-- در ویندوز: نصاب رسمی `*-win64-setup.exe` و آرشیو پرتابل `*-win64-portable.zip` فایل‌های `ffmpeg.exe`، `ffprobe.exe` و `libmpv-2.dll` را همراه خود دارند. اگر خودتان از سورس بیلد کرده‌اید، فایل‌های `ffmpeg.exe` و `ffprobe.exe` را کنار `libreconnect.exe` یا داخل مسیر `PATH` قرار دهید.
+- **Windows:** Official `*-win64-setup.exe` and `*-win64-portable.zip` releases bundle `ffmpeg.exe`, `ffprobe.exe`, and `libmpv-2.dll`. When building from source, place `ffmpeg.exe` and `ffprobe.exe` next to `libreconnect.exe` or on `PATH`.
 
-### نبود یا خطای بارگذاری `libmpv`
+### Missing or unloadable `libmpv`
 
-- در ویندوز: اگر از بستهٔ پرتابل یا نصاب استفاده می‌کنید، بررسی کنید فایل `libmpv-2.dll` کنار `libreconnect.exe` موجود باشد و آنتی‌ویروس آن را قرنطینه نکرده باشد. اگر از سورس بیلد کرده‌اید، `libmpv-2.dll` را از پوشهٔ `deps/mpv` داخل پوشهٔ `build/` کپی کنید.
-- در لینوکس: در نصب‌های بومی، بستهٔ `mpv` (یا `libmpv2` در اوبونتو/دبیان و `mpv-libs` در فدورا) را نصب یا به‌روزرسانی کنید. اگر پس از آپدیت سیستم با خطای نبود `libmpv.so` روبه‌رو شدید، نسخهٔ خودکفای AppImage یا پرتابل را اجرا کنید.
+- **Windows:** Verify `libmpv-2.dll` is present next to `libreconnect.exe` and not quarantined by antivirus software. For source builds, copy `libmpv-2.dll` from `deps/mpv` into `build/`.
+- **Linux:** For native package installs, install or update `mpv` (`libmpv2` on Ubuntu/Debian, `mpv-libs` on Fedora). If a system update broke `libmpv.so`, run the self-contained AppImage or portable bundle.
 
-### تفاوت DeepFilterNet3 در لینوکس و ویندوز و بازگشت خودکار (Fallback)
+### DeepFilterNet3 differences (Linux vs Windows) and automatic fallback
 
-در بخش «موتور استودیویی پیشرفته (DeepFilterNet3)» داخل «تنظیمات LibreConnect» (زیر «پخش‌کننده و نمایش»)، رفتار حالت «استودیو» در دو سیستم‌عامل متفاوت است:
+Under **LibreConnect Settings → Playback & Display → Advanced Studio Engine (DeepFilterNet3)**, Studio mode behaves differently per platform:
 
-- در لینوکس `x86_64`: با زدن «دانلود و نصب»، حدود ۸۹ مگابایت دانلود و با `SHA-256` تأیید می‌شود. این دانلود هم ابزار خط فرمان خروجی و هم افزونهٔ زندهٔ `libdeep_filter_ladspa.so` برای پخش هم‌زمان را شامل می‌شود.
-- در ویندوز `x86_64`: دانلود حدود ۲۷ مگابایت است و فقط ابزار CLI برای پردازش استودیویی خروجی MP4/M4A نصب می‌شود. در پخش زنده همچنان مدل عصبی داخلی سبک (`bd.rnnn` با حجم حدود ۳۰۰ کیلوبایت) فعال است.
+- **Linux `x86_64`:** Clicking **Download & Install** fetches ~89 MB (SHA-256 verified) containing both the export CLI and the live `libdeep_filter_ladspa.so` playback plugin.
+- **Windows `x86_64`:** The ~27 MB download installs the export CLI only for MP4/M4A studio denoising; live playback continues using the built-in ~300 KB neural model (`bd.rnnn`).
 
-اگر روی لینوکس پردازش زنده با DeepFilterNet3 خطا بدهد یا گزینهٔ «استفاده از DeepFilterNet3 در حالت «استودیو»» را خاموش کنید، برنامه به‌طور خودکار در زنجیرهٔ `DeepFilterNet3 → bd.rnnn → afftdn` عقب‌نشینی می‌کند تا صدا قطع نشود. روی سیستم‌های ضعیف‌تر می‌توانید حالت «تقویت پیش‌فرض صدای استاد» را روی «شفاف» یا «خاموش» بگذارید.
+If live DeepFilterNet3 fails on Linux or you disable **Use DeepFilterNet3 in Studio mode**, LibreConnect falls back automatically across `DeepFilterNet3 → bd.rnnn → afftdn` so audio stays uninterrupted. On lower-end hardware, set **Default instructor voice enhancement** to **Clear** or **Off**.
 
-### مجوز میکروفون و وب‌کم در کلاس زنده
+### Microphone and webcam permissions in Native Live Mode
 
-- در ویندوز ۱۰ و ۱۱: مسیر `Settings → Privacy & security → Microphone / Camera` را بررسی کنید و اجازهٔ دسترسی برای برنامه‌های دسکتاپ را فعال بگذارید.
-- در لینوکس: از نصب بودن PipeWire/PulseAudio (برای صدا) و دسترسی کاربرتان به `/dev/video*` (برای وب‌کم) مطمئن شوید. سپس داخل برنامه فهرست دستگاه‌ها را دوباره تازه‌سازی کنید.
+- **Windows 10/11:** Open `Settings → Privacy & security → Microphone / Camera` and allow desktop app access.
+- **Linux:** Make sure PipeWire/PulseAudio is running (audio) and your user can access `/dev/video*` (webcam), then refresh the device list inside the app.
 
-## ۶. جمع‌آوری لاگ پاک‌سازی‌شده (`LIBRECONNECT_LIVE_DEBUG=1`)
+## 6. Collecting redacted debug logs (`LIBRECONNECT_LIVE_DEBUG=1`)
 
-**علامت مشکل:** برای بررسی خطای اتصال کلاس آنلاین، پخش صدا یا دانلود دسته‌جمعی نیاز به لاگ دقیق دارید، اما نمی‌خواهید اطلاعات ورود یا نشست خودتان را لو بدهید.
+**Symptom:** You need detailed logs for live connection, audio, or batch download failures without leaking credentials or session cookies.
 
-**علت:** لاگ‌های عادی برنامه جزئیات پروتکل زنده و دانلود را ثبت نمی‌کنند. با فعال کردن متغیر محیطی `LIBRECONNECT_LIVE_DEBUG=1` این گزارش‌ها چاپ می‌شوند و برنامه پیش از چاپ هر نشانی اینترنتی، آن را از تابع `FormatUtils::redactUrlForDebug()` عبور می‌دهد.
+**Cause:** Default logging omits protocol and download diagnostics. Setting `LIBRECONNECT_LIVE_DEBUG=1` enables verbose logs while running URLs through `FormatUtils::redactUrlForDebug()`.
 
-**راه‌حل:**
+**Fix:**
 
-در لینوکس (ترمینال Bash):
+On Linux (Bash):
 
 ```bash
 LIBRECONNECT_LIVE_DEBUG=1 libreconnect 2>&1 | tee libreconnect-debug.log
 ```
 
-در ویندوز (PowerShell؛ چون `libreconnect.exe` برنامهٔ گرافیکی بدون کنسول پیش‌فرض است، تنظیم `QT_ASSUME_STDERR_HAS_CONSOLE` و هدایت صریح خروجی باعث می‌شود تمام لاگ‌ها ذخیره شوند):
+On Windows (PowerShell; because `libreconnect.exe` is a GUI binary with no attached console, set `QT_ASSUME_STDERR_HAS_CONSOLE` and redirect stderr explicitly):
 
 ```powershell
 $env:LIBRECONNECT_LIVE_DEBUG = "1"
@@ -153,8 +155,8 @@ Start-Process -FilePath "C:\Path\To\libreconnect.exe" -NoNewWindow -Wait `
   -RedirectStandardError "$HOME\Desktop\libreconnect-debug.log"
 ```
 
-تابع `FormatUtils::redactUrlForDebug()` پیش از ثبت لاگ، نام کاربری و رمز درون نشانی (userinfo) را حذف می‌کند و مقدار پارامترهای حساس زیر (و شکل URL-encoded آن‌ها) را با `<REDACTED>` جایگزین می‌کند:
+`FormatUtils::redactUrlForDebug()` strips URL userinfo and replaces the values of these sensitive query parameters (including URL-encoded forms) with `<REDACTED>`:
 
-پارامترهای حساس: `ticket`، `session`، `BREEZESESSION`، `token`، `access_token`، `id_token`، `refresh_token`، `auth`، `authToken`، `sessionToken`، `sessionId`، `breezeSession`، `password`، `passwd`، `pwd`، `secret`، `code`، `jsessionid`، `SAMLResponse` و `SAMLRequest`.
+`ticket`, `session`, `BREEZESESSION`, `token`, `access_token`, `id_token`, `refresh_token`, `auth`, `authToken`, `sessionToken`, `sessionId`, `breezeSession`, `password`, `passwd`, `pwd`, `secret`, `code`, `jsessionid`, `SAMLResponse`, and `SAMLRequest`.
 
-پیش از پیوست کردن فایل `libreconnect-debug.log` به GitHub Issue، یک بار متن آن را چشمی مرور کنید تا مطمئن شوید نام کاربری، شمارهٔ دانشجویی یا آدرس شخصی خصوصی شما داخل متن پیام‌های وب‌سایت یا مسیر پوشه‌ها باقی نمانده است.
+Always review `libreconnect-debug.log` visually before attaching it to a GitHub issue to ensure no username, student ID, or private path remains in page text or folder names.

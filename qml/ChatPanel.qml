@@ -29,7 +29,7 @@ Rectangle {
                 spacing: 8
 
                 Label {
-                    text: qsTr("چت‌های کلاس")
+                    text: qsTr("Class Chat")
                     font.bold: true
                     font.pixelSize: 14
                     color: "#f8fafc"
@@ -48,7 +48,7 @@ Rectangle {
                     Label {
                         id: countLabel
                         anchors.centerIn: parent
-                        text: qsTr("%1 پیام").arg(root.chatModel.totalCount)
+                        text: qsTr("%1 messages").arg(root.chatModel.totalCount)
                         color: "#93c5fd"
                         font.pixelSize: 11
                     }
@@ -56,7 +56,7 @@ Rectangle {
 
                 AppButton {
                     compact: true
-                    text: qsTr("بستن")
+                    text: qsTr("Close")
                     onClicked: root.closeRequested()
                 }
             }

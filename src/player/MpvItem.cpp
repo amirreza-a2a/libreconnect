@@ -956,7 +956,7 @@ void MpvItem::syncAllTracks(bool forceSeek)
     }
 
     const QString summary = activeNames.isEmpty()
-                                ? tr("سکوت (گپ بین فایل‌ها)")
+                                ? tr("Silence (gap between files)")
                                 : activeNames.join(QStringLiteral(" + "));
     if (summary != m_activeTracksText) {
         m_activeTracksText = summary;

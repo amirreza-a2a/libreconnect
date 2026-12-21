@@ -184,7 +184,7 @@ bool LiveSessionRecorder::start(const QString &downloadsDir, const QString &room
 {
     if (m_state != State::Idle) {
         if (errorOut) {
-            *errorOut = tr("ضبط قبلی هنوز در حال اجرا یا ذخیره‌سازی است.");
+            *errorOut = tr("A previous recording is still running or saving.");
         }
         return false;
     }
@@ -192,13 +192,13 @@ bool LiveSessionRecorder::start(const QString &downloadsDir, const QString &room
     const QString cleanDir = QDir::cleanPath(downloadsDir.trimmed());
     if (cleanDir.isEmpty()) {
         if (errorOut) {
-            *errorOut = tr("پوشهٔ ذخیرهٔ ضبط مشخص نشده است.");
+            *errorOut = tr("Recording output folder is not set.");
         }
         return false;
     }
     if (!QDir().mkpath(cleanDir)) {
         if (errorOut) {
-            *errorOut = tr("ساخت پوشهٔ ذخیره ناموفق بود: %1").arg(cleanDir);
+            *errorOut = tr("Failed to create output folder: %1").arg(cleanDir);
         }
         return false;
     }
@@ -210,7 +210,7 @@ bool LiveSessionRecorder::start(const QString &downloadsDir, const QString &room
     stagingTemplate.setAutoRemove(false);
     if (!stagingTemplate.isValid()) {
         if (errorOut) {
-            *errorOut = tr("ساخت پوشهٔ موقت ضبط در مسیر %1 ناموفق بود.").arg(cleanDir);
+            *errorOut = tr("Failed to create temporary recording folder in %1.").arg(cleanDir);
         }
         return false;
     }
@@ -408,7 +408,7 @@ void LiveSessionRecorder::pushChatMessage(const QString &sender,
     m_chatWriter->writeTextElement(QStringLiteral("String"),
                                    (relMs == 0 && hasWhen) ? QStringLiteral("setHistory6") : QStringLiteral("sendMessage6"));
     m_chatWriter->writeStartElement(QStringLiteral("Object"));
-    m_chatWriter->writeTextElement(QStringLiteral("fromName"), safeSender.isEmpty() ? tr("کاربر") : safeSender);
+    m_chatWriter->writeTextElement(QStringLiteral("fromName"), safeSender.isEmpty() ? tr("User") : safeSender);
     if (!safePid.isEmpty()) {
         m_chatWriter->writeTextElement(QStringLiteral("fromPID"), safePid);
     }
@@ -573,7 +573,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
     const QDir dir(stagingDir);
     if (!dir.exists()) {
         if (errorOut) {
-            *errorOut = tr("پوشهٔ موقت ضبط یافت نشد.");
+            *errorOut = tr("Temporary recording folder was not found.");
         }
         return false;
     }
@@ -581,13 +581,13 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
     const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
     if (entries.isEmpty()) {
         if (errorOut) {
-            *errorOut = tr("هیچ فایلی برای ذخیره‌سازی ضبط وجود ندارد.");
+            *errorOut = tr("There are no recorded files to save.");
         }
         return false;
     }
     if (entries.size() > std::numeric_limits<quint16>::max()) {
         if (errorOut) {
-            *errorOut = tr("تعداد فایل‌های ضبط‌شده بیش از حد مجاز فرمت ZIP است.");
+            *errorOut = tr("Too many recorded files for the ZIP format.");
         }
         return false;
     }
@@ -596,7 +596,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
     QSaveFile outZip(destZipPath);
     if (!outZip.open(QIODevice::WriteOnly)) {
         if (errorOut) {
-            *errorOut = tr("ایجاد فایل ZIP ممکن نیست: %1").arg(outZip.errorString());
+            *errorOut = tr("Unable to create ZIP file: %1").arg(outZip.errorString());
         }
         return false;
     }
@@ -611,7 +611,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
         if (rawSize < 0 || static_cast<quint64>(rawSize) > std::numeric_limits<quint32>::max()) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("اندازهٔ فایل %1 از سقف ۴ گیگابایت فرمت ZIP استاندارد بیشتر است.").arg(fi.fileName());
+                *errorOut = tr("File %1 exceeds the 4 GB standard ZIP limit.").arg(fi.fileName());
             }
             return false;
         }
@@ -620,7 +620,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
         if (nameUtf8.size() > std::numeric_limits<quint16>::max()) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("نام فایل بیش از حد طولانی است: %1").arg(fi.fileName());
+                *errorOut = tr("File name is too long: %1").arg(fi.fileName());
             }
             return false;
         }
@@ -629,7 +629,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
         if (!inFile.open(QIODevice::ReadOnly)) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("خواندن فایل موقت ناموفق بود: %1").arg(fi.fileName());
+                *errorOut = tr("Failed to open temporary file for reading: %1").arg(fi.fileName());
             }
             return false;
         }
@@ -642,7 +642,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
             if (n < 0) {
                 outZip.cancelWriting();
                 if (errorOut) {
-                    *errorOut = tr("خطا در خواندن فایل %1").arg(fi.fileName());
+                    *errorOut = tr("Error reading file %1").arg(fi.fileName());
                 }
                 return false;
             }
@@ -655,7 +655,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
             || !inFile.seek(0)) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("بازخوانی فایل موقت ناموفق بود: %1").arg(fi.fileName());
+                *errorOut = tr("Failed to reopen temporary file: %1").arg(fi.fileName());
             }
             return false;
         }
@@ -667,7 +667,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
             || currentOffset + localHeaderSize + size32 > std::numeric_limits<quint32>::max()) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("حجم کل آرشیو از سقف ۴ گیگابایت فرمت ZIP استاندارد بیشتر است.");
+                *errorOut = tr("Total archive size exceeds the 4 GB standard ZIP limit.");
             }
             return false;
         }
@@ -694,7 +694,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
         if (outZip.write(localHdr) != localHdr.size()) {
             outZip.cancelWriting();
             if (errorOut) {
-                *errorOut = tr("خطا در نوشتن سرآیند ZIP: %1").arg(outZip.errorString());
+                *errorOut = tr("Error writing ZIP header: %1").arg(outZip.errorString());
             }
             return false;
         }
@@ -705,14 +705,14 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
             if (n < 0) {
                 outZip.cancelWriting();
                 if (errorOut) {
-                    *errorOut = tr("خطا در کپی فایل %1").arg(fi.fileName());
+                    *errorOut = tr("Error copying file %1").arg(fi.fileName());
                 }
                 return false;
             }
             if (n > 0 && outZip.write(chunkBuf.constData(), n) != n) {
                 outZip.cancelWriting();
                 if (errorOut) {
-                    *errorOut = tr("خطا در نوشتن فایل ZIP: %1").arg(outZip.errorString());
+                    *errorOut = tr("Error writing ZIP file: %1").arg(outZip.errorString());
                 }
                 return false;
             }
@@ -734,7 +734,7 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
     if (cdOffset > std::numeric_limits<quint32>::max()) {
         outZip.cancelWriting();
         if (errorOut) {
-            *errorOut = tr("اندازهٔ آرشیو بیش از سقف ZIP استاندارد است.");
+            *errorOut = tr("Archive size exceeds the standard ZIP limit.");
         }
         return false;
     }
@@ -779,14 +779,14 @@ bool LiveSessionRecorder::writeStoredZipFromDirectory(const QString &stagingDir,
     if (outZip.write(centralDir) != centralDir.size() || outZip.write(eocd) != eocd.size()) {
         outZip.cancelWriting();
         if (errorOut) {
-            *errorOut = tr("خطا در نوشتن فهرست پایانی ZIP: %1").arg(outZip.errorString());
+            *errorOut = tr("Error writing ZIP central directory: %1").arg(outZip.errorString());
         }
         return false;
     }
 
     if (!outZip.commit()) {
         if (errorOut) {
-            *errorOut = tr("نهایی‌سازی فایل ZIP ناموفق بود: %1").arg(outZip.errorString());
+            *errorOut = tr("Failed to finalize ZIP file: %1").arg(outZip.errorString());
         }
         return false;
     }

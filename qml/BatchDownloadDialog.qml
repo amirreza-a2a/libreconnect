@@ -71,8 +71,8 @@ Rectangle {
                         Label {
                             Layout.fillWidth: true
                             text: root.queueModel.courseName !== ""
-                                  ? qsTr("دانلود گروهی جلسات — %1").arg(root.queueModel.courseName)
-                                  : qsTr("دانلود گروهی جلسات ضبط‌شده")
+                                  ? qsTr("Batch Download: %1").arg(root.queueModel.courseName)
+                                  : qsTr("Batch Download Recordings")
                             font.pixelSize: 16
                             font.bold: true
                             color: "#f8fafc"
@@ -85,7 +85,7 @@ Rectangle {
                                 let parts = []
                                 if (root.queueModel.teacherName !== "") parts.push(root.queueModel.teacherName)
                                 if (root.queueModel.semester !== "") parts.push(root.queueModel.semester)
-                                parts.push(qsTr("مسیر ذخیره: %1").arg(root.queueModel.targetFolder))
+                                parts.push(qsTr("Save to: %1").arg(root.queueModel.targetFolder))
                                 return parts.join("  •  ")
                             }
                             font.pixelSize: 11
@@ -96,13 +96,13 @@ Rectangle {
 
                     AppButton {
                         compact: true
-                        text: qsTr("باز کردن پوشه")
+                        text: qsTr("Open Folder")
                         onClicked: root.queueModel.openTargetFolder()
                     }
 
                     AppButton {
                         compact: true
-                        text: root.queueModel.running ? qsTr("مخفی کردن") : qsTr("بستن")
+                        text: root.queueModel.running ? qsTr("Hide") : qsTr("Close")
                         onClicked: root.closed()
                     }
                 }
@@ -131,21 +131,21 @@ Rectangle {
                     AppButton {
                         compact: true
                         enabled: !root.queueModel.running
-                        text: qsTr("انتخاب همه (%1)").arg(root.queueModel.totalCount)
+                        text: qsTr("Select All (%1)").arg(root.queueModel.totalCount)
                         onClicked: root.queueModel.selectAll()
                     }
 
                     AppButton {
                         compact: true
                         enabled: !root.queueModel.running
-                        text: qsTr("فقط دانلودنشده‌ها")
+                        text: qsTr("Not Downloaded Only")
                         onClicked: root.queueModel.selectNotDownloaded()
                     }
 
                     AppButton {
                         compact: true
                         enabled: !root.queueModel.running
-                        text: qsTr("لغو انتخاب")
+                        text: qsTr("Deselect All")
                         onClicked: root.queueModel.selectNone()
                     }
 
@@ -173,7 +173,7 @@ Rectangle {
                             Label {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
-                                text: qsTr("جست‌وجو در جلسات...")
+                                text: qsTr("Search sessions...")
                                 color: "#64748b"
                                 font.pixelSize: 11
                                 visible: filterInput.text === "" && !filterInput.activeFocus
@@ -368,7 +368,7 @@ Rectangle {
                                 compact: true
                                 primary: rowWrapper.status === "done"
                                 visible: rowWrapper.existsOnDisk && rowWrapper.status !== "downloading"
-                                text: qsTr("پخش")
+                                text: qsTr("Play")
                                 onClicked: {
                                     // Emit play before closing; Main.qml closes the Loader via onPlayDownloadedZipRequested
                                     const targetPath = rowWrapper.filePath
@@ -440,7 +440,7 @@ Rectangle {
                             Layout.fillWidth: true
                             text: root.queueModel.summaryText !== ""
                                   ? root.queueModel.summaryText
-                                  : qsTr("%1 جلسه از %2 جلسه انتخاب شده است")
+                                  : qsTr("%1 of %2 sessions selected")
                                         .arg(root.queueModel.selectedCount)
                                         .arg(root.queueModel.totalCount)
                             color: "#cbd5e1"
@@ -451,14 +451,14 @@ Rectangle {
                         AppButton {
                             compact: true
                             visible: !root.queueModel.running && root.queueModel.failedCount > 0
-                            text: qsTr("تلاش مجدد خطاها (%1)").arg(root.queueModel.failedCount)
+                            text: qsTr("Retry Failed (%1)").arg(root.queueModel.failedCount)
                             onClicked: root.queueModel.retryFailed()
                         }
 
                         AppButton {
                             compact: true
                             visible: root.queueModel.running
-                            text: qsTr("توقف صف")
+                            text: qsTr("Stop Queue")
                             onClicked: root.queueModel.cancelAllDownloads()
                         }
 
@@ -466,7 +466,7 @@ Rectangle {
                             primary: true
                             visible: !root.queueModel.running
                             enabled: root.queueModel.selectedCount > 0
-                            text: qsTr("شروع دانلود (%1 جلسه)").arg(root.queueModel.selectedCount)
+                            text: qsTr("Start Download (%1)").arg(root.queueModel.selectedCount)
                             onClicked: root.queueModel.startSelectedDownloads()
                         }
                     }

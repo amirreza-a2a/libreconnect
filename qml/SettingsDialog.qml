@@ -76,7 +76,7 @@ Rectangle {
                     spacing: 10
 
                     Label {
-                        text: qsTr("تنظیمات LibreConnect")
+                        text: qsTr("LibreConnect Settings")
                         font.pixelSize: 16
                         font.bold: true
                         color: "#f8fafc"
@@ -86,7 +86,7 @@ Rectangle {
 
                     AppButton {
                         compact: true
-                        text: qsTr("بستن")
+                        text: qsTr("Close")
                         onClicked: root.closed()
                     }
                 }
@@ -247,10 +247,10 @@ Rectangle {
 
                     AppButton {
                         compact: true
-                        text: qsTr("بازگردانی به پیش‌فرض")
+                        text: qsTr("Reset to Defaults")
                         onClicked: {
                             root.appSettings.resetToDefaults()
-                            root.showFeedback(qsTr("تنظیمات پخش‌کننده به حالت پیش‌فرض بازگشتند."), false)
+                            root.showFeedback(qsTr("Player settings reset to defaults."), false)
                         }
                     }
 
@@ -259,7 +259,7 @@ Rectangle {
                     AppButton {
                         primary: true
                         compact: true
-                        text: qsTr("تأیید و بستن")
+                        text: qsTr("Done")
                         onClicked: root.closed()
                     }
                 }

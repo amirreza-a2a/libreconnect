@@ -44,7 +44,7 @@ Item {
 
                         Label {
                             Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("فایل زیپ کلاس ضبط‌شده را باز کنید")
+                            text: qsTr("Open a Recorded Class ZIP")
                             font.pixelSize: 18
                             font.bold: true
                             color: "#f8fafc"
@@ -55,7 +55,7 @@ Item {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            text: qsTr("پخش مستقیم و هم‌زمان صدا، وایت‌برد برداری، PDF استاد و چت کلاس بدون نیاز به رندر MP4")
+                            text: qsTr("Play synchronized audio, vector whiteboard, instructor PDF, and class chat directly without rendering to MP4")
                             color: "#94a3b8"
                             font.pixelSize: 13
                         }
@@ -63,7 +63,7 @@ Item {
                         AppButton {
                             Layout.alignment: Qt.AlignHCenter
                             primary: true
-                            text: qsTr("انتخاب فایل ZIP")
+                            text: qsTr("Select ZIP File")
                             onClicked: root.openZipRequested()
                         }
                     }
@@ -97,15 +97,15 @@ Item {
 
                         Label {
                             text: root.timelineEngine.hasScreenshare
-                                  ? qsTr("اسکرین‌شیر در این لحظه متوقف است")
-                                  : qsTr("کلاس صوتی + چت هم‌زمان")
+                                  ? qsTr("Screen sharing is paused right now")
+                                  : qsTr("Audio class + synced chat")
                             font.pixelSize: 18
                             font.bold: true
                             color: "#f8fafc"
                         }
 
                         Label {
-                            text: qsTr("در حال پخش: %1").arg(root.activeTracksText)
+                            text: qsTr("Playing: %1").arg(root.activeTracksText)
                             color: "#93c5fd"
                             font.family: "monospace"
                             font.pixelSize: 12
@@ -147,7 +147,7 @@ Item {
 
                         Label {
                             Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("در حال بارگذاری کلاس ضبط‌شده")
+                            text: qsTr("Loading recorded class")
                             font.pixelSize: 17
                             font.bold: true
                             color: "#f8fafc"
@@ -160,7 +160,7 @@ Item {
                             wrapMode: Text.Wrap
                             text: root.timelineEngine.loadingStage !== ""
                                   ? root.timelineEngine.loadingStage
-                                  : qsTr("در حال استخراج و آنالیز فایل زیپ...")
+                                  : qsTr("Extracting and analyzing ZIP file...")
                             font.pixelSize: 13
                             color: "#93c5fd"
                         }

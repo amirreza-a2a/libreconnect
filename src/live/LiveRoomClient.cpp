@@ -39,7 +39,7 @@ bool isLiveDebugEnabled()
 LiveRoomClient::LiveRoomClient(QObject *parent)
     : QObject(parent)
 {
-    m_statusText = tr("آمادهٔ اتصال نیتیو");
+    m_statusText = tr("Ready for native connection");
     m_telemetryTimer.setInterval(500);
     connect(&m_telemetryTimer, &QTimer::timeout, this, [this]() {
         checkStaleWebcamStreams();
@@ -167,7 +167,7 @@ void LiveRoomClient::disconnectInternal(EmitPolicy emitPolicy, FallbackPolicy fa
     m_unsupportedVideoNotice.clear();
     m_unsupportedWebcamNotice.clear();
     m_publishError.clear();
-    m_statusText = tr("اتصال نیتیو قطع است");
+    m_statusText = tr("Disconnected");
 
     if (shouldEmit) {
         emit stateChanged();
@@ -190,8 +190,8 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
 #ifndef LIBRECONNECT_HAS_WEBSOCKETS
     Q_UNUSED(roomUrl);
     Q_UNUSED(webSessionObj);
-    m_lastError = tr("ماژول Qt6::WebSockets در زمان کامپایل فعال نبوده است (بستهٔ qt6-websockets-dev را نصب و دوباره بیلد کنید).");
-    m_statusText = tr("نیازمند Qt6::WebSockets");
+    m_lastError = tr("Qt6::WebSockets was not enabled at build time (install qt6-websockets-dev and rebuild).");
+    m_statusText = tr("Qt6::WebSockets required");
     emit stateChanged();
     return;
 #else
@@ -203,7 +203,7 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
                                           parsed.errorMessage);
         }
         m_lastError = parsed.errorMessage;
-        m_statusText = tr("آدرس کلاس معتبر نیست");
+        m_statusText = tr("Invalid class URL");
         emit stateChanged();
         return;
     }
@@ -214,8 +214,8 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
             qInfo().noquote() << QStringLiteral("[LiveDebug Auth] connectToRoom rejected LMS wrapper origin=%1 path=%2")
                                      .arg(parsed.originUrl, u.path());
         }
-        m_lastError = tr("این آدرس یک صفحهٔ واسط سامانهٔ آموزشی (LMS/مودل) است؛ ابتدا از «نمای وب» وارد کلاس شوید تا به سرور ادوبی کانکت منتقل شوید، سپس «نمای نیتیو» را بزنید.");
-        m_statusText = tr("آدرس واسط LMS است");
+        m_lastError = tr("This URL is an LMS/Moodle wrapper page. Open the class in Web View first until it redirects to Adobe Connect, then switch to Native View.");
+        m_statusText = tr("LMS wrapper URL");
         emit stateChanged();
         return;
     }
@@ -243,7 +243,7 @@ void LiveRoomClient::connectToRoom(const QString &roomUrl, QObject *webSessionOb
     m_lastError.clear();
     m_serverHost = parsed.host;
     m_roomName.clear();
-    m_statusText = tr("در حال دریافت بلیط ورود زنده از %1...").arg(parsed.host);
+    m_statusText = tr("Requesting live entry ticket from %1...").arg(parsed.host);
     emit stateChanged();
     emit roomInfoChanged();
 
@@ -391,21 +391,21 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
                 m_connecting = true;
                 m_connected = false;
                 m_lastError.clear();
-                m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+                m_statusText = tr("Refreshing live ticket from Web View session...");
                 emit stateChanged();
                 emit freshBootstrapFromWebViewRequested(requestUrlStr);
                 return;
             }
             m_connecting = false;
             if (isNotFound) {
-                m_lastError = tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.");
+                m_lastError = tr("The class page was not found on this server (404). Check the room or server URL.");
             } else if (isAuthErr) {
-                m_lastError = tr("نشست کلاس منقضی شده یا دسترسی مجاز نیست (کد %1) — لطفاً یک‌بار در «نمای وب» وارد کلاس شوید.")
-                                  .arg(httpStatus > 0 ? QString::number(httpStatus) : QStringLiteral("۴۰۱/۴۰۳"));
+                m_lastError = tr("The class session expired or access was denied (%1). Sign in to the class in Web View once.")
+                                  .arg(httpStatus > 0 ? QString::number(httpStatus) : QStringLiteral("401/403"));
             } else {
-                m_lastError = tr("خطا در اتصال به سرور: %1").arg(errStr);
+                m_lastError = tr("Server connection error: %1").arg(errStr);
             }
-            m_statusText = tr("خطا در دریافت صفحهٔ کلاس");
+            m_statusText = tr("Failed to load class page");
             emit stateChanged();
             return;
         }
@@ -423,8 +423,8 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
                     .arg(LibreConnect::FormatUtils::redactUrlForDebug(finalUrl));
             }
             m_connecting = false;
-            m_lastError = tr("صفحهٔ کلاس روی این سرور پیدا نشد (کد ۴۰۴) — آدرس اتاق کلاس یا سرور را بررسی کنید.");
-            m_statusText = tr("صفحهٔ کلاس پیدا نشد (۴۰۴)");
+            m_lastError = tr("The class page was not found on this server (404). Check the room or server URL.");
+            m_statusText = tr("Class page not found (404)");
             emit stateChanged();
             return;
         }
@@ -454,18 +454,18 @@ void LiveRoomClient::startHttpBootstrap(const QString &roomUrl,
                 m_connecting = true;
                 m_connected = false;
                 m_lastError.clear();
-                m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+                m_statusText = tr("Refreshing live ticket from Web View session...");
                 emit stateChanged();
                 emit freshBootstrapFromWebViewRequested(requestUrlStr);
                 return;
             }
             m_connecting = false;
             if (info.loginPageDetected && hasBreezeSession) {
-                m_lastError = tr("نشست کلاس نیاز به تازه‌سازی دارد — لطفاً صفحهٔ کلاس را در «نمای وب» یک‌بار رفرش (↻) کنید تا بلیط زنده ثبت شود.");
+                m_lastError = tr("The class session needs a refresh. Refresh (↻) the class page in Web View once to capture a live ticket.");
             } else {
                 m_lastError = info.errorMessage;
             }
-            m_statusText = tr("دریافت اطلاعات ورود ناموفق بود");
+            m_statusText = tr("Failed to retrieve entry credentials");
             emit stateChanged();
             return;
         }
@@ -503,8 +503,8 @@ bool LiveRoomClient::connectWithBootstrap(const QVariantMap &bootstrapMap,
     m_fallbackWebSession = webSessionObj;
 
 #ifndef LIBRECONNECT_HAS_WEBSOCKETS
-    m_lastError = tr("ماژول Qt6::WebSockets در زمان کامپایل فعال نبوده است (بستهٔ qt6-websockets-dev را نصب و دوباره بیلد کنید).");
-    m_statusText = tr("نیازمند Qt6::WebSockets");
+    m_lastError = tr("Qt6::WebSockets was not enabled at build time (install qt6-websockets-dev and rebuild).");
+    m_statusText = tr("Qt6::WebSockets required");
     emit stateChanged();
     return true;
 #else
@@ -562,16 +562,16 @@ bool LiveRoomClient::connectWithBootstrapHtml(const QString &htmlBody,
         m_connecting = false;
         m_connected = false;
         m_lastError = info.errorMessage.isEmpty()
-            ? tr("برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.")
+            ? tr("Sign in to this server once in Web View before using Native Live Mode.")
             : info.errorMessage;
-        m_statusText = tr("دریافت اطلاعات ورود ناموفق بود");
+        m_statusText = tr("Failed to retrieve entry credentials");
         emit stateChanged();
         return false;
     }
 
 #ifndef LIBRECONNECT_HAS_WEBSOCKETS
-    m_lastError = tr("ماژول Qt6::WebSockets در زمان کامپایل فعال نبوده است (بستهٔ qt6-websockets-dev را نصب و دوباره بیلد کنید).");
-    m_statusText = tr("نیازمند Qt6::WebSockets");
+    m_lastError = tr("Qt6::WebSockets was not enabled at build time (install qt6-websockets-dev and rebuild).");
+    m_statusText = tr("Qt6::WebSockets required");
     emit stateChanged();
     return false;
 #else
@@ -605,7 +605,7 @@ bool LiveRoomClient::tryFallbackFreshBootstrap()
     m_connecting = true;
     m_connected = false;
     m_lastError.clear();
-    m_statusText = tr("در حال دریافت بلیط تازه از نشست نمای وب...");
+    m_statusText = tr("Refreshing live ticket from Web View session...");
     emit stateChanged();
     emit freshBootstrapFromWebViewRequested(url);
     return true;
@@ -614,7 +614,7 @@ bool LiveRoomClient::tryFallbackFreshBootstrap()
 void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &info)
 {
 #ifdef LIBRECONNECT_HAS_WEBSOCKETS
-    m_statusText = tr("در حال اتصال WebSocket به %1...").arg(info.wsUrl);
+    m_statusText = tr("Connecting WebSocket to %1...").arg(info.wsUrl);
     emit stateChanged();
 
     if (isLiveDebugEnabled()) {
@@ -627,7 +627,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
     m_socket = new QWebSocket(info.originUrl, QWebSocketProtocol::VersionLatest, this);
 
     connect(m_socket, &QWebSocket::connected, this, [this]() {
-        m_statusText = tr("در حال احراز هویت در اتاق کلاس...");
+        m_statusText = tr("Authenticating in class room...");
         emit stateChanged();
 
         const QList<QJsonObject> handshake = LibreConnect::LiveProtocolCodec::makeHandshakeCommands();
@@ -650,7 +650,7 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
         m_connecting = false;
         m_connected = false;
         if (m_lastError.isEmpty()) {
-            m_statusText = tr("اتصال زنده بسته شد");
+            m_statusText = tr("Live connection closed");
         }
         emit stateChanged();
     });
@@ -678,8 +678,8 @@ void LiveRoomClient::startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &i
                 teardownPublishNetStream(false);
                 m_connecting = false;
                 m_connected = false;
-                m_lastError = tr("خطای WebSocket: %1").arg(m_socket->errorString());
-                m_statusText = tr("اتصال ناموفق");
+                m_lastError = tr("WebSocket error: %1").arg(m_socket->errorString());
+                m_statusText = tr("Connection failed");
                 emit stateChanged();
             });
 
@@ -851,7 +851,7 @@ void LiveRoomClient::appendChatMessage(const QString &sender,
                                        int msgType)
 {
     const auto res = m_roomState.appendChatMessage(sender,
-                                                   tr("کاربر"),
+                                                   tr("User"),
                                                    text,
                                                    fromServerEcho,
                                                    dedupKey,
@@ -900,7 +900,7 @@ void LiveRoomClient::applyCodecNotice(LibreConnect::LiveMediaRelay::CodecNoticeK
     case Kind::None:
         return;
     case Kind::ScreenshareF0V0V: {
-        const QString notice = tr("این کلاس از فرمت اختصاصی اشتراک صفحه (F0V0V) استفاده می‌کند که در پخش‌کنندهٔ نیتیو پشتیبانی نمی‌شود — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.");
+        const QString notice = tr("This class uses a proprietary screen-share format (F0V0V) that is not supported in the native player. Switch back to Web View to see the video.");
         if (m_unsupportedVideoNotice != notice) {
             m_unsupportedVideoNotice = notice;
             emit liveMediaUrlsChanged();
@@ -908,7 +908,7 @@ void LiveRoomClient::applyCodecNotice(LibreConnect::LiveMediaRelay::CodecNoticeK
         return;
     }
     case Kind::ScreenshareUnsupported: {
-        const QString notice = tr("فرمت اشتراک صفحه در این کلاس توسط پخش‌کنندهٔ FLV قابل رمزگشایی نیست — برای دیدن تصویر، «بازگشت به نمای وب» را بزنید.");
+        const QString notice = tr("The screen-share format in this class cannot be decoded by the FLV player. Switch back to Web View to see the video.");
         if (m_unsupportedVideoNotice != notice) {
             m_unsupportedVideoNotice = notice;
             emit liveMediaUrlsChanged();
@@ -916,7 +916,7 @@ void LiveRoomClient::applyCodecNotice(LibreConnect::LiveMediaRelay::CodecNoticeK
         return;
     }
     case Kind::WebcamF0V0V: {
-        const QString webcamNotice = tr("ویدیوی وب‌کم از فرمت اختصاصی F0V0V استفاده می‌کند که در پخش‌کنندهٔ نیتیو پشتیبانی نمی‌شود.");
+        const QString webcamNotice = tr("The webcam video uses the proprietary F0V0V format, which is not supported in the native player.");
         if (m_unsupportedWebcamNotice != webcamNotice) {
             m_unsupportedWebcamNotice = webcamNotice;
             emit liveMediaUrlsChanged();
@@ -924,7 +924,7 @@ void LiveRoomClient::applyCodecNotice(LibreConnect::LiveMediaRelay::CodecNoticeK
         return;
     }
     case Kind::WebcamUnsupported: {
-        const QString webcamNotice = tr("فرمت ویدیوی وب‌کم در پخش‌کنندهٔ نیتیو قابل رمزگشایی نیست.");
+        const QString webcamNotice = tr("The webcam video format cannot be decoded in the native player.");
         if (m_unsupportedWebcamNotice != webcamNotice) {
             m_unsupportedWebcamNotice = webcamNotice;
             emit liveMediaUrlsChanged();
@@ -1250,7 +1250,7 @@ void LiveRoomClient::handleTextMessage(const QString &message)
                 || code.contains(QLatin1String("BadName"), Qt::CaseInsensitive)
                 || code.contains(QLatin1String("Failed"), Qt::CaseInsensitive);
             if (isFailure) {
-                m_publishError = tr("امکان ارسال صدا یا تصویر در این اتاق رد شد (%1).").arg(code);
+                m_publishError = tr("Sending audio or video was denied in this room (%1).").arg(code);
                 teardownPublishNetStream(false);
                 emit publishStateChanged();
             } else if (code == QLatin1String("Success") && m_publishStreamState == PublishStreamState::Creating) {
@@ -1286,8 +1286,8 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             }
             m_connecting = false;
             m_connected = false;
-            m_lastError = tr("سرور اتصال زنده را نپذیرفت (%1) — لطفاً صفحهٔ کلاس را در نمای وب باز یا رفرش کنید.").arg(code);
-            m_statusText = tr("اتصال رد شد");
+            m_lastError = tr("The server rejected the live connection (%1). Open or refresh the class page in Web View.").arg(code);
+            m_statusText = tr("Connection rejected");
             emit stateChanged();
         }
         return;
@@ -1343,8 +1343,8 @@ void LiveRoomClient::handleTextMessage(const QString &message)
         }
         m_connecting = false;
         m_connected = false;
-        m_lastError = tr("خطای نشست سرور (%1) — لطفاً صفحهٔ کلاس را در نمای وب باز یا رفرش کنید.").arg(command);
-        m_statusText = tr("اتصال رد شد");
+        m_lastError = tr("Server session error (%1). Open or refresh the class page in Web View.").arg(command);
+        m_statusText = tr("Connection rejected");
         emit stateChanged();
         return;
     }
@@ -1368,7 +1368,7 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             const QString loginRole = arg0.value(QStringLiteral("role")).toString();
             const QString loginUserId = QString::number(static_cast<qint64>(arg0.value(QStringLiteral("userID")).toDouble()));
             m_roomState.setUserIdentity(loginUserId, loginUserName, loginRole);
-            m_statusText = tr("متصل به کلاس زنده (%1)").arg(m_serverHost);
+            m_statusText = tr("Connected to live class (%1)").arg(m_serverHost);
             m_telemetryTimer.start();
             m_roomState.applyLoginRights(arg0);
             handleRightsUpdate(m_roomState.recomputePublishRights());
@@ -1391,17 +1391,17 @@ void LiveRoomClient::handleTextMessage(const QString &message)
             m_connecting = false;
             m_connected = false;
             if (cmdStatus == QLatin1String("namedOrganizerViewer") || cmdStatus == QLatin1String("wait")) {
-                m_lastError = tr("میزبان (استاد) هنوز وارد این اتاق نشده است یا کلاس در انتظار شروع است (%1).").arg(cmdStatus);
-                m_statusText = tr("در انتظار ورود میزبان");
+                m_lastError = tr("The host has not entered this room yet, or the class has not started (%1).").arg(cmdStatus);
+                m_statusText = tr("Waiting for host");
             } else if (cmdStatus == QLatin1String("onHold")) {
-                m_lastError = tr("در صف انتظار ورود به اتاق قرار دارید (%1).").arg(cmdStatus);
-                m_statusText = tr("در صف انتظار");
+                m_lastError = tr("You are waiting in the room lobby (%1).").arg(cmdStatus);
+                m_statusText = tr("In waiting room");
             } else if (cmdStatus == QLatin1String("ended")) {
-                m_lastError = tr("این کلاس به پایان رسیده است (%1).").arg(cmdStatus);
-                m_statusText = tr("کلاس پایان یافته");
+                m_lastError = tr("This class has ended (%1).").arg(cmdStatus);
+                m_statusText = tr("Class ended");
             } else {
-                m_lastError = tr("ورود به اتاق پذیرفته نشد (%1)").arg(cmdStatus);
-                m_statusText = tr("دسترسی رد شد");
+                m_lastError = tr("Room entry was denied (%1)").arg(cmdStatus);
+                m_statusText = tr("Access denied");
             }
             emit stateChanged();
         }
@@ -1547,7 +1547,7 @@ void LiveRoomClient::sendChatMessage(const QString &text)
         m_roomState.recordPendingLocalChat(clean);
     }
 
-    appendChatMessage(selfName.isEmpty() ? tr("شما") : selfName, clean, false);
+    appendChatMessage(selfName.isEmpty() ? tr("You") : selfName, clean, false);
 }
 
 void LiveRoomClient::toggleRaiseHand()
@@ -1853,7 +1853,7 @@ void LiveRoomClient::setPublishAudioEnabled(bool enabled)
             return;
         }
         if (!m_roomState.canPublishAudio()) {
-            m_publishError = tr("هنوز مجوز فعال‌سازی میکروفون توسط استاد صادر نشده است.");
+            m_publishError = tr("The host has not granted microphone permission yet.");
             emit publishStateChanged();
             return;
         }
@@ -1914,7 +1914,7 @@ void LiveRoomClient::setPublishVideoEnabled(bool enabled)
             return;
         }
         if (!m_roomState.canPublishVideo()) {
-            m_publishError = tr("هنوز مجوز فعال‌سازی وب‌کم توسط استاد صادر نشده است.");
+            m_publishError = tr("The host has not granted webcam permission yet.");
             emit publishStateChanged();
             return;
         }
@@ -2084,7 +2084,7 @@ bool LiveRoomClient::startRecording(const QString &outputDir)
     const QString effectiveRoom = !m_roomName.trimmed().isEmpty() ? m_roomName.trimmed() : m_serverHost;
     QString errMsg;
     if (!m_recorder->start(targetDir, effectiveRoom, &errMsg)) {
-        m_recordingError = errMsg.isEmpty() ? tr("شروع ضبط کلاس ناموفق بود.") : errMsg;
+        m_recordingError = errMsg.isEmpty() ? tr("Failed to start class recording.") : errMsg;
         m_recordingState = RecordingError;
         emit recordingStateChanged();
         return false;

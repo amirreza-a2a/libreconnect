@@ -188,7 +188,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
     QFileInfo info(localPath);
     if (!info.exists() || !info.isFile()) {
-        m_errorMessage = tr("فایل زیپ پیدا نشد: %1").arg(localPath);
+        m_errorMessage = tr("ZIP file not found: %1").arg(localPath);
         emit errorMessageChanged();
         return;
     }
@@ -199,7 +199,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
     const QString sourceZipDir = info.absolutePath();
 
     m_loading = true;
-    m_loadingStage = tr("مرحله ۱ از ۴: در حال استخراج فایل زیپ (%1)...").arg(archiveName);
+    m_loadingStage = tr("Step 1 of 4: Extracting ZIP archive (%1)...").arg(archiveName);
     m_errorMessage.clear();
     m_statusMessage = m_loadingStage;
     emit loadingChanged();
@@ -240,7 +240,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
         result->tempDir = std::make_shared<QTemporaryDir>();
         if (!result->tempDir->isValid()) {
-            result->errorMessage = TimelineEngine::tr("ساخت پوشهٔ موقت با خطا مواجه شد.");
+            result->errorMessage = TimelineEngine::tr("Failed to create temporary directory.");
         } else {
             QString extractErr;
             if (!extractZip(localPath, result->tempDir->path(), extractErr)) {
@@ -248,7 +248,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
             } else if (!alive->load(std::memory_order_acquire)) {
                 return;
             } else {
-                updateStage(TimelineEngine::tr("مرحله ۲ از ۴: در حال بررسی ترک‌های صوتی و ویدیویی..."));
+                updateStage(TimelineEngine::tr("Step 2 of 4: Inspecting audio and video tracks..."));
 
                 const QString contentRoot = resolveRecordingRootDir(result->tempDir->path());
                 QDir dir(contentRoot);
@@ -311,7 +311,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 }
 
                 if (result->audios.isEmpty() && result->videos.isEmpty()) {
-                    result->errorMessage = TimelineEngine::tr("هیچ فایل صوتی یا ویدیویی معتبری در این زیپ پیدا نشد.");
+                    result->errorMessage = TimelineEngine::tr("No valid audio or video files were found in this ZIP archive.");
                 } else {
                     auto assignWallClockOffsets = [&globalT0](QVector<LibreConnect::MediaSegment> &segs) {
                         std::stable_sort(segs.begin(), segs.end(), [](const auto &a, const auto &b) {
@@ -336,7 +336,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                         return;
                     }
 
-                    updateStage(TimelineEngine::tr("مرحله ۳ از ۴: در حال پردازش چت‌های کلاس..."));
+                    updateStage(TimelineEngine::tr("Step 3 of 4: Processing class chat..."));
                     for (const QString &xml : xmlFiles) {
                         if (xml.startsWith(QStringLiteral("ftchat"))) {
                             result->chats.append(parseChatXml(dir.filePath(xml), globalT0));
@@ -355,7 +355,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                         return;
                     }
 
-                    updateStage(TimelineEngine::tr("مرحله ۴ از ۴: در حال تحلیل وایت‌برد و صفحات PDF..."));
+                    updateStage(TimelineEngine::tr("Step 4 of 4: Analyzing whiteboard and PDF pages..."));
                     result->wbData = WhiteboardEngine::parseFromDirectory(contentRoot, globalT0);
                     result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxChatTime, 1.0});
                     result->elapsedSec = static_cast<double>(timer.elapsed()) / 1000.0;
@@ -401,7 +401,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 self->m_loading = false;
                 self->m_loadingStage.clear();
 
-                self->m_statusMessage = TimelineEngine::tr("آماده در %1 ثانیه — %2 ترک صوتی هم‌زمان، %3 ترک ویدیو، %4 پیام چت")
+                self->m_statusMessage = TimelineEngine::tr("Ready in %1 s: %2 audio tracks, %3 video tracks, %4 chat messages")
                                             .arg(QString::number(result->elapsedSec, 'f', 2))
                                             .arg(self->m_audioSegments.size())
                                             .arg(self->m_videoSegments.size())
@@ -500,7 +500,7 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
         }
         const QString errTxt = QString::fromUtf8(psProc.readAllStandardError()).trimmed();
         const QString outTxt = QString::fromUtf8(psProc.readAllStandardOutput()).trimmed();
-        errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(errTxt.isEmpty() ? outTxt : errTxt);
+        errorOut = tr("Failed to extract ZIP file: %1").arg(errTxt.isEmpty() ? outTxt : errTxt);
         return false;
     }
     return true;
@@ -514,7 +514,7 @@ bool TimelineEngine::extractZip(const QString &zipPath, const QString &destDir, 
             proc.kill();
             proc.waitForFinished(3000);
         }
-        errorOut = tr("استخراج فایل زیپ ناموفق بود: %1").arg(QString::fromUtf8(proc.readAllStandardError()));
+        errorOut = tr("Failed to extract ZIP file: %1").arg(QString::fromUtf8(proc.readAllStandardError()));
         return false;
     }
     return true;
@@ -734,9 +734,9 @@ QVector<LibreConnect::ChatEntry> TimelineEngine::parseChatXml(const QString &xml
                     if (!fromName.isEmpty()) {
                         entry.sender = fromName;
                     } else if (fromPid.size() >= 4) {
-                        entry.sender = tr("کاربر #%1").arg(fromPid.right(4));
+                        entry.sender = tr("User #%1").arg(fromPid.right(4));
                     } else {
-                        entry.sender = tr("کاربر");
+                        entry.sender = tr("User");
                     }
                     entry.text = text;
                     entry.color = color;

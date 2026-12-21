@@ -12,6 +12,7 @@ namespace LibreConnect {
 
 struct LibraryEntry {
     QString courseName;
+    bool isGeneralCourse = false;
     QString title;
     QString fileName;
     QString filePath;
@@ -30,6 +31,7 @@ class LibraryModel : public QAbstractListModel
 
     Q_PROPERTY(QString downloadsDir READ downloadsDir WRITE setDownloadsDir NOTIFY downloadsDirChanged)
     Q_PROPERTY(QString currentFilePath READ currentFilePath WRITE setCurrentFilePath NOTIFY currentFilePathChanged)
+    Q_PROPERTY(QString uiLanguage READ uiLanguage WRITE setUiLanguage NOTIFY uiLanguageChanged)
     Q_PROPERTY(QString selectedCourse READ selectedCourse WRITE setSelectedCourse NOTIFY filterChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY filterChanged)
     Q_PROPERTY(int sortMode READ sortMode WRITE setSortMode NOTIFY filterChanged)
@@ -72,7 +74,10 @@ public:
     QString currentFilePath() const { return m_currentFilePath; }
     void setCurrentFilePath(const QString &path);
 
-    QString selectedCourse() const { return m_selectedCourse; }
+    QString uiLanguage() const { return m_uiLanguage; }
+    void setUiLanguage(const QString &lang);
+
+    QString selectedCourse() const;
     void setSelectedCourse(const QString &course);
 
     QString searchQuery() const { return m_searchQuery; }
@@ -89,6 +94,7 @@ public:
     bool hasNextSession() const { return !adjacentSessionPath(1).isEmpty(); }
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void retranslate();
     Q_INVOKABLE void refreshProgress();
     Q_INVOKABLE QString adjacentSessionPath(int delta) const;
     Q_INVOKABLE void openDownloadsFolder() const;
@@ -105,6 +111,7 @@ public:
 signals:
     void downloadsDirChanged();
     void currentFilePathChanged();
+    void uiLanguageChanged();
     void filterChanged();
     void libraryChanged();
     void navigationChanged();
@@ -112,22 +119,35 @@ signals:
     void sessionPathMigrated(const QString &oldPath, const QString &newPath);
 
 private:
+    enum class CourseFilterKind {
+        All,
+        General,
+        NamedFolder
+    };
+
     static QString allCoursesLabel();
     static QString generalCourseLabel();
     static bool isReservedCourseLabel(const QString &name);
-    static QString formatModifiedDate(const QDateTime &dt);
+    static bool isAllCoursesAlias(const QString &name);
+    static bool isGeneralCourseAlias(const QString &name);
+    static QString formatModifiedDate(const QDateTime &dt, bool usePersianLocale);
     static double readResumeProgress(const QString &filePath);
 
+    bool usePersianLocale() const;
     bool isInsideDownloadsDir(const QString &candidatePath) const;
     void setLastError(const QString &error);
     QVariantMap makeResult(bool ok, const QString &error = QString(), const QString &filePath = QString());
+    void rebuildCourseMetadata();
     void rebuildFiltered();
 
     QString m_downloadsDir;
     QString m_currentFilePath;
-    QString m_selectedCourse;
+    QString m_uiLanguage;
+    CourseFilterKind m_selectedFilterKind = CourseFilterKind::All;
+    QString m_selectedFolderName;
     QString m_searchQuery;
     int m_sortMode = SortNewest;
+    QStringList m_folderNames;
     QStringList m_courseNames;
     QVariantList m_courseChips;
     QString m_lastError;

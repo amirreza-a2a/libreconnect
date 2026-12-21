@@ -16,7 +16,7 @@ ColumnLayout {
 
     // 1. Player & Display
     SettingsSectionCard {
-        heading: qsTr("پخش‌کننده و نمایش")
+        heading: qsTr("Playback & Display")
 
         RowLayout {
             Layout.fillWidth: true
@@ -24,7 +24,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("سرعت پخش پیش‌فرض")
+                text: qsTr("Default playback speed")
                 color: "#f1f5f9"
                 font.pixelSize: 13
             }
@@ -40,7 +40,7 @@ ColumnLayout {
                     text: speedBtn.modelData + "x"
                     onClicked: {
                         root.appSettings.defaultPlaybackSpeed = speedBtn.modelData
-                        root.feedbackRequested(qsTr("سرعت پخش پیش‌فرض روی %1x تنظیم شد.").arg(speedBtn.modelData), false)
+                        root.feedbackRequested(qsTr("Default playback speed set to %1x.").arg(speedBtn.modelData), false)
                     }
                 }
             }
@@ -52,7 +52,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("گام جلو و عقب بردن")
+                text: qsTr("Seek step")
                 color: "#f1f5f9"
                 font.pixelSize: 13
             }
@@ -65,25 +65,25 @@ ColumnLayout {
                     required property int modelData
                     compact: true
                     active: root.appSettings.seekStepSeconds === seekBtn.modelData
-                    text: qsTr("%1 ثانیه").arg(seekBtn.modelData)
+                    text: qsTr("%1 s").arg(seekBtn.modelData)
                     onClicked: {
                         root.appSettings.seekStepSeconds = seekBtn.modelData
-                        root.feedbackRequested(qsTr("گام پرش روی %1 ثانیه تنظیم شد.").arg(seekBtn.modelData), false)
+                        root.feedbackRequested(qsTr("Seek step set to %1 s.").arg(seekBtn.modelData), false)
                     }
                 }
             }
         }
 
         SettingsToggleRow {
-            title: qsTr("نمایش پنل کتابخانهٔ دروس")
-            subtitle: qsTr("کلید میانبر K در تب پخش‌کننده نیز این پنل را باز و بسته می‌کند")
+            title: qsTr("Show course library panel")
+            subtitle: qsTr("Shortcut K in the player also toggles this panel")
             checked: root.appSettings.libraryPanelVisible
             onToggled: (v) => root.appSettings.libraryPanelVisible = v
         }
 
         SettingsToggleRow {
-            title: qsTr("نمایش پنل کناری چت‌های کلاس")
-            subtitle: qsTr("کلید میانبر C در تب پخش‌کننده نیز این پنل را باز و بسته می‌کند")
+            title: qsTr("Show class chat side panel")
+            subtitle: qsTr("Shortcut C in the player also toggles this panel")
             checked: root.appSettings.chatPanelVisible
             onToggled: (v) => root.appSettings.chatPanelVisible = v
         }
@@ -98,7 +98,7 @@ ColumnLayout {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("تقویت پیش‌فرض صدای استاد")
+                    text: qsTr("Default instructor voice enhancement")
                     color: "#f1f5f9"
                     font.pixelSize: 13
                     wrapMode: Text.Wrap
@@ -106,7 +106,7 @@ ColumnLayout {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("میانبر V در پخش‌کننده: خاموش ← شفاف (حذف بم/سوت و وضوح) ← استودیو (حذف نویز عصبی)")
+                    text: qsTr("Shortcut V in the player cycles: Off → Clear (low-cut & clarity) → Studio (neural denoising)")
                     color: "#94a3b8"
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
@@ -115,9 +115,9 @@ ColumnLayout {
 
             Repeater {
                 model: [
-                    { mode: 0, label: qsTr("خاموش") },
-                    { mode: 1, label: qsTr("شفاف") },
-                    { mode: 2, label: qsTr("استودیو") }
+                    { mode: 0, label: qsTr("Off") },
+                    { mode: 1, label: qsTr("Clear") },
+                    { mode: 2, label: qsTr("Studio") }
                 ]
 
                 delegate: AppButton {
@@ -128,22 +128,22 @@ ColumnLayout {
                     text: voiceBtn.modelData.label
                     onClicked: {
                         root.appSettings.defaultVoiceEnhanceMode = voiceBtn.modelData.mode
-                        root.feedbackRequested(qsTr("حالت پیش‌فرض صدای استاد روی «%1» تنظیم شد.").arg(voiceBtn.modelData.label), false)
+                        root.feedbackRequested(qsTr("Default voice mode set to \"%1\".").arg(voiceBtn.modelData.label), false)
                     }
                 }
             }
         }
 
         SettingsToggleRow {
-            title: qsTr("پیروی خودکار از زوم و اسکرول استاد روی PDF")
-            subtitle: qsTr("نمایش دقیق همان بخشی از صفحه که استاد زوم کرده است")
+            title: qsTr("Follow instructor's PDF zoom and pan automatically")
+            subtitle: qsTr("Shows the exact region of the page the instructor zoomed into")
             checked: root.appSettings.defaultFollowPdfZoom
             onToggled: (v) => root.appSettings.defaultFollowPdfZoom = v
         }
 
         SettingsToggleRow {
-            title: qsTr("تم تیره برای تخته (تخته سیاه)")
-            subtitle: qsTr("رنگ خطوط وایت‌برد به‌طور خودکار برای پس‌زمینهٔ تیره تنظیم می‌شود")
+            title: qsTr("Dark whiteboard theme (chalkboard)")
+            subtitle: qsTr("Whiteboard strokes adjust automatically for dark backgrounds")
             checked: root.appSettings.defaultDarkBoard
             onToggled: (v) => root.appSettings.defaultDarkBoard = v
         }
@@ -152,12 +152,12 @@ ColumnLayout {
     // 2. Optional Studio Neural Engine (DeepFilterNet3)
     SettingsSectionCard {
         visible: Boolean(root.deepFilterManager)
-        heading: qsTr("موتور استودیویی پیشرفته (DeepFilterNet3)")
+        heading: qsTr("Advanced Studio Engine (DeepFilterNet3)")
 
         Label {
             Layout.fillWidth: true
             visible: Boolean(root.deepFilterManager) && !root.deepFilterManager.supported
-            text: qsTr("نسخهٔ آمادهٔ DeepFilterNet3 در حال حاضر فقط برای لینوکس و ویندوز x86_64 پشتیبانی می‌شود. حالت «استودیو» همچنان با مدل عصبی داخلی کار می‌کند.")
+            text: qsTr("Prebuilt DeepFilterNet3 binaries are currently supported only on Linux and Windows x86_64. Studio mode still uses the built-in neural model.")
             color: "#94a3b8"
             font.pixelSize: 12
             wrapMode: Text.Wrap
@@ -179,8 +179,8 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         text: root.deepFilterManager && root.deepFilterManager.installed
-                              ? qsTr("وضعیت: نصب‌شده و آماده (حجم: %1)").arg(root.deepFilterManager.installedSizeText)
-                              : qsTr("وضعیت: نصب‌نشده (مدل عصبی داخلی ~300 KB هم‌اکنون فعال است)")
+                              ? qsTr("Status: installed and ready (size: %1)").arg(root.deepFilterManager.installedSizeText)
+                              : qsTr("Status: not installed (built-in ~300 KB neural model is active)")
                         color: root.deepFilterManager && root.deepFilterManager.installed ? "#86efac" : "#f1f5f9"
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
@@ -189,8 +189,8 @@ ColumnLayout {
                     Label {
                         Layout.fillWidth: true
                         text: root.deepFilterManager && root.deepFilterManager.ladspaPlaybackSupported
-                              ? qsTr("در لینوکس، DeepFilterNet3 هم در پخش زنده (LADSPA) و هم در خروجی ویدیو/صدا به کار می‌رود (دانلود ~۸۹ مگابایت با تأیید SHA-256).")
-                              : qsTr("در ویندوز، DeepFilterNet3 برای پاک‌سازی استودیویی خروجی MP4/M4A به کار می‌رود و پخش زنده از مدل عصبی داخلی استفاده می‌کند (~۲۷ مگابایت با تأیید SHA-256).")
+                              ? qsTr("On Linux, DeepFilterNet3 runs in both live playback (LADSPA) and video/audio export (~89 MB download, SHA-256 verified).")
+                              : qsTr("On Windows, DeepFilterNet3 runs for MP4/M4A export studio denoising, while live playback uses the built-in neural model (~27 MB, SHA-256 verified).")
                         color: "#94a3b8"
                         font.pixelSize: 11
                         wrapMode: Text.Wrap
@@ -202,7 +202,7 @@ ColumnLayout {
                     primary: !(root.deepFilterManager && root.deepFilterManager.installed)
                     visible: !(root.deepFilterManager && root.deepFilterManager.downloading)
                              && !(root.deepFilterManager && root.deepFilterManager.installed)
-                    text: qsTr("دانلود و نصب")
+                    text: qsTr("Download & Install")
                     onClicked: root.deepFilterManager.install()
                 }
 
@@ -210,17 +210,17 @@ ColumnLayout {
                     compact: true
                     visible: !(root.deepFilterManager && root.deepFilterManager.downloading)
                              && Boolean(root.deepFilterManager && root.deepFilterManager.installed)
-                    text: qsTr("حذف موتور")
+                    text: qsTr("Uninstall Engine")
                     onClicked: {
                         root.deepFilterManager.uninstall()
-                        root.feedbackRequested(qsTr("موتور DeepFilterNet3 حذف شد."), false)
+                        root.feedbackRequested(qsTr("DeepFilterNet3 engine removed."), false)
                     }
                 }
 
                 AppButton {
                     compact: true
                     visible: Boolean(root.deepFilterManager && root.deepFilterManager.downloading)
-                    text: qsTr("لغو")
+                    text: qsTr("Cancel")
                     onClicked: root.deepFilterManager.cancelInstall()
                 }
             }
@@ -266,8 +266,8 @@ ColumnLayout {
 
             SettingsToggleRow {
                 visible: Boolean(root.deepFilterManager && root.deepFilterManager.installed)
-                title: qsTr("استفاده از DeepFilterNet3 در حالت «استودیو»")
-                subtitle: qsTr("در صورت غیرفعال بودن، حالت «استودیو» از مدل عصبی سبک داخلی استفاده می‌کند")
+                title: qsTr("Use DeepFilterNet3 in Studio mode")
+                subtitle: qsTr("When disabled, Studio mode uses the lightweight built-in neural model")
                 checked: root.appSettings.deepFilterEnabled
                 onToggled: (v) => root.appSettings.deepFilterEnabled = v
             }

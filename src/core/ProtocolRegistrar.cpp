@@ -87,11 +87,11 @@ void ProtocolRegistrar::refreshStatus()
 
     m_registered = isReg;
     if (!supported()) {
-        m_statusText = tr("ثبت خودکار پروتکل در این سیستم‌عامل پشتیبانی نمی‌شود.");
+        m_statusText = tr("Automatic protocol registration is not supported on this operating system.");
     } else if (m_registered) {
-        m_statusText = tr("فعال — کلیک روی لینک‌های connectpro:// در مرورگر مستقیماً LibreConnect را باز می‌کند.");
+        m_statusText = tr("Active: clicking connectpro:// links in your browser opens LibreConnect directly.");
     } else {
-        m_statusText = tr("ثبت نشده — برای باز کردن مستقیم لینک‌های کلاس از مرورگر، ثبت را فعال کنید.");
+        m_statusText = tr("Not registered: enable registration to open class links directly from your browser.");
     }
     emit statusChanged();
 }
@@ -100,7 +100,7 @@ bool ProtocolRegistrar::registerHandler()
 {
     m_lastError.clear();
     if (!supported()) {
-        m_lastError = tr("این سیستم‌عامل پشتیبانی نمی‌شود.");
+        m_lastError = tr("This operating system is not supported.");
         emit statusChanged();
         return false;
     }
@@ -109,7 +109,7 @@ bool ProtocolRegistrar::registerHandler()
     const QString desktopPath = localDesktopFilePath();
     const QFileInfo fi(desktopPath);
     if (!QDir().mkpath(fi.absolutePath())) {
-        m_lastError = tr("امکان ایجاد پوشهٔ ~/.local/share/applications وجود ندارد.");
+        m_lastError = tr("Unable to create the ~/.local/share/applications directory.");
         emit statusChanged();
         return false;
     }
@@ -117,7 +117,7 @@ bool ProtocolRegistrar::registerHandler()
     const QString appPath = QCoreApplication::applicationFilePath();
     QSaveFile f(desktopPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        m_lastError = tr("امکان نوشتن فایل libreconnect.desktop وجود ندارد.");
+        m_lastError = tr("Unable to write libreconnect.desktop.");
         emit statusChanged();
         return false;
     }
@@ -140,7 +140,7 @@ bool ProtocolRegistrar::registerHandler()
 
     f.write(content.toUtf8());
     if (!f.commit()) {
-        m_lastError = tr("ذخیرهٔ فایل libreconnect.desktop ناموفق بود.");
+        m_lastError = tr("Failed to save libreconnect.desktop.");
         emit statusChanged();
         return false;
     }
@@ -154,7 +154,7 @@ bool ProtocolRegistrar::registerHandler()
     QProcess::startDetached(QStringLiteral("update-desktop-database"), {fi.absolutePath()});
 
     if (!ok1 || !ok2) {
-        m_lastError = tr("اجرای دستور xdg-mime ناموفق بود (بستهٔ xdg-utils را بررسی کنید).");
+        m_lastError = tr("Failed to run xdg-mime (check that xdg-utils is installed).");
         emit statusChanged();
         return false;
     }
@@ -177,7 +177,7 @@ bool ProtocolRegistrar::registerHandler()
     }
     reg.sync();
     if (reg.status() != QSettings::NoError) {
-        m_lastError = tr("خطا در ثبت کلیدهای رجیستری ویندوز.");
+        m_lastError = tr("Failed to write Windows registry keys.");
         emit statusChanged();
         return false;
     }

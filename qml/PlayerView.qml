@@ -78,7 +78,7 @@ Item {
             const dur = root.effectiveDuration
             if (savedPos >= 5.0 && savedPos < dur - 10.0) {
                 mpv.seek(savedPos)
-                root.showOsd("⏮", qsTr("ادامه از %1").arg(root.formatTime(savedPos)))
+                root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
             }
         }
         root.wakeHud()
@@ -89,7 +89,7 @@ Item {
             return
         }
         mpv.togglePlayPause()
-        root.showOsd(mpv.playing ? "▶" : "⏸", mpv.playing ? qsTr("پخش") : qsTr("توقف"))
+        root.showOsd(mpv.playing ? "▶" : "⏸", mpv.playing ? qsTr("Play") : qsTr("Paused"))
         root.wakeHud()
     }
 
@@ -111,7 +111,7 @@ Item {
         mpv.seek(target)
         const sign = deltaSec >= 0 ? "+" : ""
         root.showOsd(deltaSec >= 0 ? "⏩" : "⏪",
-                     qsTr("\u2066%1%2\u2069 ثانیه  (\u2066%3\u2069)").arg(sign).arg(Math.round(deltaSec)).arg(root.formatTime(target)))
+                     qsTr("%1%2s (%3)").arg(sign).arg(Math.round(deltaSec)).arg(root.formatTime(target)))
         root.wakeHud()
     }
 
@@ -128,18 +128,18 @@ Item {
     function toggleMute() {
         mpv.toggleMute()
         root.showOsd(mpv.muted ? "🔇" : "🔊",
-                     mpv.muted ? qsTr("بی‌صدا") : qsTr("صدا: %1%").arg(Math.round(mpv.volume)))
+                     mpv.muted ? qsTr("Muted") : qsTr("Volume: %1%").arg(Math.round(mpv.volume)))
         root.wakeHud()
     }
 
     function toggleVoiceBoost() {
         mpv.cycleVoiceEnhanceMode()
         if (mpv.voiceEnhanceMode === 1) {
-            root.showOsd("🎙", qsTr("بهبود صدا: شفاف (حذف بم و وضوح گفتار)"))
+            root.showOsd("🎙", qsTr("Voice enhance: Clear (low-cut & speech clarity)"))
         } else if (mpv.voiceEnhanceMode === 2) {
-            root.showOsd("🎙✨", qsTr("بهبود صدا: استودیو (حذف نویز عصبی)"))
+            root.showOsd("🎙✨", qsTr("Voice enhance: Studio (neural denoising)"))
         } else {
-            root.showOsd("🎙", qsTr("بهبود صدای استاد: خاموش"))
+            root.showOsd("🎙", qsTr("Voice enhance: Off"))
         }
         root.wakeHud()
     }
@@ -149,7 +149,7 @@ Item {
             return
         }
         mpv.setSpeed(val)
-        root.showOsd("⚡", qsTr("سرعت: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
+        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
         root.wakeHud()
     }
 
@@ -158,7 +158,7 @@ Item {
             return
         }
         mpv.stepSpeed(delta)
-        root.showOsd("⚡", qsTr("سرعت: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
+        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
         root.wakeHud()
     }
 
@@ -178,20 +178,20 @@ Item {
             return
         }
         const wb = root.timelineEngine.whiteboardEngine
-        let label = qsTr("نشانک")
+        let label = qsTr("Bookmark")
         if (wb.hasContent) {
             if (wb.currentContentIsPdf) {
-                label = qsTr("صفحه %1 PDF").arg(wb.currentPdfPage)
+                label = qsTr("PDF Page %1").arg(wb.currentPdfPage)
             } else {
-                label = qsTr("تخته %1").arg(wb.currentWbPage)
+                label = qsTr("Board %1").arg(wb.currentWbPage)
             }
         }
         const beforeCount = root.currentBookmarks.length
         root.currentBookmarks = root.appSettings.addBookmark(root.timelineEngine.archivePath, mpv.position, label)
         if (root.currentBookmarks.length === beforeCount) {
-            root.showOsd("★", qsTr("در این لحظه قبلاً نشانک ثبت شده است"))
+            root.showOsd("★", qsTr("A bookmark already exists here"))
         } else {
-            root.showOsd("★", qsTr("نشانک ثبت شد (%1)").arg(root.formatTime(mpv.position)))
+            root.showOsd("★", qsTr("Bookmark saved (%1)").arg(root.formatTime(mpv.position)))
         }
         root.wakeHud()
     }
@@ -201,7 +201,7 @@ Item {
             return
         }
         root.currentBookmarks = root.appSettings.removeBookmark(root.timelineEngine.archivePath, index)
-        root.showOsd("✕", qsTr("نشانک حذف شد"))
+        root.showOsd("✕", qsTr("Bookmark removed"))
     }
 
     function openAdjacentSession(delta) {
@@ -345,8 +345,8 @@ Item {
 
                                 Label {
                                     text: root.timelineEngine.whiteboardEngine.currentContentIsPdf
-                                          ? qsTr("• صفحه %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
-                                          : qsTr("• صفحه %1").arg(root.timelineEngine.whiteboardEngine.currentWbPage)
+                                          ? qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentPdfPage)
+                                          : qsTr("• Page %1").arg(root.timelineEngine.whiteboardEngine.currentWbPage)
                                     color: "#cbd5e1"
                                     font.pixelSize: 12
                                 }
@@ -354,7 +354,7 @@ Item {
                         }
 
                         Label {
-                            text: qsTr("%1 خط وایت‌برد").arg(root.timelineEngine.whiteboardEngine.activeShapeCount)
+                            text: qsTr("%1 whiteboard strokes").arg(root.timelineEngine.whiteboardEngine.activeShapeCount)
                             color: "#94a3b8"
                             font.pixelSize: 12
                         }
@@ -364,7 +364,7 @@ Item {
                             text: root.timelineEngine.whiteboardEngine.pdfStatusMessage !== ""
                                   ? root.timelineEngine.whiteboardEngine.pdfStatusMessage
                                   : (root.timelineEngine.whiteboardEngine.currentContentIsPdf && !root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("فایل PDF در زیپ ادوبی کانکت ذخیره نمی‌شود؛ در صورت داشتن فایل، آن را بارگذاری کنید")
+                                     ? qsTr("Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it")
                                      : "")
                             color: root.timelineEngine.whiteboardEngine.pdfLoading
                                    ? "#60a5fa"
@@ -379,10 +379,10 @@ Item {
                             visible: root.timelineEngine.whiteboardEngine.expectedPdfName !== ""
                             enabled: !root.timelineEngine.whiteboardEngine.pdfLoading
                             text: root.timelineEngine.whiteboardEngine.pdfLoading
-                                  ? qsTr("در حال بارگذاری PDF...")
+                                  ? qsTr("Loading PDF...")
                                   : (root.timelineEngine.whiteboardEngine.pdfLoaded
-                                     ? qsTr("تغییر فایل PDF")
-                                     : qsTr("بارگذاری PDF (%1)").arg(root.timelineEngine.whiteboardEngine.expectedPdfName))
+                                     ? qsTr("Change PDF")
+                                     : qsTr("Load PDF (%1)").arg(root.timelineEngine.whiteboardEngine.expectedPdfName))
                             onClicked: root.openPdfRequested()
                         }
 
@@ -390,7 +390,7 @@ Item {
                             compact: true
                             visible: root.timelineEngine.whiteboardEngine.pdfLoaded && root.timelineEngine.whiteboardEngine.currentContentIsPdf
                             active: root.followPdfZoom
-                            text: root.followPdfZoom ? qsTr("نمای کل صفحه") : qsTr("نمای زوم استاد")
+                            text: root.followPdfZoom ? qsTr("Full Page View") : qsTr("Instructor Zoom")
                             onClicked: root.followPdfZoom = !root.followPdfZoom
                         }
 
@@ -398,7 +398,7 @@ Item {
                             compact: true
                             visible: !root.timelineEngine.whiteboardEngine.pdfLoaded || !root.timelineEngine.whiteboardEngine.currentContentIsPdf
                             active: root.darkBoard
-                            text: root.darkBoard ? qsTr("تخته سفید") : qsTr("تخته سیاه")
+                            text: root.darkBoard ? qsTr("Light Board") : qsTr("Dark Board")
                             onClicked: root.darkBoard = !root.darkBoard
                         }
                     }
@@ -457,7 +457,7 @@ Item {
 
                                         Label {
                                             Layout.alignment: Qt.AlignHCenter
-                                            text: qsTr("در حال آماده‌سازی صفحات PDF")
+                                            text: qsTr("Preparing PDF pages")
                                             font.pixelSize: 15
                                             font.bold: true
                                             color: "#f8fafc"
@@ -513,7 +513,7 @@ Item {
 
                             Label {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: qsTr("پرش سریع:")
+                                text: qsTr("Quick jump:")
                                 color: "#64748b"
                                 font.pixelSize: 11
                             }
@@ -812,7 +812,7 @@ Item {
                         text: "⏮"
                         enabled: root.libraryModel.hasPreviousSession
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("جلسهٔ قبلی در کتابخانه")
+                        ToolTip.text: qsTr("Previous session in library")
                         onClicked: root.openAdjacentSession(-1)
                     }
 
@@ -821,9 +821,9 @@ Item {
                         compact: true
                         text: root.ultraCompactControls
                               ? (mpv.playing ? "⏸" : "▶")
-                              : (mpv.playing ? qsTr("⏸ توقف") : qsTr("▶ پخش"))
+                              : (mpv.playing ? qsTr("⏸ Pause") : qsTr("▶ Play"))
                         ToolTip.visible: hovered && root.ultraCompactControls
-                        ToolTip.text: mpv.playing ? qsTr("توقف (Space)") : qsTr("پخش (Space)")
+                        ToolTip.text: mpv.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                         enabled: root.mediaReady
                         onClicked: root.togglePlayPause()
                     }
@@ -834,7 +834,7 @@ Item {
                         text: "⏭"
                         enabled: root.libraryModel.hasNextSession
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("جلسهٔ بعدی در کتابخانه")
+                        ToolTip.text: qsTr("Next session in library")
                         onClicked: root.openAdjacentSession(1)
                     }
 
@@ -843,7 +843,7 @@ Item {
                         text: "\u2066-" + root.appSettings.seekStepSeconds + "s\u2069"
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("عقب بردن %1 ثانیه").arg(root.appSettings.seekStepSeconds)
+                        ToolTip.text: qsTr("Back %1s").arg(root.appSettings.seekStepSeconds)
                         onClicked: root.seekRelative(-root.appSettings.seekStepSeconds)
                     }
 
@@ -852,7 +852,7 @@ Item {
                         text: "\u2066+" + root.appSettings.seekStepSeconds + "s\u2069"
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("جلو بردن %1 ثانیه").arg(root.appSettings.seekStepSeconds)
+                        ToolTip.text: qsTr("Forward %1s").arg(root.appSettings.seekStepSeconds)
                         onClicked: root.seekRelative(root.appSettings.seekStepSeconds)
                     }
 
@@ -867,8 +867,8 @@ Item {
                             text: (mpv.muted || mpv.volume <= 0) ? "🔇" : (mpv.volume < 55 ? "🔉" : "🔊")
                             ToolTip.visible: hovered
                             ToolTip.text: mpv.muted
-                                          ? qsTr("وصل صدا (M)")
-                                          : qsTr("صدا: %1% — کلیک: بی‌صدا، چرخ ماوس: تغییر صدا").arg(Math.round(mpv.volume))
+                                          ? qsTr("Unmute (M)")
+                                          : qsTr("Volume: %1% — click to mute, scroll to adjust").arg(Math.round(mpv.volume))
                             onClicked: root.toggleMute()
 
                             WheelHandler {
@@ -879,7 +879,7 @@ Item {
                                     }
                                     mpv.volume = Math.max(0, Math.min(200, mpv.volume + delta))
                                     root.showOsd(mpv.volume <= 0 ? "🔇" : "🔊",
-                                                 qsTr("صدا: %1%").arg(Math.round(mpv.volume)))
+                                                 qsTr("Volume: %1%").arg(Math.round(mpv.volume)))
                                     event.accepted = true
                                 }
                             }
@@ -922,10 +922,10 @@ Item {
                         text: root.compactControls
                               ? (mpv.voiceEnhanceMode === 2 ? "🎙✨" : "🎙")
                               : (mpv.voiceEnhanceMode === 0
-                                 ? qsTr("🎙 تقویت صدا")
-                                 : (mpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو")))
+                                 ? qsTr("🎙 Voice Boost")
+                                 : (mpv.voiceEnhanceMode === 1 ? qsTr("🎙 Clear") : qsTr("🎙 Studio")))
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("چرخهٔ بهبود صدای استاد (V): خاموش ← شفاف ← استودیو — فعلی: %1")
+                        ToolTip.text: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
                                           .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         onClicked: root.toggleVoiceBoost()
                     }
@@ -934,9 +934,9 @@ Item {
                     AppButton {
                         compact: true
                         enabled: root.mediaReady
-                        text: root.compactControls ? "★" : qsTr("★ نشانک")
+                        text: root.compactControls ? "★" : qsTr("★ Bookmark")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("ثبت نشانک در لحظهٔ فعلی (B)")
+                        ToolTip.text: qsTr("Add bookmark at current time (B)")
                         onClicked: root.addQuickBookmark()
                     }
 
@@ -945,9 +945,9 @@ Item {
                         compact: true
                         visible: root.width >= 420
                         enabled: root.mediaReady
-                        text: root.compactControls ? "🎬" : qsTr("🎬 خروجی")
+                        text: root.compactControls ? "🎬" : qsTr("🎬 Export")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("خروجی ویدیو MP4 یا صدا برای اشتراک‌گذاری (Ctrl+E)")
+                        ToolTip.text: qsTr("Export shareable MP4 video or audio (Ctrl+E)")
                         onClicked: root.exportRequested()
                     }
 
@@ -960,7 +960,7 @@ Item {
                         enabled: root.mediaReady && mpv.speed > 0.51
                         text: "−"
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("کاهش سرعت ([)")
+                        ToolTip.text: qsTr("Decrease speed ([)")
                         onClicked: root.stepSpeed(-0.25)
                     }
 
@@ -971,7 +971,7 @@ Item {
                         enabled: root.mediaReady
                         text: "\u2066" + mpv.speed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("تغییر سرعت پخش")
+                        ToolTip.text: qsTr("Change playback speed")
                         onClicked: root.cycleSpeed()
                     }
 
@@ -994,7 +994,7 @@ Item {
                         enabled: root.mediaReady && mpv.speed < 2.99
                         text: "+"
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("افزایش سرعت (])")
+                        ToolTip.text: qsTr("Increase speed (])")
                         onClicked: root.stepSpeed(0.25)
                     }
 
@@ -1004,7 +1004,7 @@ Item {
                         active: root.fullscreenMode
                         text: root.fullscreenMode ? "⤡" : "⛶"
                         ToolTip.visible: hovered
-                        ToolTip.text: root.fullscreenMode ? qsTr("خروج از تمام‌صفحه (F / Esc)") : qsTr("حالت سینمایی تمام‌صفحه (F)")
+                        ToolTip.text: root.fullscreenMode ? qsTr("Exit fullscreen (F / Esc)") : qsTr("Cinema fullscreen mode (F)")
                         onClicked: root.toggleFullscreenRequested()
                     }
                 }

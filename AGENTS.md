@@ -9,7 +9,7 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
 - **`qt-qml`**: Load before creating or editing any `qml/*.qml` file (unversioned QML imports, `qsTr()`, RTL/BiDi safety, explicit menu widths + overlay clamping, and `Loader` lifecycle safety — never destroy a `Loader` before emitting its action signal).
 - **`qt-cmake-project`**: Load before modifying `CMakeLists.txt`, `qt_add_qml_module`, `qt_add_resources`, or CPack (`DEB`/`RPM`/Windows) rules.
 - **`cpp-pro`**: Load for C++20/23 implementation or refactoring (RAII, thread safety, zero warnings under GCC/Clang `-Wall -Wextra` and MSVC `/W4 /utf-8 /permissive-`).
-- **`persian-writing` & `humanizer`**: Load when writing or editing Persian UI strings (`qsTr(...)`), error messages, release notes, or user-facing docs (proper ZWNJ, Persian `ی`/`ک`, `هٔ`, natural phrasing).
+- **`persian-writing` & `humanizer`**: Load when writing or editing Persian translations (`translations/libreconnect_fa.ts`), Persian docs (`README.fa.md`, `docs/TROUBLESHOOTING.fa.md`), or release notes (proper ZWNJ, Persian `ی`/`ک`, `هٔ`, natural phrasing). Keep `qsTr()` / `tr()` / `QCoreApplication::translate()` source strings in English.
 - **`investigate-first` / `diagnosing-bugs` / `surgical-patch` / `tdd` / `verify-and-stop`**: Follow the playbooks in `docs/AGENT_SKILLS_WORKFLOW.md` for bug fixes, features, and refactors.
 - **`context7` MCP**: Use for authoritative versioned docs on Qt 6.4–6.8, QML, CMake, `libmpv`, and `FFmpeg` (`libavfilter`) rather than guessing APIs or filter flags.
 - **`codebase-memory-mcp` (`codebase-memory`)**: Use graph-first queries (`search_graph`, `trace_path`, `get_code_snippet`) to locate symbols and call paths before reading large files.
@@ -52,6 +52,8 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
   - Sync cookies before host requests (`syncCookiesForHost()`) and keep both `freshBootstrapFromWebViewRequested` / `connectWithBootstrapHtml()` (for SESS/SSO live auth) and the persistent `QtWebEngine` profile PDF download fallback (for Qt 6.4 cookie-store quirks).
   - `LiveSessionRecorder` MUST stay zero-reencode (raw FLV + `creationTime` XML + sanitized `ftchat_live.xml` + crash-safe staging + async streaming ZIP STORE writer) with Persian `ی`/`ک`/ZWNJ normalization in `resolveCourseTargetDir()`.
   - Keep `LIBRECONNECT_LIVE_DEBUG=1` diagnostic logs redacted (never log raw cookies, `BREEZESESSION`, or passwords).
+- **Bilingual i18n (`TranslationManager`, `translations/libreconnect_fa.ts`):**
+  - Keep all `qsTr()` / `tr()` / `QCoreApplication::translate()` source strings in English (zero Persian characters in source strings), regenerate `translations/libreconnect_fa.ts` with `lupdate src qml -no-obsolete -ts translations/libreconnect_fa.ts`, keep 0 `type="unfinished"` entries and exact `%N` parity, and place BiDi isolate marks (`\u2066...\u2069`) only in `.ts` where needed.
 - **RTL QML Menus & Popups (`LibraryPanel.qml`, `LibraryDialogs.qml`):**
   - Always set explicit widths on RTL `Menu` / popup components and clamp placement via `popupMenuSafely()` so menus never collapse to slivers or overflow off-screen in RTL layouts.
 

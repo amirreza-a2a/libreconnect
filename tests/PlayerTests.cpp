@@ -336,7 +336,7 @@ void PlayerTests::testChatXmlAndChatModelSync()
 
     const QVector<LibreConnect::ChatEntry> parsed = TimelineEngine::parseChatXml(chatXmlPath, globalT0);
     QCOMPARE(parsed.size(), 3);
-    QCOMPARE(parsed.at(0).sender, QStringLiteral("کاربر #9876"));
+    QCOMPARE(parsed.at(0).sender, QStringLiteral("User #9876"));
     QCOMPARE(parsed.at(0).text, QStringLiteral("سوال سوم \"مهم\""));
     QVERIFY(qAbs(parsed.at(0).recordingTimeSec - 35.0) < 0.01);
     QCOMPARE(parsed.at(1).sender, QStringLiteral("استاد حسینی"));
@@ -360,7 +360,7 @@ void PlayerTests::testChatXmlAndChatModelSync()
     QCOMPARE(model.data(model.index(1), ChatModel::SenderRole).toString(), QStringLiteral("سارا"));
     QCOMPARE(model.data(model.index(1), ChatModel::TextRole).toString(), QStringLiteral("بله تصویر واضح است"));
     QCOMPARE(model.data(model.index(1), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:25"));
-    QCOMPARE(model.data(model.index(2), ChatModel::SenderRole).toString(), QStringLiteral("کاربر #9876"));
+    QCOMPARE(model.data(model.index(2), ChatModel::SenderRole).toString(), QStringLiteral("User #9876"));
     QCOMPARE(model.data(model.index(2), ChatModel::TextRole).toString(), QStringLiteral("سوال سوم \"مهم\""));
     QCOMPARE(model.data(model.index(2), ChatModel::FormattedTimeRole).toString(), QStringLiteral("00:35"));
 

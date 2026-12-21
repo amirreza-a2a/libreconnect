@@ -49,19 +49,19 @@ Rectangle {
 
         AppButton {
             compact: true
-            text: "▶"
+            text: root.LayoutMirroring.enabled ? "▶" : "◀"
             enabled: root.canGoBack
             ToolTip.visible: hovered
-            ToolTip.text: qsTr("صفحهٔ قبلی")
+            ToolTip.text: qsTr("Back")
             onClicked: root.goBackRequested()
         }
 
         AppButton {
             compact: true
-            text: "◀"
+            text: root.LayoutMirroring.enabled ? "◀" : "▶"
             enabled: root.canGoForward
             ToolTip.visible: hovered
-            ToolTip.text: qsTr("صفحهٔ بعدی")
+            ToolTip.text: qsTr("Forward")
             onClicked: root.goForwardRequested()
         }
 
@@ -69,7 +69,7 @@ Rectangle {
             compact: true
             text: root.loading ? "✕" : "↻"
             ToolTip.visible: hovered
-            ToolTip.text: root.loading ? qsTr("توقف بارگذاری") : qsTr("بارگذاری مجدد صفحه")
+            ToolTip.text: root.loading ? qsTr("Stop loading") : qsTr("Reload page")
             onClicked: root.reloadOrStopRequested()
         }
 
@@ -107,7 +107,7 @@ Rectangle {
                 verticalAlignment: Text.AlignVCenter
                 text: serverCombo.currentIndex >= 0 && serverCombo.currentIndex < root.webSession.serverProfiles.length
                       ? root.webSession.serverProfiles[serverCombo.currentIndex].name
-                      : qsTr("انتخاب سرور")
+                      : qsTr("Select Server")
                 color: "#e2e8f0"
                 font.pixelSize: 12
                 elide: Text.ElideRight
@@ -205,7 +205,7 @@ Rectangle {
                 Text {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
-                    text: qsTr("آدرس کلاس، سرور یا لینک connectpro:// ...")
+                    text: qsTr("Class URL, server, or connectpro:// link...")
                     color: "#64748b"
                     font.pixelSize: 11
                     visible: !urlInput.text && !urlInput.activeFocus
@@ -216,7 +216,7 @@ Rectangle {
         AppButton {
             compact: true
             primary: true
-            text: qsTr("برو")
+            text: qsTr("Go")
             onClicked: {
                 root.navigateRequested(urlInput.text)
                 urlInput.focus = false
@@ -229,7 +229,7 @@ Rectangle {
             primary: true
             visible: root.currentRecordingUrl !== ""
             enabled: !root.webSession.downloading
-            text: qsTr("دانلود ZIP همین جلسه")
+            text: qsTr("Download Session ZIP")
             onClicked: root.downloadCurrentRecordingRequested()
         }
 
@@ -239,10 +239,10 @@ Rectangle {
             primary: true
             visible: root.webSession.recordingQueue.totalCount > 0
             text: root.webSession.recordingQueue.running
-                  ? qsTr("صف دانلود (%1/%2)")
+                  ? qsTr("Download Queue (%1/%2)")
                         .arg(root.webSession.recordingQueue.completedCount)
                         .arg(root.webSession.recordingQueue.totalCount)
-                  : qsTr("دانلود گروهی (%1 جلسه)").arg(root.webSession.recordingQueue.totalCount)
+                  : qsTr("Batch Download (%1)").arg(root.webSession.recordingQueue.totalCount)
             onClicked: root.openBatchDialogRequested()
         }
 
@@ -263,14 +263,14 @@ Rectangle {
                 AppButton {
                     compact: true
                     primary: !root.nativeLiveMode
-                    text: qsTr("نمای وب")
+                    text: qsTr("Web View")
                     onClicked: root.nativeLiveModeRequested(false)
                 }
 
                 AppButton {
                     compact: true
                     primary: root.nativeLiveMode
-                    text: qsTr("نمای نیتیو (بتا)")
+                    text: qsTr("Native View (Beta)")
                     onClicked: root.nativeLiveModeRequested(true)
                 }
             }
@@ -289,8 +289,8 @@ Rectangle {
                 id: sessionLabel
                 anchors.centerIn: parent
                 text: root.webSession.cookieCount > 0
-                      ? qsTr("نشست فعال")
-                      : qsTr("وارد نشده")
+                      ? qsTr("Signed in")
+                      : qsTr("Not signed in")
                 color: root.webSession.cookieCount > 0 ? "#4ade80" : "#94a3b8"
                 font.pixelSize: 11
             }

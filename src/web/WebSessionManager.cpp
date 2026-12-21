@@ -333,7 +333,7 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
     m_downloading = true;
     m_downloadFileName = dl->downloadFileName();
     m_downloadProgress = 0.0;
-    m_downloadStatusText = tr("در حال دانلود %1...").arg(m_downloadFileName);
+    m_downloadStatusText = tr("Downloading %1...").arg(m_downloadFileName);
     m_lastError.clear();
     emit lastErrorChanged();
     emit downloadStateChanged();
@@ -364,7 +364,7 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
             if (isActive) {
                 m_downloading = false;
                 m_downloadProgress = 1.0;
-                m_downloadStatusText = tr("دانلود %1 کامل شد").arg(fileName);
+                m_downloadStatusText = tr("Downloaded %1").arg(fileName);
                 m_activeWebDownload = nullptr;
             }
             if (fullPath.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
@@ -384,7 +384,7 @@ void WebSessionManager::handleWebDownload(QObject *downloadObj)
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
             if (state == QWebEngineDownloadRequest::DownloadInterrupted) {
-                m_lastError = tr("دانلود %1 متوقف شد.").arg(dlPtr->downloadFileName());
+                m_lastError = tr("Download of %1 was interrupted.").arg(dlPtr->downloadFileName());
                 emit lastErrorChanged();
             }
             m_activeWebDownload = nullptr;
@@ -399,7 +399,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
 {
     const QString trimmedUrl = recordingUrl.trimmed();
     if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(trimmedUrl)) {
-        m_lastError = tr("این لینک یک صفحهٔ واسط سامانهٔ آموزشی (LMS/مودل) است، نه آدرس مستقیم ضبط ادوبی کانکت. ابتدا لینک را در «نمای وب» باز کنید.");
+        m_lastError = tr("This link is an LMS/Moodle wrapper page, not a direct Adobe Connect recording URL. Open it in Web View first.");
         if (isLiveDebugEnabled()) {
             qInfo().noquote() << QStringLiteral("[LiveDebug Zip] rejected LMS wrapper url=%1")
                                      .arg(LibreConnect::FormatUtils::redactUrlForDebug(trimmedUrl));
@@ -416,8 +416,8 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         const bool validHttp = parsed.isValid() && !parsed.host().isEmpty()
                                && (scheme == QLatin1String("http") || scheme == QLatin1String("https"));
         m_lastError = validHttp
-            ? tr("این صفحه یا آدرس یک کلاس ضبط‌شدهٔ پشتیبانی‌شدهٔ ادوبی کانکت نیست (مسیر ضبط یا فایل ZIP شناسایی نشد).")
-            : tr("آدرس فعلی یک کلاس ضبط‌شدهٔ معتبر ادوبی کانکت نیست.");
+            ? tr("This page or URL is not a supported Adobe Connect recording (no recording path or ZIP file detected).")
+            : tr("The current URL is not a valid Adobe Connect recording.");
         if (isLiveDebugEnabled()) {
             qInfo().noquote() << QStringLiteral("[LiveDebug Zip] invalid/unsupported url=%1 reason=%2")
                                      .arg(LibreConnect::FormatUtils::redactUrlForDebug(trimmedUrl),
@@ -438,7 +438,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
     m_downloading = true;
     m_downloadFileName = cleanName;
     m_downloadProgress = 0.0;
-    m_downloadStatusText = tr("در حال همگام‌سازی نشست و دانلود %1...").arg(cleanName);
+    m_downloadStatusText = tr("Syncing session and downloading %1...").arg(cleanName);
     m_lastError.clear();
     emit lastErrorChanged();
     emit downloadStateChanged();
@@ -472,7 +472,7 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
         m_downloading = false;
         m_downloadProgress = 0.0;
         m_downloadStatusText.clear();
-        m_lastError = tr("ساخت فایل در پوشهٔ %1 ناموفق بود.").arg(m_downloadsDir);
+        m_lastError = tr("Failed to create file in %1.").arg(m_downloadsDir);
         emit lastErrorChanged();
         emit downloadStateChanged();
         return;
@@ -480,7 +480,7 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
 
     m_cookieStore.syncIntoCookieJar(m_cookieJar, host, LibreConnect::HostCookieStore::JarSyncScope::AllHosts);
 
-    m_downloadStatusText = tr("در حال دانلود %1...").arg(cleanName);
+    m_downloadStatusText = tr("Downloading %1...").arg(cleanName);
     emit downloadStateChanged();
 
     if (isLiveDebugEnabled()) {
@@ -584,13 +584,13 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
                 m_zipWriter.cancel();
                 m_downloadProgress = 0.0;
                 m_downloadStatusText.clear();
-                m_lastError = tr("ذخیرهٔ فایل ZIP در مسیر %1 ناموفق بود.").arg(finalPath);
+                m_lastError = tr("Failed to save ZIP file to %1.").arg(finalPath);
                 emit lastErrorChanged();
                 emit downloadStateChanged();
                 return;
             }
             m_downloadProgress = 1.0;
-            m_downloadStatusText = tr("دانلود %1 کامل شد").arg(cleanName);
+            m_downloadStatusText = tr("Downloaded %1").arg(cleanName);
             m_lastDownloadedZipPath = finalPath;
             m_lastDownloadedZipName = cleanName;
             emit downloadStateChanged();
@@ -652,7 +652,7 @@ void WebSessionManager::startZipDownloadAttempt(int zipSerial,
         if (writeFailed) {
             m_downloadProgress = 0.0;
             m_downloadStatusText.clear();
-            m_lastError = tr("ذخیرهٔ فایل ZIP در مسیر %1 ناموفق بود.").arg(finalPath);
+            m_lastError = tr("Failed to save ZIP file to %1.").arg(finalPath);
             emit lastErrorChanged();
             emit downloadStateChanged();
             return;
@@ -762,7 +762,7 @@ void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QS
     if (outPath.isEmpty()) {
         m_downloadProgress = 0.0;
         m_downloadStatusText.clear();
-        m_lastError = tr("مسیر ذخیرهٔ فایل PDF معتبر نیست.");
+        m_lastError = tr("PDF save path is invalid.");
         emit lastErrorChanged();
         emit downloadStateChanged();
         return;
@@ -773,7 +773,7 @@ void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QS
         f.cancelWriting();
         m_downloadProgress = 0.0;
         m_downloadStatusText.clear();
-        m_lastError = tr("ذخیرهٔ فایل PDF در مسیر %1 ناموفق بود.").arg(outPath);
+        m_lastError = tr("Failed to save PDF file to %1.").arg(outPath);
         emit lastErrorChanged();
         emit downloadStateChanged();
         return;
@@ -788,7 +788,7 @@ void WebSessionManager::saveVerifiedPdfBytes(const QByteArray &pdfData, const QS
     }
 
     m_downloadProgress = 1.0;
-    m_downloadStatusText = tr("فایل %1 با موفقیت دریافت شد").arg(safeName);
+    m_downloadStatusText = tr("Received %1 successfully").arg(safeName);
     emit downloadStateChanged();
     emit pdfDownloadCompleted(outPath, targetCtId);
 }
@@ -807,7 +807,7 @@ void WebSessionManager::startWebEnginePdfDownload(const QUrl &targetUrl,
     m_webPdfTempDir = std::make_unique<QTemporaryDir>();
 
     m_downloadProgress = -1.0;
-    m_downloadStatusText = tr("در حال دریافت %1 با نشست مرورگر...").arg(fileName);
+    m_downloadStatusText = tr("Receiving %1 with browser session...").arg(fileName);
     emit downloadStateChanged();
 
     const int serial = m_pdfRequestSerial;
@@ -821,7 +821,7 @@ void WebSessionManager::startWebEnginePdfDownload(const QUrl &targetUrl,
         emit webEnginePdfCancelRequested();
         failPdfDownload(0,
                         QNetworkReply::TimeoutError,
-                        tr("زمان انتظار برای پاسخ مرورگر به پایان رسید"),
+                        tr("Timed out waiting for browser response"),
                         QString(),
                         QString(),
                         QByteArray());
@@ -842,7 +842,7 @@ bool WebSessionManager::tryHandleWebDownload(QObject *downloadObj)
     dl->setDownloadDirectory(m_webPdfTempDir->path());
     m_activeWebDownload = dl;
     m_downloadProgress = 0.0;
-    m_downloadStatusText = tr("در حال دریافت %1...").arg(m_webPdfFileName);
+    m_downloadStatusText = tr("Receiving %1...").arg(m_webPdfFileName);
     emit downloadStateChanged();
 
     const QPointer<QWebEngineDownloadRequest> dlPtr(dl);
@@ -963,7 +963,7 @@ void WebSessionManager::notifyWebEnginePdfLoadFailed(int requestSerial,
     qInfo().noquote() << "[PdfDownload WebEngine] loadFailed url=" << pageUrl.toString() << "err=" << errorString;
     failPdfDownload(0,
                     QNetworkReply::UnknownNetworkError,
-                    errorString.isEmpty() ? tr("خطای مرورگر") : errorString,
+                    errorString.isEmpty() ? tr("Browser error") : errorString,
                     pageUrl.toString(),
                     QString(),
                     QByteArray());
@@ -996,7 +996,7 @@ void WebSessionManager::downloadPdfFromServer(const QString &serverBaseUrl,
     m_downloading = true;
     m_downloadFileName = fileName.isEmpty() ? QStringLiteral("slides.pdf") : fileName;
     m_downloadProgress = 0.0;
-    m_downloadStatusText = tr("در حال دریافت %1 از سرور دانشگاه...").arg(m_downloadFileName);
+    m_downloadStatusText = tr("Receiving %1 from university server...").arg(m_downloadFileName);
     m_lastError.clear();
     emit lastErrorChanged();
     emit downloadStateChanged();

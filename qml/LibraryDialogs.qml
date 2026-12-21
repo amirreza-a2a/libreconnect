@@ -40,9 +40,9 @@ Item {
         confirmDialog.mode = "deleteFolder"
         confirmDialog.targetPath = ""
         confirmDialog.targetName = folderName
-        confirmDialog.titleText = qsTr("حذف پوشهٔ درس")
-        confirmDialog.bodyText = qsTr("آیا از حذف پوشهٔ «%1» مطمئن هستید؟ تنها پوشه‌های خالی حذف می‌شوند.").arg(folderName)
-        confirmDialog.confirmLabel = qsTr("حذف پوشه")
+        confirmDialog.titleText = qsTr("Delete Course Folder")
+        confirmDialog.bodyText = qsTr("Delete folder \"%1\"? Only empty folders can be deleted.").arg(folderName)
+        confirmDialog.confirmLabel = qsTr("Delete Folder")
         confirmDialog.open()
     }
 
@@ -68,9 +68,9 @@ Item {
         confirmDialog.mode = "trashSession"
         confirmDialog.targetPath = filePath
         confirmDialog.targetName = title
-        confirmDialog.titleText = qsTr("انتقال به سطل زباله")
-        confirmDialog.bodyText = qsTr("فایل «%1» به سطل زبالهٔ سیستم منتقل شود؟").arg(title)
-        confirmDialog.confirmLabel = qsTr("انتقال به سطل زباله")
+        confirmDialog.titleText = qsTr("Move to Trash")
+        confirmDialog.bodyText = qsTr("Move \"%1\" to the system trash?").arg(title)
+        confirmDialog.confirmLabel = qsTr("Move to Trash")
         confirmDialog.open()
     }
 
@@ -106,21 +106,21 @@ Item {
             if (res.ok) {
                 folderDialog.close()
                 root.operationFeedback(
-                    folderDialog.isRename ? qsTr("نام پوشه تغییر یافت.") : qsTr("پوشهٔ جدید ساخته شد."),
+                    folderDialog.isRename ? qsTr("Folder renamed.") : qsTr("New folder created."),
                     false)
             } else {
-                folderDialog.inlineError = res.error || qsTr("عملیات ناموفق بود.")
+                folderDialog.inlineError = res.error || qsTr("Operation failed.")
             }
         }
 
         contentItem: ColumnLayout {
             spacing: 12
-            LayoutMirroring.enabled: true
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
 
             Label {
                 Layout.fillWidth: true
-                text: folderDialog.isRename ? qsTr("تغییر نام پوشهٔ درس") : qsTr("ایجاد پوشهٔ درس جدید")
+                text: folderDialog.isRename ? qsTr("Rename Course Folder") : qsTr("Create Course Folder")
                 color: "#f8fafc"
                 font.pixelSize: 15
                 font.bold: true
@@ -129,7 +129,7 @@ Item {
             Label {
                 Layout.fillWidth: true
                 visible: folderDialog.isRename
-                text: qsTr("نام فعلی: %1").arg(folderDialog.oldFolderName)
+                text: qsTr("Current name: %1").arg(folderDialog.oldFolderName)
                 color: "#94a3b8"
                 font.pixelSize: 11
                 elide: Text.ElideRight
@@ -140,7 +140,7 @@ Item {
                 Layout.fillWidth: true
                 implicitHeight: 38
                 color: "#f1f5f9"
-                placeholderText: qsTr("مثلاً: میدان‌ها و امواج")
+                placeholderText: qsTr("e.g., Signals and Systems")
                 placeholderTextColor: "#64748b"
                 selectionColor: "#2563eb"
                 selectedTextColor: "#ffffff"
@@ -172,14 +172,14 @@ Item {
 
                 AppButton {
                     compact: true
-                    text: qsTr("انصراف")
+                    text: qsTr("Cancel")
                     onClicked: folderDialog.close()
                 }
 
                 AppButton {
                     compact: true
                     primary: true
-                    text: folderDialog.isRename ? qsTr("ذخیره") : qsTr("ایجاد پوشه")
+                    text: folderDialog.isRename ? qsTr("Save") : qsTr("Create Folder")
                     onClicked: folderDialog.submit()
                 }
             }
@@ -214,20 +214,20 @@ Item {
             const res = root.libraryModel.renameSession(renameSessionDialog.targetFilePath, sessionNameInput.text)
             if (res.ok) {
                 renameSessionDialog.close()
-                root.operationFeedback(qsTr("نام جلسه تغییر یافت."), false)
+                root.operationFeedback(qsTr("Session renamed."), false)
             } else {
-                renameSessionDialog.inlineError = res.error || qsTr("تغییر نام جلسه ناموفق بود.")
+                renameSessionDialog.inlineError = res.error || qsTr("Failed to rename session.")
             }
         }
 
         contentItem: ColumnLayout {
             spacing: 12
-            LayoutMirroring.enabled: true
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("تغییر نام جلسه")
+                text: qsTr("Rename Session")
                 color: "#f8fafc"
                 font.pixelSize: 15
                 font.bold: true
@@ -235,7 +235,7 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("پسوند .zip به‌صورت خودکار حفظ می‌شود.")
+                text: qsTr("The .zip extension is preserved automatically.")
                 color: "#94a3b8"
                 font.pixelSize: 11
             }
@@ -245,7 +245,7 @@ Item {
                 Layout.fillWidth: true
                 implicitHeight: 38
                 color: "#f1f5f9"
-                placeholderText: qsTr("نام جدید جلسه...")
+                placeholderText: qsTr("New session name...")
                 placeholderTextColor: "#64748b"
                 selectionColor: "#2563eb"
                 selectedTextColor: "#ffffff"
@@ -277,14 +277,14 @@ Item {
 
                 AppButton {
                     compact: true
-                    text: qsTr("انصراف")
+                    text: qsTr("Cancel")
                     onClicked: renameSessionDialog.close()
                 }
 
                 AppButton {
                     compact: true
                     primary: true
-                    text: qsTr("ذخیره")
+                    text: qsTr("Save")
                     onClicked: renameSessionDialog.submit()
                 }
             }
@@ -321,21 +321,22 @@ Item {
             const res = root.libraryModel.moveSessionToCourse(moveSessionDialog.targetFilePath, targetCourseName)
             if (res.ok) {
                 moveSessionDialog.close()
-                const label = targetCourseName === "" ? qsTr("عمومی") : targetCourseName
-                root.operationFeedback(qsTr("جلسه به پوشهٔ «%1» منتقل شد.").arg(label), false)
+                const isGeneral = targetCourseName === "" || targetCourseName === "General" || targetCourseName === qsTr("General")
+                const label = isGeneral ? qsTr("General") : targetCourseName
+                root.operationFeedback(qsTr("Session moved to \"%1\".").arg(label), false)
             } else {
-                moveSessionDialog.inlineError = res.error || qsTr("انتقال جلسه ناموفق بود.")
+                moveSessionDialog.inlineError = res.error || qsTr("Failed to move session.")
             }
         }
 
         contentItem: ColumnLayout {
             spacing: 12
-            LayoutMirroring.enabled: true
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("انتقال جلسه به پوشه")
+                text: qsTr("Move Session to Folder")
                 color: "#f8fafc"
                 font.pixelSize: 15
                 font.bold: true
@@ -375,7 +376,9 @@ Item {
                         // General (root) option always available
                         Rectangle {
                             id: generalRow
-                            readonly property bool isCurrentFolder: moveSessionDialog.currentCourse === qsTr("عمومی")
+                            readonly property bool isCurrentFolder: moveSessionDialog.currentCourse === ""
+                                                                    || moveSessionDialog.currentCourse === "General"
+                                                                    || moveSessionDialog.currentCourse === qsTr("General")
                             Layout.fillWidth: true
                             implicitHeight: 34
                             radius: 7
@@ -389,14 +392,14 @@ Item {
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("عمومی (پوشهٔ اصلی)")
+                                    text: qsTr("General (root folder)")
                                     color: generalRow.isCurrentFolder ? "#93c5fd" : "#e2e8f0"
                                     font.pixelSize: 12
                                 }
 
                                 Label {
                                     visible: generalRow.isCurrentFolder
-                                    text: qsTr("فعلی")
+                                    text: qsTr("Current")
                                     color: "#60a5fa"
                                     font.pixelSize: 10
                                 }
@@ -408,7 +411,7 @@ Item {
                                 enabled: !generalRow.isCurrentFolder
                                 hoverEnabled: true
                                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: moveSessionDialog.moveTo(qsTr("عمومی"))
+                                onClicked: moveSessionDialog.moveTo("General")
                             }
                         }
 
@@ -445,7 +448,7 @@ Item {
 
                                     Label {
                                         visible: courseOption.isCurrentFolder
-                                        text: qsTr("فعلی")
+                                        text: qsTr("Current")
                                         color: "#60a5fa"
                                         font.pixelSize: 10
                                     }
@@ -475,7 +478,7 @@ Item {
                     Layout.fillWidth: true
                     implicitHeight: 36
                     color: "#f1f5f9"
-                    placeholderText: qsTr("یا نام پوشهٔ جدید...")
+                    placeholderText: qsTr("Or new folder name...")
                     placeholderTextColor: "#64748b"
                     selectionColor: "#2563eb"
                     selectedTextColor: "#ffffff"
@@ -502,7 +505,7 @@ Item {
                     compact: true
                     primary: true
                     enabled: newCourseMoveInput.text.trim() !== ""
-                    text: qsTr("ایجاد و انتقال")
+                    text: qsTr("Create & Move")
                     onClicked: moveSessionDialog.moveTo(newCourseMoveInput.text)
                 }
             }
@@ -521,7 +524,7 @@ Item {
                 Item { Layout.fillWidth: true }
                 AppButton {
                     compact: true
-                    text: qsTr("بستن")
+                    text: qsTr("Close")
                     onClicked: moveSessionDialog.close()
                 }
             }
@@ -558,7 +561,7 @@ Item {
 
         contentItem: ColumnLayout {
             spacing: 12
-            LayoutMirroring.enabled: true
+            LayoutMirroring.enabled: root.LayoutMirroring.enabled
             LayoutMirroring.childrenInherit: true
 
             Label {
@@ -585,7 +588,7 @@ Item {
 
                 AppButton {
                     compact: true
-                    text: qsTr("انصراف")
+                    text: qsTr("Cancel")
                     onClicked: confirmDialog.close()
                 }
 
@@ -601,11 +604,11 @@ Item {
                         if (res.ok) {
                             root.operationFeedback(
                                 confirmDialog.mode === "deleteFolder"
-                                    ? qsTr("پوشه حذف شد.")
-                                    : qsTr("فایل به سطل زباله منتقل شد."),
+                                    ? qsTr("Folder deleted.")
+                                    : qsTr("File moved to trash."),
                                 false)
                         } else {
-                            root.operationFeedback(res.error || qsTr("عملیات ناموفق بود."), true)
+                            root.operationFeedback(res.error || qsTr("Operation failed."), true)
                         }
                     }
                 }

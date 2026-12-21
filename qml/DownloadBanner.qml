@@ -41,7 +41,7 @@ Rectangle {
                 if (root.showingError) {
                     return root.webSession.lastError
                 }
-                return qsTr("فایل کلاس دانلود شد: %1").arg(root.webSession.lastDownloadedZipName)
+                return qsTr("Class downloaded: %1").arg(root.webSession.lastDownloadedZipName)
             }
             color: {
                 if (root.webSession.downloading) return "#93c5fd"
@@ -92,7 +92,7 @@ Rectangle {
         AppButton {
             compact: true
             visible: root.webSession.downloading
-            text: qsTr("لغو")
+            text: qsTr("Cancel")
             onClicked: root.webSession.cancelDownload()
         }
 
@@ -100,7 +100,7 @@ Rectangle {
             compact: true
             primary: true
             visible: root.showingCompleted
-            text: qsTr("باز کردن در پخش‌کنندهٔ آفلاین")
+            text: qsTr("Open in Offline Player")
             onClicked: {
                 root.zipBannerDismissed = true
                 root.openDownloadedZipRequested(root.webSession.lastDownloadedZipPath)
@@ -110,7 +110,7 @@ Rectangle {
         AppButton {
             compact: true
             visible: !root.webSession.downloading
-            text: qsTr("بستن")
+            text: qsTr("Close")
             onClicked: {
                 if (root.showingError) {
                     root.webSession.clearLastError()

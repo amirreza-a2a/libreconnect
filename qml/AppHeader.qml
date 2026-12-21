@@ -101,14 +101,14 @@ Item {
                     AppButton {
                         compact: true
                         active: root.currentTab === 0
-                        text: root.compactHeader ? qsTr("آفلاین") : qsTr("پخش‌کنندهٔ آفلاین")
+                        text: root.compactHeader ? qsTr("Offline") : qsTr("Offline Player")
                         onClicked: root.requestSwitchTab(0)
                     }
 
                     AppButton {
                         compact: true
                         active: root.currentTab === 1
-                        text: root.compactHeader ? qsTr("کلاس آنلاین") : qsTr("کلاس آنلاین و پورتال")
+                        text: root.compactHeader ? qsTr("Live") : qsTr("Live Class & Portal")
                         onClicked: root.requestSwitchTab(1)
                     }
                 }
@@ -120,7 +120,7 @@ Item {
                           ? root.timelineEngine.errorMessage
                           : (root.timelineEngine.statusMessage !== ""
                              ? root.timelineEngine.statusMessage
-                             : qsTr("پخش آنی کلاس‌های ضبط‌شده و اتصال مستقیم به کلاس آنلاین"))
+                             : qsTr("Instant playback of recorded classes and direct live class access"))
                     color: root.timelineEngine.errorMessage !== "" ? "#f87171" : "#94a3b8"
                     font.pixelSize: 12
                     elide: Text.ElideRight
@@ -136,7 +136,7 @@ Item {
                     compact: true
                     primary: true
                     visible: root.hasActiveExport
-                    text: qsTr("🎬 خروجی ⁦%1%⁩").arg(Math.round(root.exporter.progress * 100))
+                    text: qsTr("🎬 Export %1%").arg(Math.round(root.exporter.progress * 100))
                     onClicked: root.requestOpenExport()
                 }
 
@@ -147,11 +147,11 @@ Item {
                     active: root.appSettings.libraryPanelVisible
                     text: root.libraryModel.totalCount > 0
                           ? (root.compactHeader
-                             ? qsTr("دروس (%1)").arg(root.libraryModel.totalCount)
-                             : qsTr("کتابخانه (%1)").arg(root.libraryModel.totalCount))
-                          : qsTr("کتابخانه")
+                             ? qsTr("Courses (%1)").arg(root.libraryModel.totalCount)
+                             : qsTr("Library (%1)").arg(root.libraryModel.totalCount))
+                          : qsTr("Library")
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("باز و بسته کردن کتابخانهٔ دروس (K)")
+                    ToolTip.text: qsTr("Toggle course library (K)")
                     onClicked: root.requestToggleLibrary()
                 }
 
@@ -161,28 +161,28 @@ Item {
                     visible: root.currentTab === 0
                     active: root.appSettings.chatPanelVisible
                     text: root.timelineEngine.chatModel.totalCount > 0
-                          ? qsTr("چت (%1)").arg(root.timelineEngine.chatModel.totalCount)
-                          : (root.compactHeader ? qsTr("چت") : qsTr("چت کلاس"))
+                          ? qsTr("Chat (%1)").arg(root.timelineEngine.chatModel.totalCount)
+                          : (root.compactHeader ? qsTr("Chat") : qsTr("Class Chat"))
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("باز و بسته کردن پنل چت (C)")
+                    ToolTip.text: qsTr("Toggle chat panel (C)")
                     onClicked: root.requestToggleChat()
                 }
 
                 AppButton {
                     compact: true
                     active: root.showSettings
-                    text: root.compactHeader ? "⚙" : qsTr("تنظیمات")
+                    text: root.compactHeader ? "⚙" : qsTr("Settings")
                     ToolTip.visible: hovered && root.compactHeader
-                    ToolTip.text: qsTr("تنظیمات")
+                    ToolTip.text: qsTr("Settings")
                     onClicked: root.requestOpenSettings()
                 }
 
                 AppButton {
                     primary: true
                     compact: true
-                    text: root.compactHeader ? qsTr("📂 ZIP") : qsTr("باز کردن ZIP")
+                    text: root.compactHeader ? qsTr("📂 ZIP") : qsTr("Open ZIP")
                     ToolTip.visible: hovered && root.compactHeader
-                    ToolTip.text: qsTr("باز کردن فایل زیپ کلاس")
+                    ToolTip.text: qsTr("Open class ZIP file")
                     enabled: !root.timelineEngine.loading
                     onClicked: root.requestOpenZip()
                 }

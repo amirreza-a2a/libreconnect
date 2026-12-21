@@ -535,7 +535,7 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
     if (htmlBody.isEmpty() || info.host.isEmpty()) {
         info.errorMessage = QCoreApplication::translate(
             "LiveRoomBootstrap",
-            "پاسخ خالی از سرور کلاس دریافت شد.");
+            "Received an empty response from the class server.");
         return info;
     }
 
@@ -628,15 +628,15 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::parseHtmlBootstrap(const QString &htmlB
             info.loginPageDetected = true;
             info.errorMessage = QCoreApplication::translate(
                 "LiveRoomBootstrap",
-                "برای ورود نیتیو ابتدا یک‌بار در «نمای وب» وارد حساب کاربری خود روی این سرور شوید.");
+                "Sign in to this server once in Web View before using Native Live Mode.");
         } else if (FormatUtils::isLikelyLmsWrapperUrl(finalUrl)) {
             info.errorMessage = QCoreApplication::translate(
                 "LiveRoomBootstrap",
-                "صفحهٔ دریافت‌شده یک سامانهٔ آموزشی واسط (LMS/مودل) است نه اتاق ادوبی کانکت — ابتدا از «نمای وب» وارد کلاس شوید.");
+                "The received page is an LMS/Moodle wrapper rather than an Adobe Connect room. Enter the class from Web View first.");
         } else {
             info.errorMessage = QCoreApplication::translate(
                 "LiveRoomBootstrap",
-                "توکن ورود زنده (ticket) در HTML اولیه نبود — یک‌بار صفحهٔ کلاس را در «نمای وب» باز یا رفرش (↻) کنید تا بلیط زنده به‌طور خودکار ثبت شود.");
+                "No live entry ticket was found in the initial HTML. Open or refresh (↻) the class page in Web View once to capture it automatically.");
         }
         return info;
     }
@@ -792,7 +792,7 @@ LiveRoomBootstrapInfo LiveRoomBootstrap::fromCapturedMap(const QVariantMap &boot
     if (!info.valid) {
         info.errorMessage = QCoreApplication::translate(
             "LiveRoomBootstrap",
-            "اطلاعات ورود زنده (ticket/rtmpUrl) کامل نبود — لطفاً یک‌بار صفحهٔ کلاس را در نمای وب باز کنید.");
+            "Live entry credentials (ticket/rtmpUrl) were incomplete. Open the class page in Web View once and try again.");
     }
     return info;
 }

@@ -132,7 +132,7 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateAudioDevices(const QString &
     if (isDummyPublishEnabled()) {
         MediaDeviceInfo dummy;
         dummy.id = QStringLiteral("lavfi:sine");
-        dummy.label = tr("میکروفون آزمایشی (FFmpeg lavfi)");
+        dummy.label = tr("Test microphone (FFmpeg lavfi)");
         dummy.format = QStringLiteral("lavfi");
         dummy.isDefault = true;
         out.append(dummy);
@@ -154,7 +154,7 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateAudioDevices(const QString &
         if (out.isEmpty()) {
             MediaDeviceInfo def;
             def.id = QStringLiteral("default");
-            def.label = tr("پیش‌فرض سیستم (PulseAudio / PipeWire)");
+            def.label = tr("System default (PulseAudio / PipeWire)");
             def.format = QStringLiteral("pulse");
             def.isDefault = true;
             out.append(def);
@@ -163,7 +163,7 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateAudioDevices(const QString &
     if (out.isEmpty() && caps.hasAlsa) {
         MediaDeviceInfo def;
         def.id = QStringLiteral("default");
-        def.label = tr("پیش‌فرض سیستم (ALSA)");
+        def.label = tr("System default (ALSA)");
         def.format = QStringLiteral("alsa");
         def.isDefault = true;
         out.append(def);
@@ -193,7 +193,7 @@ QList<MediaDeviceInfo> LiveMediaPublisher::enumerateVideoDevices(const QString &
     if (isDummyPublishEnabled()) {
         MediaDeviceInfo dummy;
         dummy.id = QStringLiteral("lavfi:testsrc2");
-        dummy.label = tr("وب‌کم آزمایشی (FFmpeg lavfi)");
+        dummy.label = tr("Test webcam (FFmpeg lavfi)");
         dummy.format = QStringLiteral("lavfi");
         dummy.isDefault = true;
         out.append(dummy);
@@ -402,7 +402,7 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
 
     const QString ffmpegExe = resolveFfmpegPath();
     if (ffmpegExe.isEmpty()) {
-        emit audioError(tr("برنامهٔ ffmpeg برای ضبط صدای میکروفون یافت نشد."));
+        emit audioError(tr("ffmpeg was not found for microphone capture."));
         return false;
     }
 
@@ -446,7 +446,7 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
             m_audioTagReader.feed(data);
             if (m_audioTagReader.hasError()) {
                 stopAudio();
-                emit audioError(tr("جریان FLV خروجی میکروفون معتبر نیست."));
+                emit audioError(tr("Microphone FLV output stream is invalid."));
             }
         }
     });
@@ -468,7 +468,7 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
                 emit stateChanged();
                 if (exitStatus != QProcess::NormalExit || exitCode != 0) {
                     emit audioError(errTail.isEmpty()
-                                        ? tr("ضبط میکروفون متوقف شد (کد %1)").arg(exitCode)
+                                        ? tr("Microphone capture stopped (code %1)").arg(exitCode)
                                         : errTail);
                 }
             });
@@ -477,7 +477,7 @@ bool LiveMediaPublisher::startAudio(const QString &deviceId,
     if (!proc.waitForStarted(2000)) {
         const QString errStr = proc.errorString();
         proc.disconnect(this);
-        emit audioError(tr("اجرای ffmpeg برای میکروفون ناموفق بود: %1").arg(errStr));
+        emit audioError(tr("Failed to start ffmpeg for microphone: %1").arg(errStr));
         return false;
     }
 
@@ -512,7 +512,7 @@ bool LiveMediaPublisher::startVideo(const QString &deviceId,
 
     const QString ffmpegExe = resolveFfmpegPath();
     if (ffmpegExe.isEmpty()) {
-        emit videoError(tr("برنامهٔ ffmpeg برای ضبط تصویر وب‌کم یافت نشد."));
+        emit videoError(tr("ffmpeg was not found for webcam capture."));
         return false;
     }
 
@@ -570,7 +570,7 @@ bool LiveMediaPublisher::startVideoInternal(const VideoCaptureSpec &spec, const 
             m_videoTagReader.feed(data);
             if (m_videoTagReader.hasError()) {
                 stopVideo();
-                emit videoError(tr("جریان FLV خروجی وب‌کم معتبر نیست."));
+                emit videoError(tr("Webcam FLV output stream is invalid."));
             }
         }
     });
@@ -609,7 +609,7 @@ bool LiveMediaPublisher::startVideoInternal(const VideoCaptureSpec &spec, const 
                 emit stateChanged();
                 if (exitStatus != QProcess::NormalExit || exitCode != 0) {
                     emit videoError(errTail.isEmpty()
-                                        ? tr("ضبط وب‌کم متوقف شد (کد %1)").arg(exitCode)
+                                        ? tr("Webcam capture stopped (code %1)").arg(exitCode)
                                         : errTail);
                 }
             });
@@ -618,7 +618,7 @@ bool LiveMediaPublisher::startVideoInternal(const VideoCaptureSpec &spec, const 
     if (!proc.waitForStarted(2000)) {
         const QString errStr = proc.errorString();
         proc.disconnect(this);
-        emit videoError(tr("اجرای ffmpeg برای وب‌کم ناموفق بود: %1").arg(errStr));
+        emit videoError(tr("Failed to start ffmpeg for webcam: %1").arg(errStr));
         return false;
     }
 

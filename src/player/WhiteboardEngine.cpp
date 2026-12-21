@@ -171,7 +171,7 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
                 sec.insert(QStringLiteral("timeSec"), ev.timeSec);
                 const QString label = (hasInfo && !infoIt->name.isEmpty())
                                           ? infoIt->name
-                                          : QObject::tr("محتوای #%1").arg(ev.ctId);
+                                          : WhiteboardEngine::tr("Content #%1").arg(ev.ctId);
                 sec.insert(QStringLiteral("label"), label);
                 sec.insert(QStringLiteral("isPdf"), isPdf);
                 out.contentSections.push_back(sec);
@@ -262,7 +262,7 @@ bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
         }
         const QString exact = d.filePath(expected);
         if (QFileInfo::exists(exact)) {
-            m_systemSearchMessage = tr("فایل %1 پیدا شد و در حال بارگذاری است.").arg(expected);
+            m_systemSearchMessage = tr("Found %1 and loading...").arg(expected);
             emit pdfStateChanged();
             loadLocalPdf(exact, ctId);
             return true;
@@ -270,7 +270,7 @@ bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
         const QStringList pdfs = d.entryList({QStringLiteral("*.pdf")}, QDir::Files);
         for (const QString &f : pdfs) {
             if (f.compare(expected, Qt::CaseInsensitive) == 0) {
-                m_systemSearchMessage = tr("فایل %1 پیدا شد و در حال بارگذاری است.").arg(f);
+                m_systemSearchMessage = tr("Found %1 and loading...").arg(f);
                 emit pdfStateChanged();
                 loadLocalPdf(d.filePath(f), ctId);
                 return true;
@@ -278,7 +278,7 @@ bool WhiteboardEngine::searchSystemForPdf(int targetCtId)
         }
     }
 
-    m_systemSearchMessage = tr("فایل «%1» در پوشهٔ کلاس، Downloads و Documents پیدا نشد.").arg(expected);
+    m_systemSearchMessage = tr("\"%1\" was not found in the session folder, Downloads, or Documents.").arg(expected);
     emit pdfStateChanged();
     return false;
 }
@@ -890,13 +890,13 @@ QVector<LibreConnect::WbShape> WhiteboardEngine::shapesForPage(int ctId, int pag
 QString WhiteboardEngine::currentContentName() const
 {
     if (m_currentCtId <= 0) {
-        return tr("وایت‌برد");
+        return tr("Whiteboard");
     }
     const auto it = m_catalog.constFind(m_currentCtId);
     if (it != m_catalog.cend() && !it->name.isEmpty()) {
         return it->name;
     }
-    return tr("وایت‌برد #%1").arg(m_currentCtId);
+    return tr("Whiteboard #%1").arg(m_currentCtId);
 }
 
 bool WhiteboardEngine::currentContentIsPdf() const
@@ -972,12 +972,12 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     }
     const QFileInfo info(localPath);
     if (!info.exists() || !info.isFile()) {
-        m_pdfSlots[ctId].statusMessage = tr("فایل PDF پیدا نشد.");
+        m_pdfSlots[ctId].statusMessage = tr("PDF file not found.");
         emit pdfStateChanged();
         return;
     }
     if (m_extractedDir.isEmpty()) {
-        m_pdfSlots[ctId].statusMessage = tr("ابتدا فایل زیپ کلاس را باز کنید.");
+        m_pdfSlots[ctId].statusMessage = tr("Open a session ZIP file first.");
         emit pdfStateChanged();
         return;
     }
@@ -1003,7 +1003,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
     slot.imageCacheOrder.clear();
     slot.pendingPages.clear();
     slot.loading = true;
-    slot.statusMessage = tr("در حال باز کردن %1...").arg(fileName);
+    slot.statusMessage = tr("Opening %1...").arg(fileName);
     emit pdfStateChanged();
 
 #ifdef LIBRECONNECT_HAS_QTPDF
@@ -1028,7 +1028,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
             }
             QPdfDocument doc;
             if (doc.load(absPath) != QPdfDocument::Error::None) {
-                errMsg = WhiteboardEngine::tr("باز کردن فایل PDF ناموفق بود.");
+                errMsg = WhiteboardEngine::tr("Failed to open PDF file.");
             } else {
                 pageCount = doc.pageCount();
                 if (pageCount > 0) {
@@ -1058,14 +1058,14 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
                     if (!errMsg.isEmpty()) {
                         it->statusMessage = errMsg;
                     } else if (pageCount <= 0) {
-                        it->statusMessage = WhiteboardEngine::tr("هیچ صفحه‌ای در فایل PDF یافت نشد.");
+                        it->statusMessage = WhiteboardEngine::tr("No pages found in PDF file.");
                     } else {
                         it->totalPageCount = pageCount;
                         it->loadedFileName = fileName;
                         if (renderedPageIdx >= 0 && !firstPageImg.isNull()) {
                             self->cacheRenderedPage(*it, renderedPageIdx, firstPageImg);
                         }
-                        it->statusMessage = WhiteboardEngine::tr("%1 (%2 صفحه — بارگذاری هوشمند)").arg(fileName).arg(pageCount);
+                        it->statusMessage = WhiteboardEngine::tr("%1 (%2 pages, smart loading)").arg(fileName).arg(pageCount);
                     }
                     emit self->pdfStateChanged();
                     emit self->frameChanged();
@@ -1091,7 +1091,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
             return;
         }
         it->loading = false;
-        it->statusMessage = tr("ابزار pdftoppm پیدا نشد (بستهٔ poppler-utils را نصب کنید).");
+        it->statusMessage = tr("pdftoppm not found (install poppler-utils).");
         it->process = nullptr;
         proc->deleteLater();
         emit pdfStateChanged();
@@ -1109,7 +1109,7 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
         proc->deleteLater();
 
         if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-            it->statusMessage = tr("تبدیل PDF ناموفق بود (مطمئن شوید poppler-utils نصب است).");
+            it->statusMessage = tr("PDF conversion failed (make sure poppler-utils is installed).");
             emit pdfStateChanged();
             return;
         }
@@ -1125,10 +1125,10 @@ void WhiteboardEngine::loadLocalPdf(const QString &pdfPathOrUrl, int targetCtId)
         it->totalPageCount = static_cast<int>(it->pageFiles.size());
 
         if (it->pageFiles.isEmpty()) {
-            it->statusMessage = tr("هیچ صفحه‌ای از فایل PDF استخراج نشد.");
+            it->statusMessage = tr("No pages were extracted from the PDF file.");
         } else {
             it->loadedFileName = fileName;
-            it->statusMessage = tr("%1 (%2 صفحه بارگذاری شد)").arg(fileName).arg(it->pageFiles.size());
+            it->statusMessage = tr("%1 (%2 pages loaded)").arg(fileName).arg(it->pageFiles.size());
         }
 
         emit pdfStateChanged();

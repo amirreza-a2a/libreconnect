@@ -249,40 +249,40 @@ bool validateLibraryEntryName(const QString &raw,
     }
 
     if (s.isEmpty()) {
-        return fail(QCoreApplication::translate("FormatUtils", "نام نمی‌تواند خالی باشد."));
+        return fail(QCoreApplication::translate("FormatUtils", "Name cannot be empty."));
     }
     if (s == QLatin1String(".") || s == QLatin1String("..")) {
-        return fail(QCoreApplication::translate("FormatUtils", "نام واردشده معتبر نیست."));
+        return fail(QCoreApplication::translate("FormatUtils", "The entered name is invalid."));
     }
     if (s.contains(QLatin1Char('/')) || s.contains(QLatin1Char('\\'))) {
-        return fail(QCoreApplication::translate("FormatUtils", "نام نباید شامل جداکنندهٔ مسیر (/ یا \\) باشد."));
+        return fail(QCoreApplication::translate("FormatUtils", "Name must not contain path separators (/ or \\)."));
     }
 
     for (const QChar ch : s) {
         const ushort u = ch.unicode();
         if (u <= 0x1F || u == 0x7F) {
-            return fail(QCoreApplication::translate("FormatUtils", "نام شامل کاراکترهای کنترلی نامعتبر است."));
+            return fail(QCoreApplication::translate("FormatUtils", "Name contains invalid control characters."));
         }
     }
 
     static const QRegularExpression winIllegalRe(QStringLiteral(R"([<>:"|?*])"));
     if (winIllegalRe.match(s).hasMatch()) {
-        return fail(QCoreApplication::translate("FormatUtils", "نام نباید شامل کاراکترهای غیرمجاز (< > : \" | ? *) باشد."));
+        return fail(QCoreApplication::translate("FormatUtils", "Name must not contain illegal characters (< > : \" | ? *)."));
     }
 
     if (s.endsWith(QLatin1Char('.'))) {
-        return fail(QCoreApplication::translate("FormatUtils", "نام نباید به نقطه ختم شود."));
+        return fail(QCoreApplication::translate("FormatUtils", "Name must not end with a period."));
     }
 
     static const QRegularExpression reservedRe(
         QStringLiteral(R"(^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$))"),
         QRegularExpression::CaseInsensitiveOption);
     if (reservedRe.match(s).hasMatch()) {
-        return fail(QCoreApplication::translate("FormatUtils", "این نام جزو نام‌های رزروشدهٔ سیستم‌عامل است."));
+        return fail(QCoreApplication::translate("FormatUtils", "This name is reserved by the operating system."));
     }
 
     if (s.size() > 120) {
-        return fail(QCoreApplication::translate("FormatUtils", "طول نام بیش از ۱۲۰ کاراکتر است."));
+        return fail(QCoreApplication::translate("FormatUtils", "Name cannot exceed 120 characters."));
     }
 
     if (cleanOut) {

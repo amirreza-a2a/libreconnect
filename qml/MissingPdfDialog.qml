@@ -59,7 +59,7 @@ Rectangle {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("فایل PDF استاد در این زیپ وجود ندارد")
+                    text: qsTr("Instructor PDF is missing from this ZIP")
                     font.pixelSize: 16
                     font.bold: true
                     color: "#f8fafc"
@@ -69,7 +69,7 @@ Rectangle {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("ادوبی کانکت فایل «%1» را داخل فایل زیپ ذخیره نمی‌کند. برای نمایش جزوه زیر دست‌خط استاد، یکی از روش‌های زیر را انتخاب کنید:")
+                text: qsTr("Adobe Connect does not bundle \"%1\" inside the ZIP file. Choose how to load the slides beneath the instructor's annotations:")
                           .arg(root.whiteboardEngine.promptTargetPdfName)
                 color: "#cbd5e1"
                 font.pixelSize: 13
@@ -81,7 +81,7 @@ Rectangle {
                 spacing: 6
 
                 Label {
-                    text: qsTr("آدرس سرور دانشگاه (برای دانلود خودکار از سرور):")
+                    text: qsTr("University server URL (for automatic download):")
                     color: "#94a3b8"
                     font.pixelSize: 12
                 }
@@ -146,7 +146,7 @@ Rectangle {
                         compact: true
                         primary: true
                         visible: root.webSession.lastError !== ""
-                        text: qsTr("رفتن به تب کلاس آنلاین برای ورود به سامانه")
+                        text: qsTr("Open Live Class tab to sign in")
                         onClicked: {
                             root.webSession.clearLastError()
                             root.openLiveLoginRequested()
@@ -167,8 +167,8 @@ Rectangle {
                              && root.whiteboardEngine.promptTargetPdfCtId > 0
                              && root.whiteboardEngine.promptTargetPdfDownloadUrl !== ""
                     text: root.webSession.downloading
-                          ? qsTr("در حال دانلود از سرور دانشگاه...")
-                          : qsTr("دانلود خودکار از سرور دانشگاه")
+                          ? qsTr("Downloading from university server...")
+                          : qsTr("Download Automatically from Server")
                     onClicked: {
                         root.webSession.downloadPdfFromServer(
                             serverInput.text,
@@ -182,7 +182,7 @@ Rectangle {
                 AppButton {
                     Layout.fillWidth: true
                     enabled: !root.webSession.downloading && root.whiteboardEngine.promptTargetPdfCtId > 0
-                    text: qsTr("جست‌وجو در پوشه‌های سیستم (پوشهٔ کلاس و Downloads)")
+                    text: qsTr("Search system folders (class folder, Downloads, Documents)")
                     onClicked: {
                         root.webSession.clearLastError()
                         const found = root.whiteboardEngine.searchSystemForPdf(root.whiteboardEngine.promptTargetPdfCtId)
@@ -199,7 +199,7 @@ Rectangle {
                     AppButton {
                         Layout.fillWidth: true
                         enabled: !root.webSession.downloading
-                        text: qsTr("انتخاب دستی فایل PDF")
+                        text: qsTr("Choose PDF Manually")
                         onClicked: {
                             const targetId = root.whiteboardEngine.promptTargetPdfCtId
                             root.webSession.clearLastError()
@@ -210,7 +210,7 @@ Rectangle {
 
                     AppButton {
                         Layout.fillWidth: true
-                        text: root.webSession.downloading ? qsTr("لغو دانلود") : qsTr("ادامه بدون PDF")
+                        text: root.webSession.downloading ? qsTr("Cancel Download") : qsTr("Continue Without PDF")
                         onClicked: {
                             if (root.webSession.downloading) {
                                 root.webSession.cancelDownload()

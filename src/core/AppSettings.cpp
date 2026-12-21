@@ -204,12 +204,12 @@ QString AppSettings::voiceEnhanceModeLabel(int mode) const
 {
     switch (std::clamp(mode, static_cast<int>(VoiceOff), static_cast<int>(VoiceStudio))) {
     case VoiceClear:
-        return tr("شفاف");
+        return tr("Clear");
     case VoiceStudio:
-        return tr("استودیو");
+        return tr("Studio");
     case VoiceOff:
     default:
-        return tr("خاموش");
+        return tr("Off");
     }
 }
 
@@ -446,7 +446,7 @@ QVariantList AppSettings::addBookmark(const QString &zipPath, double timeSec, co
     }
 
     const QString cleanLabel = label.trimmed().isEmpty()
-                                   ? tr("نشانک %1").arg(list.size() + 1)
+                                   ? tr("Bookmark %1").arg(list.size() + 1)
                                    : label.trimmed().left(40);
     QVariantMap item;
     item.insert(QStringLiteral("timeSec"), timeSec);

@@ -87,7 +87,7 @@ ApplicationWindow {
     function handleExternalUrl(rawUrl) {
         const res = sessionManager.resolveAndPrepareUrl(rawUrl)
         if (!res || !res.valid) {
-            root.showToast(res && res.error ? res.error : qsTr("آدرس لینک کلاس معتبر نیست."), true)
+            root.showToast(res && res.error ? res.error : qsTr("The class link URL is invalid."), true)
             root.bringToFront()
             return
         }
@@ -100,9 +100,9 @@ ApplicationWindow {
         }
         root.bringToFront()
         if (res.injectedSession) {
-            root.showToast(qsTr("نشست %1 تزریق شد — در حال ورود به کلاس...").arg(res.host), false)
+            root.showToast(qsTr("Injected %1 session; opening class...").arg(res.host), false)
         } else {
-            root.showToast(qsTr("در حال باز کردن کلاس روی %1...").arg(res.host), false)
+            root.showToast(qsTr("Opening class on %1...").arg(res.host), false)
         }
     }
 
@@ -209,7 +209,7 @@ ApplicationWindow {
     visible: true
     title: engine.loaded && root.currentTab === 0
            ? qsTr("LibreConnect — %1").arg(engine.archiveName)
-           : qsTr("LibreConnect — کلاینت و پخش‌کنندهٔ کلاس")
+           : qsTr("LibreConnect — Native Client & Offline Player")
     color: "#0b0e14"
 
     LayoutMirroring.enabled: root.translationStore ? root.translationStore.isRtl : true
@@ -261,6 +261,7 @@ ApplicationWindow {
         id: libraryStore
         downloadsDir: sessionManager.downloadsDir
         currentFilePath: engine.archivePath
+        uiLanguage: root.translationStore ? root.translationStore.currentLanguage : "fa"
         onSessionPathMigrated: (oldPath, newPath) => {
             engine.updateArchivePathIfMatching(oldPath, newPath)
             settingsStore.refreshRememberedPdfCount()
@@ -288,17 +289,17 @@ ApplicationWindow {
 
     FileDialog {
         id: zipDialog
-        title: qsTr("انتخاب فایل زیپ کلاس ادوبی کانکت")
-        nameFilters: [qsTr("فایل‌های زیپ (*.zip)")]
+        title: qsTr("Select Adobe Connect Class ZIP")
+        nameFilters: [qsTr("ZIP files (*.zip)")]
         onAccepted: root.openArchiveSafely(selectedFile)
     }
 
     FileDialog {
         id: pdfDialog
         title: engine.whiteboardEngine.expectedPdfName !== ""
-               ? qsTr("انتخاب فایل PDF استاد (%1)").arg(engine.whiteboardEngine.expectedPdfName)
-               : qsTr("انتخاب فایل PDF استاد")
-        nameFilters: [qsTr("فایل‌های PDF (*.pdf)")]
+               ? qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName)
+               : qsTr("Select Instructor PDF")
+        nameFilters: [qsTr("PDF files (*.pdf)")]
         onAccepted: {
             const targetId = root.pendingManualPdfCtId > 0
                              ? root.pendingManualPdfCtId
@@ -447,7 +448,7 @@ ApplicationWindow {
                         onToastRequested: (msg, isError) => root.showToast(msg, isError)
                         onRecordingSaved: (zipPath) => {
                             libraryStore.refresh()
-                            root.showToast(qsTr("ضبط کلاس در کتابخانه ذخیره شد."), false)
+                            root.showToast(qsTr("Class recording saved to library."), false)
                         }
                         onOpenRecordedZipRequested: (zipPath) => root.openArchiveSafely(zipPath)
                     }
@@ -616,7 +617,7 @@ ApplicationWindow {
                             root.settingsStore.selectInitialLanguage(lang)
                             root.showLanguagePicker = false
                         } else {
-                            root.showToast(qsTr("تغییر زبان برنامه انجام نشد."), true)
+                            root.showToast(qsTr("Failed to switch language."), true)
                         }
                     }
                 }

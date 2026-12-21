@@ -3,11 +3,13 @@
 #include "FormatUtils.h"
 
 #include <QCalendar>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLocale>
 #include <QProcess>
 #include <QSettings>
@@ -23,7 +25,6 @@ constexpr double kWatchedProgressThreshold = 0.90;
 
 LibraryModel::LibraryModel(QObject *parent)
     : QAbstractListModel(parent)
-    , m_selectedCourse(allCoursesLabel())
 {
     QSettings s;
     m_sortMode = std::clamp(
@@ -34,32 +35,60 @@ LibraryModel::LibraryModel(QObject *parent)
 
 QString LibraryModel::allCoursesLabel()
 {
-    return tr("همه");
+    return tr("All");
 }
 
 QString LibraryModel::generalCourseLabel()
 {
-    return tr("عمومی");
+    return tr("General");
+}
+
+bool LibraryModel::isAllCoursesAlias(const QString &name)
+{
+    const QString clean = name.trimmed();
+    return clean == allCoursesLabel()
+        || clean == tr("All courses")
+        || clean == QLatin1String("All")
+        || clean == QLatin1String("All courses")
+        || clean == QStringLiteral("همه")
+        || clean == QStringLiteral("همهٔ دروس");
+}
+
+bool LibraryModel::isGeneralCourseAlias(const QString &name)
+{
+    const QString clean = name.trimmed();
+    return clean == generalCourseLabel()
+        || clean == QLatin1String("General")
+        || clean == QStringLiteral("عمومی");
 }
 
 bool LibraryModel::isReservedCourseLabel(const QString &name)
 {
-    const QString clean = name.trimmed();
-    return clean == allCoursesLabel()
-        || clean == tr("همهٔ دروس")
-        || clean == generalCourseLabel();
+    return isAllCoursesAlias(name) || isGeneralCourseAlias(name);
 }
 
-QString LibraryModel::formatModifiedDate(const QDateTime &dt)
+bool LibraryModel::usePersianLocale() const
+{
+    if (!m_uiLanguage.isEmpty()) {
+        return m_uiLanguage == QLatin1String("fa");
+    }
+    return qobject_cast<QGuiApplication *>(QCoreApplication::instance()) != nullptr
+        && QGuiApplication::layoutDirection() == Qt::RightToLeft;
+}
+
+QString LibraryModel::formatModifiedDate(const QDateTime &dt, bool usePersianLocale)
 {
     if (!dt.isValid()) {
         return {};
     }
     const QDate localDate = dt.toLocalTime().date();
-    const QCalendar jalali(QCalendar::System::Jalali);
-    const QLocale faLocale(QLocale::Persian, QLocale::Iran);
-    const QString formatted = faLocale.toString(localDate, QStringLiteral("yyyy/MM/dd"), jalali);
-    return QStringLiteral("\u2066%1\u2069").arg(formatted);
+    if (usePersianLocale) {
+        const QCalendar jalali(QCalendar::System::Jalali);
+        const QLocale faLocale(QLocale::Persian, QLocale::Iran);
+        const QString formatted = faLocale.toString(localDate, QStringLiteral("yyyy/MM/dd"), jalali);
+        return QStringLiteral("\u2066%1\u2069").arg(formatted);
+    }
+    return QLocale(QLocale::English, QLocale::UnitedStates).toString(localDate, QStringLiteral("yyyy-MM-dd"));
 }
 
 int LibraryModel::rowCount(const QModelIndex &parent) const
@@ -131,16 +160,48 @@ void LibraryModel::setCurrentFilePath(const QString &path)
     }
 }
 
+void LibraryModel::setUiLanguage(const QString &lang)
+{
+    const QString norm = AppSettings::normalizeLanguage(lang);
+    if (norm.isEmpty() || m_uiLanguage == norm) {
+        return;
+    }
+    m_uiLanguage = norm;
+    emit uiLanguageChanged();
+    retranslate();
+}
+
+QString LibraryModel::selectedCourse() const
+{
+    switch (m_selectedFilterKind) {
+    case CourseFilterKind::General:
+        return generalCourseLabel();
+    case CourseFilterKind::NamedFolder:
+        return m_selectedFolderName;
+    case CourseFilterKind::All:
+    default:
+        return allCoursesLabel();
+    }
+}
+
 void LibraryModel::setSelectedCourse(const QString &course)
 {
     const QString trimmed = course.trimmed();
-    const QString target = (trimmed.isEmpty() || trimmed == tr("همهٔ دروس"))
-                               ? allCoursesLabel()
-                               : trimmed;
-    if (m_selectedCourse == target) {
+    CourseFilterKind nextKind = CourseFilterKind::NamedFolder;
+    QString nextFolder;
+    if (trimmed.isEmpty() || isAllCoursesAlias(trimmed)) {
+        nextKind = CourseFilterKind::All;
+    } else if (isGeneralCourseAlias(trimmed)) {
+        nextKind = CourseFilterKind::General;
+    } else {
+        nextFolder = trimmed;
+    }
+
+    if (m_selectedFilterKind == nextKind && m_selectedFolderName == nextFolder) {
         return;
     }
-    m_selectedCourse = target;
+    m_selectedFilterKind = nextKind;
+    m_selectedFolderName = nextFolder;
     emit filterChanged();
     rebuildFiltered();
 }
@@ -253,9 +314,79 @@ void LibraryModel::revealInFileManager(const QString &filePath) const
     QDesktopServices::openUrl(QUrl::fromLocalFile(parentDir));
 }
 
+void LibraryModel::rebuildCourseMetadata()
+{
+    m_courseNames.clear();
+    m_courseChips.clear();
+
+    auto makeChip = [](const QString &name, int count, bool isAll, bool isGeneral) {
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), name);
+        m.insert(QStringLiteral("count"), count);
+        m.insert(QStringLiteral("isAll"), isAll);
+        m.insert(QStringLiteral("isGeneral"), isGeneral);
+        return m;
+    };
+
+    int rootValidCount = 0;
+    QHash<QString, int> folderCounts;
+    for (const auto &e : std::as_const(m_allEntries)) {
+        if (e.isGeneralCourse) {
+            ++rootValidCount;
+        } else {
+            folderCounts[e.courseName] += 1;
+        }
+    }
+
+    if (rootValidCount > 0) {
+        const QString generalCourse = generalCourseLabel();
+        m_courseNames.append(generalCourse);
+        m_courseChips.append(makeChip(generalCourse, rootValidCount, false, true));
+    }
+
+    for (const QString &cName : std::as_const(m_folderNames)) {
+        if (!m_courseNames.contains(cName)) {
+            m_courseNames.append(cName);
+            m_courseChips.append(makeChip(cName, folderCounts.value(cName, 0), false, false));
+        }
+    }
+
+    if (!m_courseNames.isEmpty()) {
+        const QString allLabel = allCoursesLabel();
+        m_courseNames.prepend(allLabel);
+        m_courseChips.prepend(makeChip(allLabel, totalCount(), true, false));
+    }
+
+    if ((m_selectedFilterKind == CourseFilterKind::General && rootValidCount == 0)
+        || (m_selectedFilterKind == CourseFilterKind::NamedFolder && !m_folderNames.contains(m_selectedFolderName))) {
+        m_selectedFilterKind = CourseFilterKind::All;
+        m_selectedFolderName.clear();
+    }
+}
+
+void LibraryModel::retranslate()
+{
+    const bool persian = usePersianLocale();
+    const QString generalCourse = generalCourseLabel();
+    for (auto &e : m_allEntries) {
+        if (e.isGeneralCourse) {
+            e.courseName = generalCourse;
+        }
+        e.modifiedDateText = e.modifiedMs > 0
+                                 ? formatModifiedDate(QDateTime::fromMSecsSinceEpoch(e.modifiedMs), persian)
+                                 : QString();
+    }
+
+    rebuildCourseMetadata();
+    emit filterChanged();
+    rebuildFiltered();
+    emit libraryChanged();
+}
+
 void LibraryModel::refresh()
 {
     m_allEntries.clear();
+    m_folderNames.clear();
     m_courseNames.clear();
     m_courseChips.clear();
 
@@ -272,46 +403,32 @@ void LibraryModel::refresh()
         return;
     }
 
-    auto addZipFile = [this](const QString &course, const QFileInfo &fi) -> bool {
+    const bool persian = usePersianLocale();
+    auto addZipFile = [this, persian](const QString &course, bool isGeneral, const QFileInfo &fi) -> bool {
         if (fi.size() <= LibreConnect::FormatUtils::kMinValidZipBytes) {
             return false;
         }
         LibreConnect::LibraryEntry e;
         e.courseName = course;
+        e.isGeneralCourse = isGeneral;
         e.fileName = fi.fileName();
         e.title = fi.completeBaseName();
         e.filePath = QDir::cleanPath(fi.absoluteFilePath());
         e.sizeText = LibreConnect::FormatUtils::formatBytes(fi.size());
         const QDateTime mtime = fi.lastModified();
         e.modifiedMs = mtime.isValid() ? mtime.toMSecsSinceEpoch() : 0;
-        e.modifiedDateText = formatModifiedDate(mtime);
+        e.modifiedDateText = formatModifiedDate(mtime, persian);
         e.resumeProgress = readResumeProgress(e.filePath);
         m_allEntries.push_back(std::move(e));
         return true;
     };
 
-    auto makeChip = [](const QString &name, int count, bool isAll, bool isGeneral) {
-        QVariantMap m;
-        m.insert(QStringLiteral("name"), name);
-        m.insert(QStringLiteral("count"), count);
-        m.insert(QStringLiteral("isAll"), isAll);
-        m.insert(QStringLiteral("isGeneral"), isGeneral);
-        return m;
-    };
-
     // 1. Direct .zip files in downloadsDir
     const QFileInfoList rootZips = baseDir.entryInfoList(
         {QStringLiteral("*.zip")}, QDir::Files | QDir::Readable, QDir::Name);
-    int rootValidCount = 0;
     const QString generalCourse = generalCourseLabel();
     for (const QFileInfo &fi : rootZips) {
-        if (addZipFile(generalCourse, fi)) {
-            ++rootValidCount;
-        }
-    }
-    if (rootValidCount > 0) {
-        m_courseNames.append(generalCourse);
-        m_courseChips.append(makeChip(generalCourse, rootValidCount, false, true));
+        addZipFile(generalCourse, true, fi);
     }
 
     // 2. Direct non-hidden course subfolders (1 level deep inside LibreConnect downloadsDir), including empty folders
@@ -326,25 +443,18 @@ void LibraryModel::refresh()
         const QDir courseDir(sub.absoluteFilePath());
         const QFileInfoList zips = courseDir.entryInfoList(
             {QStringLiteral("*.zip")}, QDir::Files | QDir::Readable, QDir::Name);
-        int subValidCount = 0;
         for (const QFileInfo &fi : zips) {
-            if (addZipFile(cName, fi)) {
-                ++subValidCount;
-            }
+            addZipFile(cName, false, fi);
         }
-        if (!m_courseNames.contains(cName)) {
-            m_courseNames.append(cName);
-            m_courseChips.append(makeChip(cName, subValidCount, false, false));
+        if (!m_folderNames.contains(cName)) {
+            m_folderNames.append(cName);
         }
     }
 
-    if (!m_courseNames.isEmpty()) {
-        m_courseNames.prepend(allCoursesLabel());
-        m_courseChips.prepend(makeChip(allCoursesLabel(), totalCount(), true, false));
-    }
-
-    if (m_selectedCourse != allCoursesLabel() && !m_courseNames.contains(m_selectedCourse)) {
-        m_selectedCourse = allCoursesLabel();
+    const CourseFilterKind prevKind = m_selectedFilterKind;
+    const QString prevFolder = m_selectedFolderName;
+    rebuildCourseMetadata();
+    if (prevKind != m_selectedFilterKind || prevFolder != m_selectedFolderName) {
         emit filterChanged();
     }
 
@@ -375,7 +485,7 @@ void LibraryModel::refreshProgress()
 QVariantMap LibraryModel::createCourseFolder(const QString &courseName)
 {
     if (m_downloadsDir.isEmpty()) {
-        return makeResult(false, tr("مسیر پوشهٔ کتابخانه مشخص نشده است."));
+        return makeResult(false, tr("Library folder path is not set."));
     }
 
     QString cleanName;
@@ -384,24 +494,24 @@ QVariantMap LibraryModel::createCourseFolder(const QString &courseName)
         return makeResult(false, err);
     }
     if (isReservedCourseLabel(cleanName)) {
-        return makeResult(false, tr("این نام برای بخش‌های سیستمی رزرو شده است."));
+        return makeResult(false, tr("This name is reserved for system sections."));
     }
 
     QDir baseDir(m_downloadsDir);
     if (!baseDir.exists() && !QDir().mkpath(m_downloadsDir)) {
-        return makeResult(false, tr("ساخت پوشهٔ کتابخانه ناموفق بود."));
+        return makeResult(false, tr("Failed to create the library folder."));
     }
 
     const QString targetPath = QDir::cleanPath(baseDir.filePath(cleanName));
     if (!isInsideDownloadsDir(targetPath)) {
-        return makeResult(false, tr("مسیر پوشه معتبر نیست."));
+        return makeResult(false, tr("Folder path is invalid."));
     }
     if (QFileInfo::exists(targetPath)) {
-        return makeResult(false, tr("پوشه‌ای با نام «%1» از قبل وجود دارد.").arg(cleanName));
+        return makeResult(false, tr("A folder named \"%1\" already exists.").arg(cleanName));
     }
 
     if (!baseDir.mkdir(cleanName)) {
-        return makeResult(false, tr("ساخت پوشهٔ «%1» ناموفق بود.").arg(cleanName));
+        return makeResult(false, tr("Failed to create folder \"%1\".").arg(cleanName));
     }
 
     refresh();
@@ -411,12 +521,12 @@ QVariantMap LibraryModel::createCourseFolder(const QString &courseName)
 QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QString &newName)
 {
     if (m_downloadsDir.isEmpty()) {
-        return makeResult(false, tr("مسیر پوشهٔ کتابخانه مشخص نشده است."));
+        return makeResult(false, tr("Library folder path is not set."));
     }
 
     const QString cleanOldName = oldName.trimmed();
     if (cleanOldName.isEmpty() || isReservedCourseLabel(cleanOldName)) {
-        return makeResult(false, tr("امکان تغییر نام این دسته وجود ندارد."));
+        return makeResult(false, tr("This category cannot be renamed."));
     }
 
     QString cleanNewName;
@@ -425,7 +535,7 @@ QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QStri
         return makeResult(false, err);
     }
     if (isReservedCourseLabel(cleanNewName)) {
-        return makeResult(false, tr("این نام برای بخش‌های سیستمی رزرو شده است."));
+        return makeResult(false, tr("This name is reserved for system sections."));
     }
     if (cleanOldName == cleanNewName) {
         return makeResult(true);
@@ -435,19 +545,19 @@ QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QStri
     const QString oldDirPath = QDir::cleanPath(baseDir.filePath(cleanOldName));
     const QString newDirPath = QDir::cleanPath(baseDir.filePath(cleanNewName));
     if (!isInsideDownloadsDir(oldDirPath) || !isInsideDownloadsDir(newDirPath)) {
-        return makeResult(false, tr("مسیر پوشه معتبر نیست."));
+        return makeResult(false, tr("Folder path is invalid."));
     }
 
     const QFileInfo oldInfo(oldDirPath);
     if (!oldInfo.exists() || !oldInfo.isDir()) {
-        return makeResult(false, tr("پوشهٔ مبدأ پیدا نشد."));
+        return makeResult(false, tr("Source folder was not found."));
     }
     if (cleanOldName.compare(cleanNewName, Qt::CaseInsensitive) != 0 && QFileInfo::exists(newDirPath)) {
-        return makeResult(false, tr("پوشه‌ای با نام «%1» از قبل وجود دارد.").arg(cleanNewName));
+        return makeResult(false, tr("A folder named \"%1\" already exists.").arg(cleanNewName));
     }
 #ifndef Q_OS_WIN
     if (QFileInfo::exists(newDirPath)) {
-        return makeResult(false, tr("پوشه‌ای با نام «%1» از قبل وجود دارد.").arg(cleanNewName));
+        return makeResult(false, tr("A folder named \"%1\" already exists.").arg(cleanNewName));
     }
 #endif
 
@@ -461,7 +571,7 @@ QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QStri
     if (!baseDir.rename(cleanOldName, cleanNewName)) {
         return makeResult(
             false,
-            tr("تغییر نام پوشه ناموفق بود — ممکن است فایلی از این پوشه در حال استفاده یا قفل باشد."));
+            tr("Failed to rename folder. A file inside it may be locked or in use."));
     }
 
     AppSettings::migrateCourseFolderMetadata(oldDirPath, newDirPath);
@@ -475,8 +585,8 @@ QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QStri
         emit sessionPathMigrated(oldSessionPath, newSessionPath);
     }
 
-    if (m_selectedCourse == cleanOldName) {
-        m_selectedCourse = cleanNewName;
+    if (m_selectedFilterKind == CourseFilterKind::NamedFolder && m_selectedFolderName == cleanOldName) {
+        m_selectedFolderName = cleanNewName;
         emit filterChanged();
     }
 
@@ -487,12 +597,12 @@ QVariantMap LibraryModel::renameCourseFolder(const QString &oldName, const QStri
 QVariantMap LibraryModel::deleteCourseFolder(const QString &courseName)
 {
     if (m_downloadsDir.isEmpty()) {
-        return makeResult(false, tr("مسیر پوشهٔ کتابخانه مشخص نشده است."));
+        return makeResult(false, tr("Library folder path is not set."));
     }
 
     const QString cleanName = courseName.trimmed();
     if (cleanName.isEmpty() || isReservedCourseLabel(cleanName)) {
-        return makeResult(false, tr("امکان حذف این دسته وجود ندارد."));
+        return makeResult(false, tr("This category cannot be deleted."));
     }
 
     QString validated;
@@ -504,12 +614,12 @@ QVariantMap LibraryModel::deleteCourseFolder(const QString &courseName)
     QDir baseDir(m_downloadsDir);
     const QString targetPath = QDir::cleanPath(baseDir.filePath(validated));
     if (!isInsideDownloadsDir(targetPath)) {
-        return makeResult(false, tr("مسیر پوشه معتبر نیست."));
+        return makeResult(false, tr("Folder path is invalid."));
     }
 
     const QFileInfo targetInfo(targetPath);
     if (!targetInfo.exists() || !targetInfo.isDir()) {
-        return makeResult(false, tr("پوشهٔ مورد نظر پیدا نشد."));
+        return makeResult(false, tr("Folder was not found."));
     }
 
     const QDir targetDir(targetPath);
@@ -518,15 +628,16 @@ QVariantMap LibraryModel::deleteCourseFolder(const QString &courseName)
     if (!contents.isEmpty()) {
         return makeResult(
             false,
-            tr("این پوشه خالی نیست. لطفاً ابتدا جلسات یا فایل‌های داخل آن را منتقل یا حذف کنید."));
+            tr("This folder is not empty. Move or remove the sessions and files inside it first."));
     }
 
     if (!baseDir.rmdir(validated)) {
-        return makeResult(false, tr("حذف پوشهٔ «%1» ناموفق بود.").arg(validated));
+        return makeResult(false, tr("Failed to delete folder \"%1\".").arg(validated));
     }
 
-    if (m_selectedCourse == validated) {
-        m_selectedCourse = allCoursesLabel();
+    if (m_selectedFilterKind == CourseFilterKind::NamedFolder && m_selectedFolderName == validated) {
+        m_selectedFilterKind = CourseFilterKind::All;
+        m_selectedFolderName.clear();
         emit filterChanged();
     }
 
@@ -538,12 +649,12 @@ QVariantMap LibraryModel::renameSession(const QString &filePath, const QString &
 {
     const QString cleanOldPath = QDir::cleanPath(filePath.trimmed());
     if (cleanOldPath.isEmpty() || !isInsideDownloadsDir(cleanOldPath)) {
-        return makeResult(false, tr("مسیر فایل جلسه معتبر نیست."));
+        return makeResult(false, tr("Session file path is invalid."));
     }
 
     const QFileInfo oldInfo(cleanOldPath);
     if (!oldInfo.exists() || !oldInfo.isFile()) {
-        return makeResult(false, tr("فایل جلسه پیدا نشد."));
+        return makeResult(false, tr("Session file was not found."));
     }
 
     QString cleanBase;
@@ -555,20 +666,20 @@ QVariantMap LibraryModel::renameSession(const QString &filePath, const QString &
     const QString newFileName = cleanBase + QStringLiteral(".zip");
     const QString newPath = QDir::cleanPath(oldInfo.dir().filePath(newFileName));
     if (!isInsideDownloadsDir(newPath)) {
-        return makeResult(false, tr("مسیر مقصد معتبر نیست."));
+        return makeResult(false, tr("Destination path is invalid."));
     }
     if (cleanOldPath == newPath) {
         return makeResult(true, QString(), newPath);
     }
     if (QFileInfo::exists(newPath)) {
-        return makeResult(false, tr("فایلی با نام «%1» از قبل در این پوشه وجود دارد.").arg(newFileName));
+        return makeResult(false, tr("A file named \"%1\" already exists in this folder.").arg(newFileName));
     }
 
     QFile f(cleanOldPath);
     if (!f.rename(newPath)) {
         return makeResult(
             false,
-            tr("تغییر نام جلسه ناموفق بود (ممکن است فایل روی سیستم قفل یا در حال استفاده باشد): %1")
+            tr("Failed to rename session (the file may be locked or in use): %1")
                 .arg(f.errorString()));
     }
 
@@ -585,22 +696,22 @@ QVariantMap LibraryModel::renameSession(const QString &filePath, const QString &
 QVariantMap LibraryModel::moveSessionToCourse(const QString &filePath, const QString &targetCourse)
 {
     if (m_downloadsDir.isEmpty()) {
-        return makeResult(false, tr("مسیر پوشهٔ کتابخانه مشخص نشده است."));
+        return makeResult(false, tr("Library folder path is not set."));
     }
 
     const QString cleanOldPath = QDir::cleanPath(filePath.trimmed());
     if (cleanOldPath.isEmpty() || !isInsideDownloadsDir(cleanOldPath)) {
-        return makeResult(false, tr("مسیر فایل جلسه معتبر نیست."));
+        return makeResult(false, tr("Session file path is invalid."));
     }
 
     const QFileInfo oldInfo(cleanOldPath);
     if (!oldInfo.exists() || !oldInfo.isFile()) {
-        return makeResult(false, tr("فایل جلسه پیدا نشد."));
+        return makeResult(false, tr("Session file was not found."));
     }
 
     const QString trimmedCourse = targetCourse.trimmed();
     QString destDirPath;
-    if (trimmedCourse.isEmpty() || trimmedCourse == generalCourseLabel()) {
+    if (trimmedCourse.isEmpty() || isGeneralCourseAlias(trimmedCourse)) {
         destDirPath = QDir::cleanPath(m_downloadsDir);
     } else {
         QString cleanCourse;
@@ -609,14 +720,14 @@ QVariantMap LibraryModel::moveSessionToCourse(const QString &filePath, const QSt
             return makeResult(false, err);
         }
         if (isReservedCourseLabel(cleanCourse)) {
-            return makeResult(false, tr("نام پوشهٔ مقصد معتبر نیست."));
+            return makeResult(false, tr("Destination folder name is invalid."));
         }
         destDirPath = QDir::cleanPath(QDir(m_downloadsDir).filePath(cleanCourse));
         if (!isInsideDownloadsDir(destDirPath)) {
-            return makeResult(false, tr("مسیر پوشهٔ مقصد معتبر نیست."));
+            return makeResult(false, tr("Destination folder path is invalid."));
         }
         if (!QDir().mkpath(destDirPath)) {
-            return makeResult(false, tr("ساخت پوشهٔ مقصد ناموفق بود."));
+            return makeResult(false, tr("Failed to create the destination folder."));
         }
     }
 
@@ -625,14 +736,14 @@ QVariantMap LibraryModel::moveSessionToCourse(const QString &filePath, const QSt
         return makeResult(true, QString(), newPath);
     }
     if (QFileInfo::exists(newPath)) {
-        return makeResult(false, tr("فایلی با نام «%1» از قبل در پوشهٔ مقصد وجود دارد.").arg(oldInfo.fileName()));
+        return makeResult(false, tr("A file named \"%1\" already exists in the destination folder.").arg(oldInfo.fileName()));
     }
 
     QFile f(cleanOldPath);
     if (!f.rename(newPath)) {
         return makeResult(
             false,
-            tr("انتقال جلسه ناموفق بود (ممکن است فایل روی سیستم قفل یا در حال استفاده باشد): %1")
+            tr("Failed to move session (the file may be locked or in use): %1")
                 .arg(f.errorString()));
     }
 
@@ -650,19 +761,19 @@ QVariantMap LibraryModel::trashSession(const QString &filePath)
 {
     const QString cleanPath = QDir::cleanPath(filePath.trimmed());
     if (cleanPath.isEmpty() || !isInsideDownloadsDir(cleanPath)) {
-        return makeResult(false, tr("مسیر فایل جلسه معتبر نیست."));
+        return makeResult(false, tr("Session file path is invalid."));
     }
 
     const QFileInfo fi(cleanPath);
     if (!fi.exists() || !fi.isFile()) {
-        return makeResult(false, tr("فایل جلسه پیدا نشد."));
+        return makeResult(false, tr("Session file was not found."));
     }
 
     QFile f(cleanPath);
     if (!f.moveToTrash()) {
         return makeResult(
             false,
-            tr("انتقال فایل به سطل زباله ناموفق بود: %1").arg(f.errorString()));
+            tr("Failed to move file to trash: %1").arg(f.errorString()));
     }
 
     refresh();
@@ -692,9 +803,12 @@ void LibraryModel::rebuildFiltered()
     beginResetModel();
     m_filtered.clear();
     const QString q = m_searchQuery.toLower();
-    const bool filterByCourse = !m_selectedCourse.isEmpty() && m_selectedCourse != allCoursesLabel();
     for (const auto &e : m_allEntries) {
-        if (filterByCourse && e.courseName != m_selectedCourse) {
+        if (m_selectedFilterKind == CourseFilterKind::General && !e.isGeneralCourse) {
+            continue;
+        }
+        if (m_selectedFilterKind == CourseFilterKind::NamedFolder
+            && (e.isGeneralCourse || e.courseName != m_selectedFolderName)) {
             continue;
         }
         if (!q.isEmpty()

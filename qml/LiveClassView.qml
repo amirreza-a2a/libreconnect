@@ -30,18 +30,18 @@ Item {
 
     function featurePermissionLabel(feature) {
         if (feature === WebEngineView.MediaAudioCapture) {
-            return qsTr("میکروفون")
+            return qsTr("Microphone")
         }
         if (feature === WebEngineView.MediaVideoCapture) {
-            return qsTr("وب‌کم")
+            return qsTr("Webcam")
         }
         if (feature === WebEngineView.MediaAudioVideoCapture) {
-            return qsTr("میکروفون و وب‌کم")
+            return qsTr("Microphone and webcam")
         }
         if (feature === WebEngineView.DesktopVideoCapture || feature === WebEngineView.DesktopAudioVideoCapture) {
-            return qsTr("اشتراک صفحه")
+            return qsTr("Screen sharing")
         }
-        return qsTr("دسترسی رسانه")
+        return qsTr("Media access")
     }
 
     function isTrustedClassroomOrigin(originUrl) {
@@ -147,16 +147,17 @@ Item {
         root.lastAutoHtmlRetryUrl = ""
         const res = root.webSession.resolveAndPrepareUrl(target)
         if (!res || !res.valid) {
-            root.toastRequested(res && res.error ? res.error : qsTr("آدرس واردشده معتبر نیست."), true)
+            root.toastRequested(res && res.error ? res.error : qsTr("The entered URL is invalid."), true)
             return
         }
         if (res.injectedSession) {
-            root.toastRequested(qsTr("نشست %1 از لینک connectpro:// تزریق شد.").arg(res.host), false)
+            root.toastRequested(qsTr("Injected %1 session from connectpro:// link.").arg(res.host), false)
         }
         webView.url = res.roomUrl
     }
 
     function scanPageForRecordings(scheduleDelayedRetry) {
+        const sessionFallbackPrefix = JSON.stringify(qsTr("Session") + " ")
         const js = `
             (function() {
                 var result = {
@@ -238,7 +239,7 @@ Item {
                                 rowNumber: String(idx),
                                 date: "",
                                 time: "",
-                                title: clean(els[j].textContent) || ("جلسه " + idx),
+                                title: clean(els[j].textContent) || (${sessionFallbackPrefix} + idx),
                                 url: u
                             });
                         }
@@ -548,7 +549,7 @@ Item {
                     const htmlRetry = root.extractHtmlViewRedirectUrl(urlStr)
                     if (htmlRetry !== "" && htmlRetry !== root.lastAutoHtmlRetryUrl) {
                         root.lastAutoHtmlRetryUrl = htmlRetry
-                        root.toastRequested(qsTr("صفحهٔ Flash شناسایی شد — انتقال خودکار به نسخهٔ HTML5..."), false)
+                        root.toastRequested(qsTr("Flash page detected. Switching to HTML5 automatically..."), false)
                         Qt.callLater(() => { webView.url = htmlRetry })
                         return
                     }
@@ -627,7 +628,7 @@ Item {
                     if (htmlRetry !== "" && htmlRetry !== root.lastAutoHtmlRetryUrl) {
                         root.lastAutoHtmlRetryUrl = htmlRetry
                         request.reject()
-                        root.toastRequested(qsTr("صفحهٔ Flash شناسایی شد — انتقال خودکار به نسخهٔ HTML5..."), false)
+                        root.toastRequested(qsTr("Flash page detected. Switching to HTML5 automatically..."), false)
                         Qt.callLater(() => { webView.url = htmlRetry })
                     }
                 }

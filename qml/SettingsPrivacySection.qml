@@ -22,11 +22,11 @@ ColumnLayout {
 
     // Live Class Recording
     SettingsSectionCard {
-        heading: qsTr("کلاس آنلاین و ضبط خودکار")
+        heading: qsTr("Live Class & Auto-Recording")
 
         SettingsToggleRow {
-            title: qsTr("ضبط خودکار کلاس‌های آنلاین (نمای نیتیو)")
-            subtitle: qsTr("جلسات زنده به‌صورت مستقیم و بدون رمزگذاری مجدد در قالب بستهٔ آفلاین ‎.zip (با پشتیبانی از حذف نویز و چت) در پوشهٔ دانلودهای کتابخانه ذخیره می‌شوند.")
+            title: qsTr("Auto-record live classes (Native View)")
+            subtitle: qsTr("Saves live sessions losslessly as offline .zip packages (with noise reduction and chat support) in the library downloads folder.")
             checked: root.appSettings.autoRecordLiveSessions
             onToggled: (v) => root.appSettings.autoRecordLiveSessions = v
         }
@@ -34,11 +34,11 @@ ColumnLayout {
 
     // Privacy & Storage
     SettingsSectionCard {
-        heading: qsTr("حریم خصوصی و حافظهٔ برنامه")
+        heading: qsTr("Privacy & App Storage")
 
         SettingsToggleRow {
-            title: qsTr("پرسش خودکار هنگام نبود فایل PDF در زیپ")
-            subtitle: qsTr("برنامه هیچ‌گاه بدون اجازهٔ شما پوشه‌های سیستم را جست‌وجو نمی‌کند")
+            title: qsTr("Prompt when a PDF is missing from a ZIP")
+            subtitle: qsTr("LibreConnect never searches system folders without your permission")
             checked: root.appSettings.promptMissingPdf
             onToggled: (v) => root.appSettings.promptMissingPdf = v
         }
@@ -49,7 +49,7 @@ ColumnLayout {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("مسیرهای به‌خاطرسپرده‌شدهٔ PDF: %1 مورد").arg(root.appSettings.rememberedPdfCount)
+                text: qsTr("Remembered PDF paths: %1").arg(root.appSettings.rememberedPdfCount)
                 color: "#cbd5e1"
                 font.pixelSize: 12
             }
@@ -57,10 +57,10 @@ ColumnLayout {
             AppButton {
                 compact: true
                 enabled: root.appSettings.rememberedPdfCount > 0
-                text: qsTr("پاک کردن مسیرهای PDF")
+                text: qsTr("Clear PDF Paths")
                 onClicked: {
                     root.appSettings.clearRememberedPdfs()
-                    root.feedbackRequested(qsTr("مسیرهای ذخیره‌شدهٔ فایل‌های PDF پاک شدند."), false)
+                    root.feedbackRequested(qsTr("Saved PDF paths cleared."), false)
                 }
             }
         }
@@ -72,11 +72,11 @@ ColumnLayout {
             Label {
                 Layout.fillWidth: true
                 text: root.webSession.cookieCount > 0
-                      ? qsTr("نشست‌های وب: %1 کوکی کل (%2 کوکی روی %3)")
+                      ? qsTr("Web sessions: %1 total cookies (%2 on %3)")
                             .arg(root.webSession.cookieCount)
                             .arg(root.webSession.activeHostCookieCount)
                             .arg(root.webSession.activeHost)
-                      : qsTr("هیچ نشست فعالی در تب کلاس آنلاین ذخیره نشده است")
+                      : qsTr("No active sessions saved in the Live Class tab")
                 color: "#cbd5e1"
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
@@ -85,20 +85,20 @@ ColumnLayout {
             AppButton {
                 compact: true
                 enabled: root.webSession.activeHostCookieCount > 0
-                text: qsTr("پاک کردن همین سرور")
+                text: qsTr("Clear This Server")
                 onClicked: {
                     root.webSession.clearCookiesForHost(root.webSession.activeHost)
-                    root.feedbackRequested(qsTr("کوکی‌های سرور %1 پاک شدند.").arg(root.webSession.activeHost), false)
+                    root.feedbackRequested(qsTr("Cleared cookies for %1.").arg(root.webSession.activeHost), false)
                 }
             }
 
             AppButton {
                 compact: true
                 enabled: root.webSession.cookieCount > 0
-                text: qsTr("پاک کردن همه")
+                text: qsTr("Clear All")
                 onClicked: {
                     root.webSession.clearSessionCookies()
-                    root.feedbackRequested(qsTr("کوکی‌های تمام سرورها پاک شدند."), false)
+                    root.feedbackRequested(qsTr("Cleared cookies for all servers."), false)
                 }
             }
         }
@@ -106,7 +106,7 @@ ColumnLayout {
 
     // OS Protocol Handler (connectpro:// & adobeconnect://)
     SettingsSectionCard {
-        heading: qsTr("پروتکل لینک‌های کلاس (connectpro://)")
+        heading: qsTr("Class Link Protocol (connectpro://)")
 
         Label {
             Layout.fillWidth: true
@@ -125,13 +125,13 @@ ColumnLayout {
                 primary: !protocolRegistrar.registered
                 enabled: protocolRegistrar.supported
                 text: protocolRegistrar.registered
-                      ? qsTr("ثبت مجدد پروتکل")
-                      : qsTr("ثبت به‌عنوان برنامهٔ پیش‌فرض connectpro://")
+                      ? qsTr("Re-register Protocol")
+                      : qsTr("Register as Default connectpro:// App")
                 onClicked: {
                     if (protocolRegistrar.registerHandler()) {
-                        root.feedbackRequested(qsTr("پروتکل‌های connectpro:// و adobeconnect:// با موفقیت ثبت شدند."), false)
+                        root.feedbackRequested(qsTr("Registered connectpro:// and adobeconnect:// protocols."), false)
                     } else {
-                        root.feedbackRequested(protocolRegistrar.lastError !== "" ? protocolRegistrar.lastError : qsTr("ثبت پروتکل ناموفق بود."), true)
+                        root.feedbackRequested(protocolRegistrar.lastError !== "" ? protocolRegistrar.lastError : qsTr("Failed to register protocol."), true)
                     }
                 }
             }
@@ -139,12 +139,12 @@ ColumnLayout {
             AppButton {
                 compact: true
                 enabled: protocolRegistrar.supported && protocolRegistrar.registered
-                text: qsTr("لغو ثبت")
+                text: qsTr("Unregister")
                 onClicked: {
                     if (protocolRegistrar.unregisterHandler()) {
-                        root.feedbackRequested(qsTr("ثبت پروتکل connectpro:// لغو شد."), false)
+                        root.feedbackRequested(qsTr("Unregistered connectpro:// protocol."), false)
                     } else {
-                        root.feedbackRequested(qsTr("لغو ثبت پروتکل کامل انجام نشد."), true)
+                        root.feedbackRequested(qsTr("Failed to completely unregister protocol."), true)
                     }
                 }
             }

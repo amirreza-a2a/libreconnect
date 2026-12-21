@@ -91,7 +91,7 @@ QVector<DeepFilterManager::ArtifactSpec> DeepFilterManager::plannedArtifacts() c
 
     if (!m_overrideCliUrl.isEmpty()) {
         list.append(ArtifactSpec{
-            tr("هستهٔ پردازشی DeepFilterNet3"),
+            tr("DeepFilterNet3 processing core"),
             QUrl(m_overrideCliUrl),
             cliBinaryFileName(),
             m_overrideCliSha256.toLower(),
@@ -99,7 +99,7 @@ QVector<DeepFilterManager::ArtifactSpec> DeepFilterManager::plannedArtifacts() c
         });
         if (ladspaPlaybackSupported() && !m_overrideLadspaUrl.isEmpty()) {
             list.append(ArtifactSpec{
-                tr("افزونهٔ زندهٔ LADSPA DeepFilterNet3"),
+                tr("DeepFilterNet3 live LADSPA plugin"),
                 QUrl(m_overrideLadspaUrl),
                 QStringLiteral("libdeep_filter_ladspa.so"),
                 m_overrideLadspaSha256.toLower(),
@@ -111,14 +111,14 @@ QVector<DeepFilterManager::ArtifactSpec> DeepFilterManager::plannedArtifacts() c
 
 #if defined(Q_OS_LINUX) && defined(Q_PROCESSOR_X86_64)
     list.append(ArtifactSpec{
-        tr("هستهٔ خروجی DeepFilterNet3 (Linux x64)"),
+        tr("DeepFilterNet3 export core (Linux x64)"),
         QUrl(QString::fromLatin1(kLinuxCliUrl)),
         cliBinaryFileName(),
         QByteArray::fromRawData(kLinuxCliSha256, sizeof(kLinuxCliSha256) - 1),
         true
     });
     list.append(ArtifactSpec{
-        tr("پلاگین پخش زنده DeepFilterNet3 LADSPA"),
+        tr("DeepFilterNet3 live playback LADSPA plugin"),
         QUrl(QString::fromLatin1(kLinuxLadspaUrl)),
         QStringLiteral("libdeep_filter_ladspa.so"),
         QByteArray::fromRawData(kLinuxLadspaSha256, sizeof(kLinuxLadspaSha256) - 1),
@@ -126,7 +126,7 @@ QVector<DeepFilterManager::ArtifactSpec> DeepFilterManager::plannedArtifacts() c
     });
 #elif defined(Q_OS_WIN) && defined(Q_PROCESSOR_X86_64)
     list.append(ArtifactSpec{
-        tr("هستهٔ خروجی DeepFilterNet3 (Windows x64)"),
+        tr("DeepFilterNet3 export core (Windows x64)"),
         QUrl(QString::fromLatin1(kWinCliUrl)),
         cliBinaryFileName(),
         QByteArray::fromRawData(kWinCliSha256, sizeof(kWinCliSha256) - 1),
@@ -217,7 +217,7 @@ void DeepFilterManager::install()
 
     m_pendingArtifacts = plannedArtifacts();
     if (m_pendingArtifacts.isEmpty()) {
-        m_errorMessage = tr("موتور DeepFilterNet3 برای معماری سیستم شما ارائه نشده است.");
+        m_errorMessage = tr("DeepFilterNet3 is not available for your system architecture.");
         emit stateChanged();
         emit installFailed(m_errorMessage);
         return;
@@ -225,7 +225,7 @@ void DeepFilterManager::install()
 
     const QString baseDir = installBaseDir();
     if (baseDir.isEmpty() || !QDir().mkpath(baseDir)) {
-        m_errorMessage = tr("ساخت پوشهٔ نصب برای DeepFilterNet3 ناموفق بود.");
+        m_errorMessage = tr("Failed to create the install folder for DeepFilterNet3.");
         emit stateChanged();
         emit installFailed(m_errorMessage);
         return;
@@ -235,7 +235,7 @@ void DeepFilterManager::install()
     m_downloading = true;
     m_progress = 0.0;
     m_errorMessage.clear();
-    m_statusText = tr("در حال اتصال به مخزن رسمی DeepFilterNet3...");
+    m_statusText = tr("Connecting to the official DeepFilterNet3 repository...");
     emit stateChanged();
     emit progressChanged();
 
@@ -250,7 +250,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
     if (index >= m_pendingArtifacts.size()) {
         m_downloading = false;
         m_progress = 1.0;
-        m_statusText = tr("نصب DeepFilterNet3 با موفقیت کامل شد");
+        m_statusText = tr("DeepFilterNet3 installed successfully");
         refreshStatus();
         emit progressChanged();
         emit stateChanged();
@@ -267,7 +267,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
         m_downloading = false;
         m_progress = 0.0;
         m_statusText.clear();
-        m_errorMessage = tr("باز کردن مسیر ذخیره برای %1 ناموفق بود.").arg(spec.targetFileName);
+        m_errorMessage = tr("Failed to open destination path for %1.").arg(spec.targetFileName);
         emit progressChanged();
         emit stateChanged();
         emit installFailed(m_errorMessage);
@@ -292,7 +292,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
     const QPointer<QNetworkReply> replyPtr(reply);
     const int totalCount = static_cast<int>(m_pendingArtifacts.size());
 
-    m_statusText = tr("در حال دانلود %1 (%2/%3)...")
+    m_statusText = tr("Downloading %1 (%2/%3)...")
                        .arg(spec.label)
                        .arg(index + 1)
                        .arg(totalCount);
@@ -320,13 +320,13 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
         if (tot > 0) {
             const double part = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
             m_progress = (static_cast<double>(index) + part) / static_cast<double>(totalCount);
-            m_statusText = tr("در حال دریافت %1 (%2 از %3)")
+            m_statusText = tr("Receiving %1 (%2 of %3)")
                                .arg(spec.label,
                                     LibreConnect::FormatUtils::formatBytes(rec),
                                     LibreConnect::FormatUtils::formatBytes(tot));
         } else {
             m_progress = static_cast<double>(index) / static_cast<double>(totalCount);
-            m_statusText = tr("در حال دریافت %1 (%2)")
+            m_statusText = tr("Receiving %1 (%2)")
                                .arg(spec.label, LibreConnect::FormatUtils::formatBytes(rec));
         }
         emit progressChanged();
@@ -374,8 +374,8 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
             m_progress = 0.0;
             m_statusText.clear();
             m_errorMessage = *writeFailed
-                                 ? tr("خطا در نوشتن فایل %1 روی دیسک.").arg(spec.targetFileName)
-                                 : tr("دانلود %1 ناموفق بود (%2).")
+                                 ? tr("Failed to write %1 to disk.").arg(spec.targetFileName)
+                                 : tr("Failed to download %1 (%2).")
                                        .arg(spec.label, httpStatus > 0 ? QString::number(httpStatus) : errStr);
             emit progressChanged();
             emit stateChanged();
@@ -389,7 +389,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
             m_downloading = false;
             m_progress = 0.0;
             m_statusText.clear();
-            m_errorMessage = tr("بررسی امضای SHA-256 برای %1 ناموفق بود (فایل تغییر یافته یا ناقص است).").arg(spec.targetFileName);
+            m_errorMessage = tr("SHA-256 checksum verification failed for %1 (file is corrupted or incomplete).").arg(spec.targetFileName);
             emit progressChanged();
             emit stateChanged();
             emit installFailed(m_errorMessage);
@@ -401,7 +401,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
             m_downloading = false;
             m_progress = 0.0;
             m_statusText.clear();
-            m_errorMessage = tr("ذخیرهٔ نهایی فایل %1 ناموفق بود.").arg(spec.targetFileName);
+            m_errorMessage = tr("Failed to save final file %1.").arg(spec.targetFileName);
             emit progressChanged();
             emit stateChanged();
             emit installFailed(m_errorMessage);

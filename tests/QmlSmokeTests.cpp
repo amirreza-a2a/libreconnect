@@ -182,14 +182,14 @@ void QmlSmokeTests::testLibraryPanelLayoutAndMenus()
     // 1) Check header title label is not truncated at narrow sidebar width (260px)
     QQuickItem *titleLabel = nullptr;
     for (QQuickItem *child : winObj->findChildren<QQuickItem *>()) {
-        if (child->property("text").toString() == QStringLiteral("کتابخانهٔ دروس")) {
+        if (child->property("text").toString() == QStringLiteral("Course Library")) {
             titleLabel = child;
             break;
         }
     }
     QVERIFY(titleLabel != nullptr);
     QVERIFY2(!titleLabel->property("truncated").toBool(),
-             "Header title 'کتابخانهٔ دروس' is truncated in 260px sidebar");
+             "Header title 'Course Library' is truncated in 260px sidebar");
     QVERIFY(titleLabel->width() >= titleLabel->implicitWidth());
 
     // 2) Check Open-Folder button does not rely on missing emoji glyph
@@ -643,7 +643,7 @@ void QmlSmokeTests::testPhase2BInteractiveContracts()
         QObject *chatTabBtn = nullptr;
         for (QObject *child : sidebar->findChildren<QObject *>()) {
             if (child->inherits("QQuickAbstractButton")
-                && child->property("text").toString().startsWith(QStringLiteral("گفتگو"))) {
+                && child->property("text").toString().startsWith(QStringLiteral("Chat"))) {
                 chatTabBtn = child;
                 break;
             }
@@ -855,7 +855,7 @@ void QmlSmokeTests::testPhase2BInteractiveContracts()
                 foundPromptInput = it->isVisible();
             }
             if (it->inherits("QQuickAbstractButton")
-                && it->property("text").toString() == QStringLiteral("انصراف")) {
+                && it->property("text").toString() == QStringLiteral("Cancel")) {
                 cancelVisible = it->isVisible();
             }
         }
@@ -877,7 +877,7 @@ void QmlSmokeTests::testPhase2BInteractiveContracts()
                 alertInputVisible = it->isVisible();
             }
             if (it->inherits("QQuickAbstractButton")
-                && it->property("text").toString() == QStringLiteral("انصراف")) {
+                && it->property("text").toString() == QStringLiteral("Cancel")) {
                 alertCancelVisible = it->isVisible();
             }
         }
@@ -965,7 +965,7 @@ void QmlSmokeTests::testPhase2BInteractiveContracts()
                 }
                 return nullptr;
             };
-        QQuickItem *resetBtn = findBtnByText(qobject_cast<QQuickItem *>(dlg.get()), QStringLiteral("بازگردانی به پیش‌فرض"));
+        QQuickItem *resetBtn = findBtnByText(qobject_cast<QQuickItem *>(dlg.get()), QStringLiteral("Reset to Defaults"));
         QVERIFY(resetBtn != nullptr);
         QVERIFY(QMetaObject::invokeMethod(resetBtn, "clicked"));
         QCoreApplication::processEvents();
@@ -1496,6 +1496,279 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
         QCOMPARE(appSettings.uiLanguage(), QStringLiteral("en"));
         QCOMPARE(dlg->property("feedbackIsError").toBool(), true);
         QCOMPARE(dlg->property("feedbackText").toString(), QStringLiteral("تغییر زبان برنامه انجام نشد."));
+    }
+
+    // 5) LibraryPanel & LibraryModel live-switch (en LTR <-> fa RTL): localized chips, dates, digits, and header width
+    {
+        QTemporaryDir libDir;
+        QVERIFY(libDir.isValid());
+        const QString rootZip = QDir(libDir.path()).filePath(QStringLiteral("RootLecture.zip"));
+        QFile f(rootZip);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'B'));
+        f.flush();
+        QVERIFY(f.setFileTime(QDateTime(QDate(2026, 3, 21), QTime(10, 0), Qt::UTC), QFileDevice::FileModificationTime));
+        f.close();
+
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        LibraryModel lib;
+        lib.setDownloadsDir(libDir.path());
+        lib.setUiLanguage(QStringLiteral("en"));
+        lib.refresh();
+        QCOMPARE(lib.courseNames().at(0), QStringLiteral("All"));
+        QCOMPARE(lib.courseNames().at(1), QStringLiteral("General"));
+        lib.setSelectedCourse(QStringLiteral("General"));
+        QCOMPARE(lib.rowCount(), 1);
+        const QString enDate = lib.data(lib.index(0), LibraryModel::ModifiedDateTextRole).toString();
+        QVERIFY(enDate.contains(QChar('-')));
+
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("fa")));
+        lib.setUiLanguage(QStringLiteral("fa"));
+        QCOMPARE(lib.courseNames().at(0), QStringLiteral("همه"));
+        QCOMPARE(lib.courseNames().at(1), QStringLiteral("عمومی"));
+        QCOMPARE(lib.selectedCourse(), QStringLiteral("عمومی"));
+        QCOMPARE(lib.rowCount(), 1);
+        const QString faDate = lib.data(lib.index(0), LibraryModel::ModifiedDateTextRole).toString();
+        QVERIFY(faDate.contains(QChar('/')) && faDate.contains(QChar(0x2066)));
+
+        // Switch back to English and verify filter + date restore cleanly
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        lib.setUiLanguage(QStringLiteral("en"));
+        QCOMPARE(lib.selectedCourse(), QStringLiteral("General"));
+        QCOMPARE(lib.data(lib.index(0), LibraryModel::ModifiedDateTextRole).toString(), enDate);
+
+        // Verify LibraryPanel isRtl binding, localizeDigits(), and translated header width under fa RTL
+        engine.rootContext()->setContextProperty(QStringLiteral("testLiveSwitchLibrary"), &lib);
+        const QByteArray libHostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    width: 300\n"
+            "    height: 700\n"
+            "    visible: true\n"
+            "    LayoutMirroring.enabled: testTranslationManager.isRtl\n"
+            "    LayoutMirroring.childrenInherit: true\n"
+            "    LibraryPanel {\n"
+            "        id: libPanel\n"
+            "        width: 260\n"
+            "        height: 700\n"
+            "        libraryModel: testLiveSwitchLibrary\n"
+            "    }\n"
+            "}\n");
+        QQmlComponent libComp(&engine);
+        libComp.setData(libHostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestLibraryLangHost.qml")));
+        QVERIFY2(libComp.isReady(), qPrintable(libComp.errorString()));
+        std::unique_ptr<QObject> libWin(libComp.create());
+        QVERIFY2(libWin != nullptr, qPrintable(libComp.errorString()));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+
+        QObject *panel = nullptr;
+        for (QObject *ch : libWin->findChildren<QObject *>()) {
+            if (ch->metaObject()->indexOfMethod("localizeDigits(QVariant)") >= 0) {
+                panel = ch;
+                break;
+            }
+        }
+        QVERIFY(panel != nullptr);
+        QCOMPARE(panel->property("isRtl").toBool(), false);
+        QVariant enDigits;
+        QVERIFY(QMetaObject::invokeMethod(panel, "localizeDigits", Q_RETURN_ARG(QVariant, enDigits), Q_ARG(QVariant, 42)));
+        QCOMPARE(enDigits.toString(), QStringLiteral("42"));
+
+        // Switch live to Persian RTL
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("fa")));
+        lib.setUiLanguage(QStringLiteral("fa"));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(panel->property("isRtl").toBool(), true);
+        QVariant faDigits;
+        QVERIFY(QMetaObject::invokeMethod(panel, "localizeDigits", Q_RETURN_ARG(QVariant, faDigits), Q_ARG(QVariant, 42)));
+        QCOMPARE(faDigits.toString(), QStringLiteral("۴۲"));
+        QVERIFY(hasLabelText(panel, QStringLiteral("کتابخانهٔ دروس")));
+        for (QQuickItem *ch : panel->findChildren<QQuickItem *>()) {
+            if (ch->property("text").toString() == QStringLiteral("کتابخانهٔ دروس")) {
+                QVERIFY2(!ch->property("truncated").toBool(),
+                         "Persian header 'کتابخانهٔ دروس' truncated in 260px sidebar");
+            }
+        }
+        // Trigger sort button click to verify popupMenuSafely() bounds and menu item alignment in RTL vs LTR
+        auto checkSortMenu = [](QObject *hostWin, bool expectRtl) {
+            QObject *sortBtn = nullptr;
+            for (QObject *child : hostWin->findChildren<QObject *>()) {
+                if (child->inherits("QQuickAbstractButton")
+                    && child->property("text").toString().contains(QStringLiteral("▾"))) {
+                    sortBtn = child;
+                    break;
+                }
+            }
+            QVERIFY(sortBtn != nullptr);
+            QVERIFY(QMetaObject::invokeMethod(sortBtn, "clicked"));
+            QCoreApplication::processEvents();
+            QTest::qWait(15);
+
+            QObject *openedMenu = nullptr;
+            for (QObject *child : hostWin->findChildren<QObject *>()) {
+                if (child->inherits("QQuickMenu") && child->property("opened").toBool()) {
+                    openedMenu = child;
+                    break;
+                }
+            }
+            QVERIFY(openedMenu != nullptr);
+            const double mx = openedMenu->property("x").toDouble();
+            const double mw = openedMenu->property("width").toDouble();
+            QVERIFY2(mw >= 150.0, qPrintable(QStringLiteral("Sort menu collapsed: w=%1").arg(mw)));
+            QVERIFY2(mx >= 8.0 && mx + mw <= 300.0 - 8.0 + 0.5,
+                     qPrintable(QStringLiteral("Sort menu out of bounds: x=%1 w=%2").arg(mx).arg(mw)));
+
+            QQuickItem *firstItem = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(openedMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, firstItem), Q_ARG(int, 0)));
+            QVERIFY(firstItem != nullptr);
+            auto *contentItem = firstItem->property("contentItem").value<QQuickItem *>();
+            QVERIFY(contentItem != nullptr);
+            QCOMPARE(contentItem->property("horizontalAlignment").toInt(),
+                     expectRtl ? int(Qt::AlignRight) : int(Qt::AlignLeft));
+            QVERIFY(QMetaObject::invokeMethod(openedMenu, "close"));
+            QCoreApplication::processEvents();
+        };
+
+        checkSortMenu(libWin.get(), true);
+
+        // Switch back to English LTR and verify popupMenuSafely() + menu alignment update live
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        lib.setUiLanguage(QStringLiteral("en"));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        checkSortMenu(libWin.get(), false);
+
+        libWin.reset();
+        engine.rootContext()->setContextProperty(QStringLiteral("testLiveSwitchLibrary"), nullptr);
+    }
+
+    // 6) LiveClassToolbar arrow reversal, MissingPdfDialog 3-folder copy, NativeLiveHeaderBar live switch + Flow edge, and PlayerView BiDi strings
+    {
+        WebSessionManager webSession;
+        WhiteboardEngine wbEngine;
+        LiveRoomClient liveClient;
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nWebSession"), &webSession);
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nWbEngine"), &wbEngine);
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nLiveClient"), &liveClient);
+
+        const QByteArray multiHostQml = QByteArrayLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import QtQuick.Layouts\n"
+            "import LibreConnect\n"
+            "ApplicationWindow {\n"
+            "    width: 1200\n"
+            "    height: 700\n"
+            "    visible: true\n"
+            "    LayoutMirroring.enabled: testTranslationManager.isRtl\n"
+            "    LayoutMirroring.childrenInherit: true\n"
+            "    ColumnLayout {\n"
+            "        anchors.fill: parent\n"
+            "        LiveClassToolbar {\n"
+            "            id: toolbar\n"
+            "            objectName: \"i18nToolbar\"\n"
+            "            webSession: testI18nWebSession\n"
+            "            canGoBack: true\n"
+            "            canGoForward: true\n"
+            "        }\n"
+            "        NativeLiveHeaderBar {\n"
+            "            id: liveHeader\n"
+            "            objectName: \"i18nLiveHeader\"\n"
+            "            liveClient: testI18nLiveClient\n"
+            "        }\n"
+            "    }\n"
+            "    MissingPdfDialog {\n"
+            "        id: missingPdf\n"
+            "        objectName: \"i18nMissingPdf\"\n"
+            "        anchors.fill: parent\n"
+            "        whiteboardEngine: testI18nWbEngine\n"
+            "        webSession: testI18nWebSession\n"
+            "    }\n"
+            "}\n");
+
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        QQmlComponent multiComp(&engine);
+        multiComp.setData(multiHostQml, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/TestMultiI18nHost.qml")));
+        QVERIFY2(multiComp.isReady(), qPrintable(multiComp.errorString()));
+        std::unique_ptr<QObject> multiWin(multiComp.create());
+        QVERIFY2(multiWin != nullptr, qPrintable(multiComp.errorString()));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+
+        auto *toolbarObj = multiWin->findChild<QQuickItem *>(QStringLiteral("i18nToolbar"));
+        auto *liveHeaderObj = multiWin->findChild<QQuickItem *>(QStringLiteral("i18nLiveHeader"));
+        auto *missingPdfObj = multiWin->findChild<QQuickItem *>(QStringLiteral("i18nMissingPdf"));
+        QVERIFY(toolbarObj != nullptr);
+        QVERIFY(liveHeaderObj != nullptr);
+        QVERIFY(missingPdfObj != nullptr);
+
+        auto findNavArrows = [](QObject *toolbar) -> QStringList {
+            QStringList arrows;
+            for (QObject *ch : toolbar->findChildren<QObject *>()) {
+                if (ch->inherits("QQuickAbstractButton")) {
+                    const QString t = ch->property("text").toString();
+                    if (t == QStringLiteral("◀") || t == QStringLiteral("▶")) {
+                        arrows.append(t);
+                    }
+                }
+            }
+            return arrows;
+        };
+
+        auto findFlowCenterX = [](QQuickItem *header) -> qreal {
+            for (QQuickItem *ch : header->findChildren<QQuickItem *>()) {
+                if (ch->inherits("QQuickFlow")) {
+                    return ch->mapToItem(header, QPointF(ch->width() * 0.5, 0)).x();
+                }
+            }
+            return -1.0;
+        };
+
+        // English (LTR)
+        QCOMPARE(findNavArrows(toolbarObj), (QStringList{QStringLiteral("◀"), QStringLiteral("▶")}));
+        QVERIFY(hasLabelText(toolbarObj, QStringLiteral("Web View")));
+        QVERIFY(hasLabelText(missingPdfObj, QStringLiteral("Search system folders (class folder, Downloads, Documents)")));
+        QVERIFY(hasLabelText(liveHeaderObj, QStringLiteral("Ready to record")));
+        QVERIFY(hasLabelText(liveHeaderObj, QStringLiteral("Connect to Live Class")));
+        const qreal ltrFlowCx = findFlowCenterX(liveHeaderObj);
+        QVERIFY2(ltrFlowCx > liveHeaderObj->width() * 0.5,
+                 qPrintable(QStringLiteral("Expected LTR Flow on right half, got cx=%1 w=%2").arg(ltrFlowCx).arg(liveHeaderObj->width())));
+
+        // Switch live to Persian (RTL)
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("fa")));
+        QCoreApplication::processEvents();
+        QTest::qWait(20);
+        QCOMPARE(findNavArrows(toolbarObj), (QStringList{QStringLiteral("▶"), QStringLiteral("◀")}));
+        QVERIFY(hasLabelText(toolbarObj, QStringLiteral("نمای وب")));
+        QVERIFY(hasLabelText(missingPdfObj, QStringLiteral("جست‌وجو در پوشه‌های سیستم (پوشهٔ کلاس، \u2066Downloads\u2069 و \u2066Documents\u2069)")));
+        QVERIFY(hasLabelText(liveHeaderObj, QStringLiteral("آمادهٔ ضبط")));
+        QVERIFY(hasLabelText(liveHeaderObj, QStringLiteral("اتصال به کلاس آنلاین")));
+        const qreal rtlFlowCx = findFlowCenterX(liveHeaderObj);
+        QVERIFY2(rtlFlowCx >= 0.0 && rtlFlowCx < liveHeaderObj->width() * 0.5,
+                 qPrintable(QStringLiteral("Expected RTL Flow on left half, got cx=%1 w=%2").arg(rtlFlowCx).arg(liveHeaderObj->width())));
+
+        // Verify BiDi bracket isolates, arrow reversal, and absence of em-dashes in key Persian strings
+        QCOMPARE(QCoreApplication::translate("PlayerView", "Decrease speed ([)"),
+                 QStringLiteral("کاهش سرعت (\u2066[\u2069)"));
+        QCOMPARE(QCoreApplication::translate("PlayerView", "Increase speed (])"),
+                 QStringLiteral("افزایش سرعت (\u2066]\u2069)"));
+        const QString cycleTip = QCoreApplication::translate(
+            "PlayerView", "Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
+                                     .arg(QStringLiteral("شفاف"));
+        QVERIFY(cycleTip.contains(QChar(0x2190)) && !cycleTip.contains(QChar(0x2014)));
+        QVERIFY(!QCoreApplication::translate("PlayerView", "Volume: %1% — click to mute, scroll to adjust").contains(QChar(0x2014)));
+        QCOMPARE(QCoreApplication::translate("FormatUtils", "Name must not contain path separators (/ or \\)."),
+                 QStringLiteral("نام نباید شامل جداکنندهٔ مسیر (\u2066/\u2069 یا \u2066\\\u2069) باشد."));
+
+        QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
+        multiWin.reset();
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nWebSession"), nullptr);
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nWbEngine"), nullptr);
+        engine.rootContext()->setContextProperty(QStringLiteral("testI18nLiveClient"), nullptr);
     }
 
     QMutexLocker locker(&capturedLog().mutex);

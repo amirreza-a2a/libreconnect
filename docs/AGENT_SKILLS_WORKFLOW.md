@@ -21,7 +21,7 @@ This machine has both `mattpocock/skills` and the `obra/superpowers` plugin inst
 | `qt-cmake-project` | Installed | Editing build, QML modules, resources, packaging | `CMakeLists.txt`, `packaging/`, CPack (`DEB`/`RPM`/Windows) |
 | `qt-cpp-review` | Installed | Deep Qt C++ review (ownership, threading, lifetimes) | Run before committing medium/large C++ changes (fallback: `code-review` + `cpp-pro`) |
 | `qt-qml-review` | Installed | Deterministic QML linting (48+ rules) & review | Run before committing QML UI changes (fallback: `code-review` + `qt-qml`) |
-| `persian-writing` | Installed | Writing or editing any Persian text | QML `qsTr(...)` strings, Persian errors, Telegram/release copy |
+| `persian-writing` | Installed | Writing or editing any Persian text | `translations/libreconnect_fa.ts`, `README.fa.md`, `docs/TROUBLESHOOTING.fa.md`, Telegram/release copy |
 | `humanizer` | Installed | Polishing user-facing prose | `README.md`, release notes, GitHub issue replies, docs |
 
 ### B. Investigation, Architecture & Planning (`mattpocock/skills` + MCP)

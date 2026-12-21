@@ -14,9 +14,9 @@ ColumnLayout {
     function commitServerUrl() {
         if (root.webSession.saveServerBaseUrl(serverUrlInput.text)) {
             serverUrlInput.text = root.webSession.serverBaseUrl
-            root.feedbackRequested(qsTr("آدرس سرور ذخیره شد: %1").arg(root.webSession.serverBaseUrl), false)
+            root.feedbackRequested(qsTr("Server URL saved: %1").arg(root.webSession.serverBaseUrl), false)
         } else {
-            root.feedbackRequested(qsTr("آدرس واردشده معتبر نیست (مثلاً https://connect.example.edu)."), true)
+            root.feedbackRequested(qsTr("Invalid URL (for example, https://connect.example.edu)."), true)
         }
         serverUrlInput.focus = false
     }
@@ -26,9 +26,9 @@ ColumnLayout {
             serverUrlInput.text = root.webSession.serverBaseUrl
             newServerNameInput.text = ""
             newServerUrlInput.text = ""
-            root.feedbackRequested(qsTr("سرور جدید به فهرست اضافه و فعال شد."), false)
+            root.feedbackRequested(qsTr("Added and activated new server."), false)
         } else {
-            root.feedbackRequested(qsTr("آدرس سرور جدید معتبر نیست."), true)
+            root.feedbackRequested(qsTr("New server URL is invalid."), true)
         }
     }
 
@@ -37,22 +37,22 @@ ColumnLayout {
 
     FolderDialog {
         id: downloadsFolderDialog
-        title: qsTr("انتخاب پوشهٔ ذخیرهٔ فایل‌های دانلودی")
+        title: qsTr("Select Downloads Folder")
         onAccepted: {
             root.webSession.downloadsDir = selectedFolder
-            root.feedbackRequested(qsTr("پوشهٔ دانلودها به‌روزرسانی شد."), false)
+            root.feedbackRequested(qsTr("Downloads folder updated."), false)
         }
     }
 
     SettingsSectionCard {
-        heading: qsTr("سرور دانشگاه و دانلودها")
+        heading: qsTr("University Server & Downloads")
 
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 6
 
             Label {
-                text: qsTr("آدرس پیش‌فرض سامانهٔ کلاس آنلاین دانشگاه:")
+                text: qsTr("Default university Adobe Connect server URL:")
                 color: "#cbd5e1"
                 font.pixelSize: 12
             }
@@ -93,14 +93,14 @@ ColumnLayout {
                 AppButton {
                     compact: true
                     primary: true
-                    text: qsTr("ذخیره")
+                    text: qsTr("Save")
                     onClicked: root.commitServerUrl()
                 }
             }
 
             Label {
                 Layout.topMargin: 6
-                text: qsTr("سرورهای ذخیره‌شده (پشتیبانی از هر سرور Adobe Connect):")
+                text: qsTr("Saved servers (supports any Adobe Connect server):")
                 color: "#cbd5e1"
                 font.pixelSize: 12
             }
@@ -147,24 +147,24 @@ ColumnLayout {
 
                         AppButton {
                             compact: true
-                            text: profileDelegate.modelData.url === root.webSession.serverBaseUrl ? qsTr("فعال") : qsTr("انتخاب")
+                            text: profileDelegate.modelData.url === root.webSession.serverBaseUrl ? qsTr("Active") : qsTr("Select")
                             enabled: profileDelegate.modelData.url !== root.webSession.serverBaseUrl
                             onClicked: {
                                 if (root.webSession.selectServerProfile(profileDelegate.index)) {
                                     serverUrlInput.text = root.webSession.serverBaseUrl
-                                    root.feedbackRequested(qsTr("سرور فعال به %1 تغییر کرد.").arg(profileDelegate.modelData.name), false)
+                                    root.feedbackRequested(qsTr("Active server switched to %1.").arg(profileDelegate.modelData.name), false)
                                 } else {
-                                    root.feedbackRequested(qsTr("نشانی «%1» پورتال عمومی است و به‌عنوان سرور PDF جایگزین نمی‌شود.").arg(profileDelegate.modelData.url), true)
+                                    root.feedbackRequested(qsTr("\"%1\" is a general portal and cannot replace the PDF server.").arg(profileDelegate.modelData.url), true)
                                 }
                             }
                         }
 
                         AppButton {
                             compact: true
-                            text: qsTr("حذف")
+                            text: qsTr("Remove")
                             onClicked: {
                                 root.webSession.removeServerProfile(profileDelegate.index)
-                                root.feedbackRequested(qsTr("سرور از فهرست حذف شد."), false)
+                                root.feedbackRequested(qsTr("Server removed from list."), false)
                             }
                         }
                     }
@@ -199,7 +199,7 @@ ColumnLayout {
                         Text {
                             anchors.fill: parent
                             verticalAlignment: Text.AlignVCenter
-                            text: qsTr("نام سرور (مثلاً شریف)")
+                            text: qsTr("Server name (e.g., MIT)")
                             color: "#64748b"
                             font.pixelSize: 11
                             visible: !newServerNameInput.text && !newServerNameInput.activeFocus
@@ -246,7 +246,7 @@ ColumnLayout {
                 AppButton {
                     compact: true
                     primary: true
-                    text: qsTr("افزودن")
+                    text: qsTr("Add")
                     onClicked: root.addNewServer()
                 }
             }
@@ -257,7 +257,7 @@ ColumnLayout {
             spacing: 6
 
             Label {
-                text: qsTr("پوشهٔ ذخیرهٔ فایل‌های ZIP و PDF دانلودشده:")
+                text: qsTr("Downloads folder for ZIP and PDF files:")
                 color: "#cbd5e1"
                 font.pixelSize: 12
             }
@@ -293,16 +293,16 @@ ColumnLayout {
 
                 AppButton {
                     compact: true
-                    text: qsTr("تغییر پوشه")
+                    text: qsTr("Change Folder")
                     onClicked: downloadsFolderDialog.open()
                 }
 
                 AppButton {
                     compact: true
-                    text: qsTr("پیش‌فرض")
+                    text: qsTr("Default")
                     onClicked: {
                         root.webSession.resetDownloadsDir()
-                        root.feedbackRequested(qsTr("پوشهٔ دانلود به مسیر پیش‌فرض بازگردانده شد."), false)
+                        root.feedbackRequested(qsTr("Downloads folder reset to default."), false)
                     }
                 }
             }

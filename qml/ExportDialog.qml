@@ -67,10 +67,10 @@ Rectangle {
     FileDialog {
         id: saveFileDialog
         fileMode: FileDialog.SaveFile
-        title: qsTr("انتخاب مسیر ذخیرهٔ فایل خروجی")
+        title: qsTr("Choose Export Destination")
         nameFilters: root.isAudioPreset
-                     ? [qsTr("فایل صوتی M4A (*.m4a)")]
-                     : [qsTr("ویدیو MP4 (*.mp4)")]
+                     ? [qsTr("M4A audio (*.m4a)")]
+                     : [qsTr("MP4 video (*.mp4)")]
         onAccepted: {
             const local = root.exporter.urlToLocalPath(String(selectedFile || ""))
             if (local !== "") {
@@ -260,7 +260,7 @@ Rectangle {
                         spacing: 2
 
                         Label {
-                            text: qsTr("خروجی ویدیو و صدا برای اشتراک‌گذاری")
+                            text: qsTr("Export Video & Audio for Sharing")
                             font.pixelSize: 15
                             font.bold: true
                             color: "#f8fafc"
@@ -269,15 +269,15 @@ Rectangle {
                         Label {
                             Layout.fillWidth: true
                             text: root.timelineEngine.loaded
-                                  ? qsTr("%1  •  مدت: \u2066%2\u2069  •  %3")
+                                  ? qsTr("%1  •  Duration: %2  •  %3")
                                         .arg(root.timelineEngine.archiveName)
                                         .arg(root.formatDuration(root.timelineEngine.totalDuration))
                                         .arg(root.timelineEngine.hasScreenshare
-                                             ? qsTr("اسکرین‌شیر (رندر فوق‌سریع FFmpeg)")
+                                             ? qsTr("Screen share (fast FFmpeg render)")
                                              : (root.timelineEngine.whiteboardEngine.hasContent
-                                                ? qsTr("وایت‌برد / PDF (رندر هیبریدی)")
-                                                : qsTr("کلاس صوتی")))
-                                  : qsTr("ابتدا یک کلاس ضبط‌شده را باز کنید")
+                                                ? qsTr("Whiteboard / PDF (hybrid render)")
+                                                : qsTr("Audio class")))
+                                  : qsTr("Open a recorded class first")
                             color: "#93c5fd"
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -286,7 +286,7 @@ Rectangle {
 
                     AppButton {
                         compact: true
-                        text: root.exporter.exporting ? qsTr("مخفی کردن") : qsTr("بستن")
+                        text: root.exporter.exporting ? qsTr("Hide") : qsTr("Close")
                         onClicked: root.closed()
                     }
                 }
@@ -331,7 +331,7 @@ Rectangle {
                             id: ffWarn
                             anchors.fill: parent
                             anchors.margins: 8
-                            text: qsTr("ابزار FFmpeg روی سیستم یافت نشد. برای فعال‌سازی خروجی ویدیو در اوبونتو دستور sudo apt install ffmpeg را اجرا کنید.")
+                            text: qsTr("FFmpeg was not found on your system. To enable video export on Ubuntu, run: sudo apt install ffmpeg")
                             color: "#fca5a5"
                             font.pixelSize: 12
                             wrapMode: Text.Wrap
@@ -361,7 +361,7 @@ Rectangle {
 
                     // Presets section
                     Label {
-                        text: qsTr("انتخاب فرمت و کیفیت خروجی:")
+                        text: qsTr("Choose output format and quality:")
                         color: "#cbd5e1"
                         font.pixelSize: 12
                         font.bold: true
@@ -373,23 +373,23 @@ Rectangle {
 
                         PresetCard {
                             presetId: "telegram"
-                            title: qsTr("بهینه برای تلگرام و اشتراک‌گذاری (پیشنهادی)")
+                            title: qsTr("Optimized for Telegram & sharing (recommended)")
                             badge: "720p MP4"
-                            desc: qsTr("حجم کم (~۳۵ تا ۵۵ مگابایت برای ۹۰ دقیقه)، متن خوانا و پخش آنی در تلگرام، گوشی و مرورگر")
+                            desc: qsTr("Compact size (~35 to 55 MB for 90 min), crisp text, instant playback on Telegram, phones, and browsers")
                         }
 
                         PresetCard {
                             presetId: "hd"
-                            title: qsTr("کیفیت بالا برای آرشیو و مانیتور بزرگ")
+                            title: qsTr("High quality for archiving & large displays")
                             badge: "1080p MP4"
-                            desc: qsTr("وضوح کامل Full HD با صدای استریو ۹۶ کیلوبیت؛ مناسب برای اسلایدها و نمودارهای ریز")
+                            desc: qsTr("Full HD resolution with 96 kbps stereo audio, suited for slides and fine diagrams")
                         }
 
                         PresetCard {
                             presetId: "audio"
-                            title: qsTr("فقط صدا (پادکست کلاس)")
+                            title: qsTr("Audio only (class podcast)")
                             badge: "M4A"
-                            desc: qsTr("تبدیل فوق‌سریع زیر ۵ ثانیه؛ میکس کامل همهٔ ترک‌های صوتی برای گوش دادن در مسیر")
+                            desc: qsTr("Very fast conversion (under 5 s); mixes all audio tracks for listening on the go")
                         }
                     }
 
@@ -424,7 +424,7 @@ Rectangle {
 
                                         Label {
                                             Layout.fillWidth: true
-                                            text: qsTr("پردازش و تقویت صدای استاد در خروجی")
+                                            text: qsTr("Process & enhance instructor voice in export")
                                             color: "#f1f5f9"
                                             font.pixelSize: 12
                                             wrapMode: Text.Wrap
@@ -434,11 +434,11 @@ Rectangle {
                                             Layout.fillWidth: true
                                             text: root.optVoiceEnhanceMode === 2
                                                   ? ((root.deepFilterManager && root.deepFilterManager.installed && root.appSettings.deepFilterEnabled)
-                                                     ? qsTr("حذف نویز استودیویی DeepFilterNet3 + اکولایزر + تراز پخش (-16 LUFS)")
-                                                     : qsTr("حذف نویز عصبی + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)"))
+                                                     ? qsTr("DeepFilterNet3 studio denoising + EQ + loudness normalization (-16 LUFS)")
+                                                     : qsTr("Neural denoising + clarity EQ + standard loudness normalization (-16 LUFS)"))
                                                   : (root.optVoiceEnhanceMode === 1
-                                                     ? qsTr("حذف همهمهٔ بم + اکولایزر وضوح + تراز پخش استاندارد (-16 LUFS)")
-                                                     : qsTr("خروج صدای خام کلاس بدون فیلتر یا تغییر تراز صدا"))
+                                                     ? qsTr("Low-cut filter + clarity EQ + standard loudness normalization (-16 LUFS)")
+                                                     : qsTr("Export raw class audio without filtering or loudness changes"))
                                             color: "#94a3b8"
                                             font.pixelSize: 11
                                             wrapMode: Text.Wrap
@@ -451,9 +451,9 @@ Rectangle {
 
                                         Repeater {
                                             model: [
-                                                { mode: 0, label: qsTr("خاموش") },
-                                                { mode: 1, label: qsTr("شفاف") },
-                                                { mode: 2, label: qsTr("استودیو") }
+                                                { mode: 0, label: qsTr("Off") },
+                                                { mode: 1, label: qsTr("Clear") },
+                                                { mode: 2, label: qsTr("Studio") }
                                             ]
 
                                             AppButton {
@@ -470,8 +470,8 @@ Rectangle {
 
                             OptionToggle {
                                 visible: !root.isAudioPreset && root.timelineEngine.chatModel.totalCount > 0
-                                title: qsTr("افزودن چت کلاس به‌عنوان زیرنویس نرم (%1 پیام)").arg(root.timelineEngine.chatModel.totalCount)
-                                subtitle: qsTr("مخاطب می‌تواند چت کلاس را در تلگرام یا VLC روشن یا خاموش کند")
+                                title: qsTr("Include class chat as soft subtitles (%1 messages)").arg(root.timelineEngine.chatModel.totalCount)
+                                subtitle: qsTr("Viewers can toggle class chat on or off in Telegram or VLC")
                                 checked: root.optIncludeChat
                                 controlEnabled: !root.exporter.exporting
                                 onToggled: (v) => root.optIncludeChat = v
@@ -479,8 +479,8 @@ Rectangle {
 
                             OptionToggle {
                                 visible: !root.isAudioPreset && !root.timelineEngine.hasScreenshare && root.timelineEngine.whiteboardEngine.hasContent
-                                title: qsTr("پیروی از زوم و اسکرول استاد روی PDF")
-                                subtitle: qsTr("نمایش دقیق همان بخشی از جزوه که استاد روی آن زوم کرده است")
+                                title: qsTr("Follow instructor's PDF zoom and pan")
+                                subtitle: qsTr("Shows the exact region of the slides the instructor zoomed into")
                                 checked: root.optFollowPdfZoom
                                 controlEnabled: !root.exporter.exporting
                                 onToggled: (v) => root.optFollowPdfZoom = v
@@ -488,8 +488,8 @@ Rectangle {
 
                             OptionToggle {
                                 visible: !root.isAudioPreset && !root.timelineEngine.hasScreenshare && root.timelineEngine.whiteboardEngine.hasContent
-                                title: qsTr("تم تیره برای وایت‌برد (تخته سیاه)")
-                                subtitle: qsTr("مناسب برای تماشا در نور کم؛ خطوط تخته به‌طور خودکار خوانا می‌شوند")
+                                title: qsTr("Dark whiteboard theme (chalkboard)")
+                                subtitle: qsTr("Easier on the eyes in low light; whiteboard strokes stay readable")
                                 checked: root.optDarkBoard
                                 controlEnabled: !root.exporter.exporting
                                 onToggled: (v) => root.optDarkBoard = v
@@ -503,7 +503,7 @@ Rectangle {
                         spacing: 6
 
                         Label {
-                            text: qsTr("مسیر ذخیرهٔ فایل خروجی:")
+                            text: qsTr("Output file path:")
                             color: "#cbd5e1"
                             font.pixelSize: 12
                         }
@@ -538,7 +538,7 @@ Rectangle {
                             AppButton {
                                 compact: true
                                 enabled: !root.exporter.exporting
-                                text: qsTr("تغییر مسیر")
+                                text: qsTr("Change Path")
                                 onClicked: saveFileDialog.open()
                             }
                         }
@@ -577,14 +577,14 @@ Rectangle {
 
                                 Label {
                                     visible: root.exporter.speedText !== ""
-                                    text: qsTr("سرعت: %1").arg(root.exporter.speedText)
+                                    text: qsTr("Speed: %1").arg(root.exporter.speedText)
                                     color: "#60a5fa"
                                     font.pixelSize: 11
                                 }
 
                                 Label {
                                     visible: root.exporter.etaText !== ""
-                                    text: qsTr("باقی‌مانده: %1").arg(root.exporter.etaText)
+                                    text: qsTr("Remaining: %1").arg(root.exporter.etaText)
                                     color: "#94a3b8"
                                     font.pixelSize: 11
                                 }
@@ -637,7 +637,7 @@ Rectangle {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("فایل خروجی با موفقیت ساخته شد (حجم: %1)").arg(root.exporter.outputSizeText)
+                                text: qsTr("Export completed (size: %1)").arg(root.exporter.outputSizeText)
                                 color: "#86efac"
                                 font.pixelSize: 13
                                 font.bold: true
@@ -650,13 +650,13 @@ Rectangle {
                                 AppButton {
                                     compact: true
                                     primary: true
-                                    text: qsTr("باز کردن پوشهٔ خروجی")
+                                    text: qsTr("Open Output Folder")
                                     onClicked: root.exporter.openOutputFolder()
                                 }
 
                                 AppButton {
                                     compact: true
-                                    text: qsTr("پخش فایل خروجی")
+                                    text: qsTr("Play Exported File")
                                     onClicked: root.exporter.openOutputFile()
                                 }
                             }
@@ -697,7 +697,7 @@ Rectangle {
                     AppButton {
                         visible: root.exporter.exporting
                         compact: true
-                        text: qsTr("لغو خروجی")
+                        text: qsTr("Cancel Export")
                         onClicked: root.exporter.cancelExport()
                     }
 
@@ -707,7 +707,7 @@ Rectangle {
                         primary: true
                         visible: !root.exporter.exporting
                         enabled: root.exporter.ffmpegAvailable && root.timelineEngine.loaded
-                        text: root.exporter.completed ? qsTr("خروجی مجدد") : qsTr("شروع خروجی")
+                        text: root.exporter.completed ? qsTr("Export Again") : qsTr("Start Export")
                         onClicked: {
                             root.exporter.startExport(
                                 root.timelineEngine,

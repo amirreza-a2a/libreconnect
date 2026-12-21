@@ -109,7 +109,7 @@ Item {
             } else {
                 root.resetHiddenDownloader()
                 root.webSession.recordingQueue.notifyBrowserDownloadFailed(
-                    text === "" ? qsTr("پاسخ خالی از سس") : text.substring(0, 60),
+                    text === "" ? qsTr("Empty response from SESS") : text.substring(0, 60),
                     false
                 )
             }
@@ -257,7 +257,7 @@ Item {
                 const failUrl = root.pendingDlFailUrl || root.pendingDownloadUrl
                 const failErr = root.pendingDlFailError !== ""
                                 ? root.pendingDlFailError
-                                : qsTr("خطا در دریافت پاسخ سرور")
+                                : qsTr("Error receiving server response")
                 root.resetHiddenDownloader()
                 root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
                     failErr,
@@ -278,7 +278,7 @@ Item {
                 const wasDownload = (root.dlMode === "download")
                 root.resetHiddenDownloader()
                 root.webSession.recordingQueue.notifyBrowserDownloadFailed(
-                    qsTr("اتمام مهلت پاسخ از سرور"),
+                    qsTr("Timed out waiting for server response"),
                     wasDownload
                 )
             }
@@ -347,7 +347,7 @@ Item {
                     ssoCookieFlushTimer.restart()
                 } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
                     root.resetHiddenDownloader()
-                    root.webSession.recordingQueue.notifyBrowserDownloadFailed(qsTr("خطا در بارگذاری انتقال سس"), false)
+                    root.webSession.recordingQueue.notifyBrowserDownloadFailed(qsTr("Failed to load SESS redirect"), false)
                 }
             } else if (root.dlMode === "download") {
                 // If Chromium loaded an HTML page instead of triggering onDownloadRequested, server didn't send a ZIP
@@ -364,7 +364,7 @@ Item {
                         }
                         root.resetHiddenDownloader()
                         root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
-                            titleStr !== "" ? titleStr : qsTr("صفحهٔ HTML به‌جای فایل ZIP"),
+                            titleStr !== "" ? titleStr : qsTr("HTML page instead of ZIP file"),
                             true,
                             pageUrlStr,
                             bodyStr

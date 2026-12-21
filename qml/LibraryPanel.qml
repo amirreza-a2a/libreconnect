@@ -18,10 +18,15 @@ Rectangle {
     signal closeRequested()
     signal feedbackRequested(string message, bool isError)
 
+    readonly property bool isRtl: root.LayoutMirroring.enabled
+
     color: "#0f141e"
 
-    function toPersianDigits(value) {
+    function localizeDigits(value) {
         const s = String(value)
+        if (!root.isRtl) {
+            return s
+        }
         const map = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"]
         let out = ""
         for (let i = 0; i < s.length; ++i) {
@@ -33,12 +38,12 @@ Rectangle {
 
     function sortModeLabel(mode) {
         if (mode === LibraryModel.SortName) {
-            return qsTr("نام")
+            return qsTr("Name")
         }
         if (mode === LibraryModel.SortUnwatchedFirst) {
-            return qsTr("دیده‌نشده‌ها")
+            return qsTr("Unwatched")
         }
-        return qsTr("جدیدترین")
+        return qsTr("Newest")
     }
 
     function showBanner(msg, isError) {
@@ -61,7 +66,9 @@ Rectangle {
         const pt = anchorItem.mapToItem(overlay, 0, anchorItem.height + 4)
         const minX = 8
         const maxX = Math.max(minX, overlay.width - menu.width - 8)
-        const preferredX = pt.x + anchorItem.width - menu.width
+        const preferredX = root.isRtl
+                           ? (pt.x + anchorItem.width - menu.width)
+                           : pt.x
         const clampedX = Math.max(minX, Math.min(maxX, preferredX))
         const estHeight = Math.max(80, menu.implicitHeight)
         const maxY = Math.max(8, overlay.height - estHeight - 8)
@@ -110,7 +117,7 @@ Rectangle {
             color: menuItemControl.destructive
                    ? "#fca5a5"
                    : (menuItemControl.highlighted ? "#ffffff" : "#e2e8f0")
-            horizontalAlignment: Text.AlignRight
+            horizontalAlignment: root.isRtl ? Text.AlignRight : Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
@@ -135,15 +142,15 @@ Rectangle {
         }
 
         DarkMenuItem {
-            text: (root.libraryModel.sortMode === LibraryModel.SortNewest ? "✓  " : "    ") + qsTr("جدیدترین")
+            text: (root.libraryModel.sortMode === LibraryModel.SortNewest ? "✓  " : "    ") + qsTr("Newest")
             onTriggered: root.libraryModel.sortMode = LibraryModel.SortNewest
         }
         DarkMenuItem {
-            text: (root.libraryModel.sortMode === LibraryModel.SortName ? "✓  " : "    ") + qsTr("نام")
+            text: (root.libraryModel.sortMode === LibraryModel.SortName ? "✓  " : "    ") + qsTr("Name")
             onTriggered: root.libraryModel.sortMode = LibraryModel.SortName
         }
         DarkMenuItem {
-            text: (root.libraryModel.sortMode === LibraryModel.SortUnwatchedFirst ? "✓  " : "    ") + qsTr("دیده‌نشده‌ها")
+            text: (root.libraryModel.sortMode === LibraryModel.SortUnwatchedFirst ? "✓  " : "    ") + qsTr("Unwatched")
             onTriggered: root.libraryModel.sortMode = LibraryModel.SortUnwatchedFirst
         }
     }
@@ -161,12 +168,12 @@ Rectangle {
         }
 
         DarkMenuItem {
-            text: qsTr("تغییر نام پوشه")
+            text: qsTr("Rename Folder")
             onTriggered: dialogs.openRenameFolder(courseContextMenu.targetCourseName)
         }
         DarkMenuItem {
             destructive: true
-            text: qsTr("حذف پوشه")
+            text: qsTr("Delete Folder")
             onTriggered: dialogs.openDeleteFolder(courseContextMenu.targetCourseName)
         }
     }
@@ -186,23 +193,23 @@ Rectangle {
         }
 
         DarkMenuItem {
-            text: qsTr("تغییر نام جلسه")
+            text: qsTr("Rename Session")
             onTriggered: dialogs.openRenameSession(sessionContextMenu.targetFilePath, sessionContextMenu.targetTitle)
         }
         DarkMenuItem {
-            text: qsTr("انتقال به پوشه...")
+            text: qsTr("Move to Folder...")
             onTriggered: dialogs.openMoveSession(
                              sessionContextMenu.targetFilePath,
                              sessionContextMenu.targetTitle,
                              sessionContextMenu.targetCourse)
         }
         DarkMenuItem {
-            text: qsTr("نمایش در پوشه")
+            text: qsTr("Show in Folder")
             onTriggered: root.libraryModel.revealInFileManager(sessionContextMenu.targetFilePath)
         }
         DarkMenuItem {
             destructive: true
-            text: qsTr("انتقال به سطل زباله")
+            text: qsTr("Move to Trash")
             onTriggered: dialogs.openTrashSession(sessionContextMenu.targetFilePath, sessionContextMenu.targetTitle)
         }
     }
@@ -225,7 +232,7 @@ Rectangle {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("کتابخانهٔ دروس")
+                    text: qsTr("Course Library")
                     font.pixelSize: 13
                     font.bold: true
                     color: "#f8fafc"
@@ -241,7 +248,7 @@ Rectangle {
                     Label {
                         id: countBadge
                         anchors.centerIn: parent
-                        text: root.toPersianDigits(root.libraryModel.totalCount)
+                        text: root.localizeDigits(root.libraryModel.totalCount)
                         color: "#93c5fd"
                         font.pixelSize: 11
                     }
@@ -254,7 +261,7 @@ Rectangle {
                     leftPadding: 0
                     rightPadding: 0
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("باز کردن پوشهٔ کتابخانه")
+                    ToolTip.text: qsTr("Open library folder")
                     onClicked: root.libraryModel.openDownloadsFolder()
 
                     contentItem: Item {
@@ -301,7 +308,7 @@ Rectangle {
                     rightPadding: 7
                     text: "↻"
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("به‌روزرسانی فهرست جلسات")
+                    ToolTip.text: qsTr("Refresh sessions list")
                     onClicked: root.libraryModel.refresh()
                 }
 
@@ -311,7 +318,7 @@ Rectangle {
                     rightPadding: 7
                     text: "✕"
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("بستن کتابخانه (K)")
+                    ToolTip.text: qsTr("Close library (K)")
                     onClicked: root.closeRequested()
                 }
             }
@@ -398,7 +405,7 @@ Rectangle {
                         Text {
                             anchors.fill: parent
                             verticalAlignment: Text.AlignVCenter
-                            text: qsTr("جست‌وجو در جلسات و دروس...")
+                            text: qsTr("Search sessions and courses...")
                             color: "#475569"
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -429,12 +436,12 @@ Rectangle {
                 rightPadding: 8
                 text: root.sortModeLabel(root.libraryModel.sortMode) + " ▾"
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("ترتیب نمایش جلسات")
+                ToolTip.text: qsTr("Sort sessions")
                 onClicked: root.popupMenuSafely(sortMenu, sortButton)
             }
         }
 
-        // Wrapping RTL Course Filter Chips + "+ پوشه جدید"
+        // Wrapping course filter chips + "+ New Folder"
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(courseFlow.implicitHeight + 14, 118)
@@ -474,10 +481,10 @@ Rectangle {
                             rightPadding: 9
                             active: root.libraryModel.selectedCourse === modelData.name
                             text: qsTr("%1 (%2)")
-                                      .arg(modelData.isAll ? qsTr("همه") : modelData.name)
-                                      .arg(root.toPersianDigits(modelData.count))
+                                      .arg(modelData.isAll ? qsTr("All") : modelData.name)
+                                      .arg(root.localizeDigits(modelData.count))
                             ToolTip.visible: hovered && isCustomCourse
-                            ToolTip.text: qsTr("کلیک راست برای تغییر نام یا حذف پوشه")
+                            ToolTip.text: qsTr("Right-click to rename or delete folder")
                             onClicked: root.libraryModel.selectedCourse = modelData.name
 
                             MouseArea {
@@ -497,9 +504,9 @@ Rectangle {
                         implicitHeight: 28
                         leftPadding: 9
                         rightPadding: 9
-                        text: qsTr("+ پوشه جدید")
+                        text: qsTr("+ New Folder")
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("ایجاد پوشهٔ درس جدید")
+                        ToolTip.text: qsTr("Create new course folder")
                         onClicked: dialogs.openNewFolder()
                     }
                 }
@@ -607,7 +614,7 @@ Rectangle {
                                 Label {
                                     id: watchedLbl
                                     anchors.centerIn: parent
-                                    text: qsTr("دیده‌شده")
+                                    text: qsTr("Watched")
                                     color: "#86efac"
                                     font.pixelSize: 9
                                     font.bold: true
@@ -624,7 +631,7 @@ Rectangle {
                                 Label {
                                     id: playingLbl
                                     anchors.centerIn: parent
-                                    text: qsTr("در حال پخش")
+                                    text: qsTr("Playing")
                                     color: "#ffffff"
                                     font.pixelSize: 9
                                     font.bold: true
@@ -640,7 +647,7 @@ Rectangle {
                                 rightPadding: 0
                                 text: "⋮"
                                 ToolTip.visible: hovered
-                                ToolTip.text: qsTr("گزینه‌های جلسه")
+                                ToolTip.text: qsTr("Session options")
                                 onClicked: root.openSessionMenu(cardMenuBtn, card.filePath, card.title, card.courseName)
                             }
                         }
@@ -677,7 +684,9 @@ Rectangle {
                                         parts.push(card.modifiedDateText)
                                     }
                                     if (card.resumeProgress > 0.02) {
-                                        parts.push(root.toPersianDigits(Math.round(card.resumeProgress * 100)) + "٪")
+                                        parts.push(root.isRtl
+                                                   ? (root.localizeDigits(Math.round(card.resumeProgress * 100)) + "٪")
+                                                   : (Math.round(card.resumeProgress * 100) + "%"))
                                     }
                                     return parts.join(" · ")
                                 }
@@ -693,7 +702,7 @@ Rectangle {
                                 rightPadding: 10
                                 primary: !card.isCurrent
                                 active: card.isCurrent
-                                text: qsTr("پخش")
+                                text: qsTr("Play")
                                 onClicked: root.openSessionRequested(card.filePath)
                             }
                         }
@@ -737,8 +746,8 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     text: root.libraryModel.totalCount === 0
-                          ? qsTr("هنوز جلسه‌ای در پوشهٔ دانلودها ذخیره نشده است")
-                          : qsTr("جلسه‌ای با این فیلتر پیدا نشد")
+                          ? qsTr("No sessions saved in the downloads folder yet")
+                          : qsTr("No sessions match this filter")
                     color: "#94a3b8"
                     font.pixelSize: 12
                 }
@@ -747,7 +756,7 @@ Rectangle {
                     Layout.alignment: Qt.AlignHCenter
                     compact: true
                     visible: root.libraryModel.totalCount === 0
-                    text: qsTr("باز کردن پوشهٔ دانلودها")
+                    text: qsTr("Open Downloads Folder")
                     onClicked: root.libraryModel.openDownloadsFolder()
                 }
             }

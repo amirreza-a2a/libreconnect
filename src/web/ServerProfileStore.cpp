@@ -114,7 +114,7 @@ QUrl ServerProfileStore::resolveSameOriginUrl(const QString &serverBaseUrl,
         if (errorOut) {
             *errorOut = QCoreApplication::translate(
                 "WebSessionManager",
-                "آدرس سرور Adobe Connect معتبر نیست (مثلاً https://connect.example.edu).");
+                "Invalid Adobe Connect server URL (for example, https://connect.example.edu).");
         }
         return {};
     }
@@ -133,7 +133,7 @@ QUrl ServerProfileStore::resolveSameOriginUrl(const QString &serverBaseUrl,
         if (errorOut) {
             *errorOut = QCoreApplication::translate(
                 "WebSessionManager",
-                "مسیر دانلود PDF در متادیتای این کلاس ثبت نشده است.");
+                "PDF download path is missing from this class's metadata.");
         }
         return {};
     }
@@ -161,7 +161,7 @@ QUrl ServerProfileStore::resolveSameOriginUrl(const QString &serverBaseUrl,
         if (errorOut) {
             *errorOut = QCoreApplication::translate(
                 "WebSessionManager",
-                "آدرس دانلود PDF با دامنهٔ سرور دانشگاه مطابقت ندارد و مسدود شد.");
+                "PDF download URL does not match the university server domain and was blocked.");
         }
         return {};
     }
@@ -285,13 +285,13 @@ void ServerProfileStore::loadServerProfiles()
         // Initial editable presets — user can add, switch, or delete any server
         QVariantMap p1;
         p1.insert(QStringLiteral("name"),
-                  QCoreApplication::translate("WebSessionManager", "دانشگاه شیراز (vc2)"));
+                  QCoreApplication::translate("WebSessionManager", "Shiraz University (vc2)"));
         p1.insert(QStringLiteral("url"), QStringLiteral("https://vc2.shirazu.ac.ir"));
         loaded.append(p1);
 
         QVariantMap p2;
         p2.insert(QStringLiteral("name"),
-                  QCoreApplication::translate("WebSessionManager", "پورتال سس شیراز (SESS)"));
+                  QCoreApplication::translate("WebSessionManager", "Shiraz SESS Portal (SESS)"));
         p2.insert(QStringLiteral("url"), QStringLiteral("https://sess.shirazu.ac.ir"));
         loaded.append(p2);
     }

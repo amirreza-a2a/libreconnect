@@ -234,7 +234,7 @@ void RecordingQueueModel::loadDetectedSessions(const QVariantMap &payload)
         item.time = map.value(QStringLiteral("time")).toString().trimmed();
         item.title = map.value(QStringLiteral("title")).toString().trimmed();
         if (item.title.isEmpty()) {
-            item.title = tr("جلسه %1 (%2)").arg(item.rowNumber, slug);
+            item.title = tr("Session %1 (%2)").arg(item.rowNumber, slug);
         }
         item.recordingUrl = url;
         item.slug = slug;
@@ -303,7 +303,7 @@ void RecordingQueueModel::recomputePathsAndDiskStatus()
         if (it.existsOnDisk) {
             it.status = QStringLiteral("exists");
             it.progress = 1.0;
-            it.statusText = tr("موجود (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
+            it.statusText = tr("Available (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
             it.selected = false;
         } else {
             it.status = QStringLiteral("pending");
@@ -381,7 +381,7 @@ void RecordingQueueModel::startSelectedDownloads()
         if (m_items[i].selected) {
             m_items[i].status = QStringLiteral("queued");
             m_items[i].progress = 0.0;
-            m_items[i].statusText = tr("در صف دانلود");
+            m_items[i].statusText = tr("Queued");
             m_items[i].retriedWithSso = false;
             m_items[i].candidateIndex = 0;
             m_items[i].downloadCandidates.clear();
@@ -399,7 +399,7 @@ void RecordingQueueModel::startSelectedDownloads()
     m_waitingForWebDownload = false;
     m_totalInBatch = static_cast<int>(m_queue.size());
     m_completedInBatch = 0;
-    m_summaryText = tr("در حال آماده‌سازی صف دانلود (%1 جلسه)...").arg(m_totalInBatch);
+    m_summaryText = tr("Preparing download queue (%1 sessions)...").arg(m_totalInBatch);
     emit summaryChanged();
 
     startNextInQueue();
@@ -416,7 +416,7 @@ void RecordingQueueModel::retryFailed()
             m_items[i].selected = true;
             m_items[i].status = QStringLiteral("queued");
             m_items[i].progress = 0.0;
-            m_items[i].statusText = tr("در صف تلاش مجدد");
+            m_items[i].statusText = tr("Queued for retry");
             m_items[i].retriedWithSso = false;
             m_items[i].candidateIndex = 0;
             m_items[i].downloadCandidates.clear();
@@ -433,7 +433,7 @@ void RecordingQueueModel::retryFailed()
     m_waitingForWebDownload = false;
     m_totalInBatch = static_cast<int>(m_queue.size());
     m_completedInBatch = 0;
-    m_summaryText = tr("تلاش مجدد برای %1 جلسه...").arg(m_totalInBatch);
+    m_summaryText = tr("Retrying %1 sessions...").arg(m_totalInBatch);
     emit summaryChanged();
 
     startNextInQueue();
@@ -463,7 +463,7 @@ void RecordingQueueModel::cancelAllDownloadsInternal(bool emitSignals)
     if (m_activeIndex >= 0 && m_activeIndex < m_items.size()) {
         m_items[m_activeIndex].status = QStringLiteral("cancelled");
         m_items[m_activeIndex].progress = 0.0;
-        m_items[m_activeIndex].statusText = tr("لغو شد");
+        m_items[m_activeIndex].statusText = tr("Canceled");
         if (emitSignals) {
             notifyRowChanged(m_activeIndex);
         }
@@ -473,7 +473,7 @@ void RecordingQueueModel::cancelAllDownloadsInternal(bool emitSignals)
     for (int idx : m_queue) {
         if (idx >= 0 && idx < m_items.size() && m_items[idx].status == QLatin1String("queued")) {
             m_items[idx].status = m_items[idx].existsOnDisk ? QStringLiteral("exists") : QStringLiteral("pending");
-            m_items[idx].statusText = m_items[idx].existsOnDisk ? tr("موجود") : QString();
+            m_items[idx].statusText = m_items[idx].existsOnDisk ? tr("Available") : QString();
             if (emitSignals) {
                 notifyRowChanged(idx);
             }
@@ -482,7 +482,7 @@ void RecordingQueueModel::cancelAllDownloadsInternal(bool emitSignals)
     m_queue.clear();
 
     if (wasRunning) {
-        m_summaryText = tr("صف دانلود متوقف شد.");
+        m_summaryText = tr("Download queue stopped.");
         if (emitSignals) {
             emit summaryChanged();
         }
@@ -505,9 +505,9 @@ void RecordingQueueModel::startNextInQueue()
         m_activeIndex = -1;
         const int errs = failedCount();
         if (errs > 0) {
-            m_summaryText = tr("صف پایان یافت: %1 جلسه دانلود شد، %2 خطا").arg(m_completedInBatch).arg(errs);
+            m_summaryText = tr("Queue finished: %1 downloaded, %2 failed").arg(m_completedInBatch).arg(errs);
         } else {
-            m_summaryText = tr("تمام %1 جلسه با موفقیت دانلود شدند.").arg(m_completedInBatch);
+            m_summaryText = tr("All %1 sessions downloaded successfully.").arg(m_completedInBatch);
         }
         emit summaryChanged();
         return;
@@ -541,7 +541,7 @@ void RecordingQueueModel::beginItemDownload(int idx, bool runSsoFirst)
                                      .arg(LibreConnect::FormatUtils::redactUrlForDebug(it.recordingUrl));
         }
         it.status = QStringLiteral("error");
-        it.statusText = tr("آدرس جلسه معتبر نیست");
+        it.statusText = tr("Invalid session URL");
         notifyRowChanged(idx);
         emit summaryChanged();
         startNextInQueue();
@@ -571,9 +571,9 @@ void RecordingQueueModel::beginItemDownload(int idx, bool runSsoFirst)
     it.status = QStringLiteral("downloading");
     it.progress = 0.0;
     it.statusText = runSsoFirst
-                        ? tr("در حال دریافت نشست خودکار از سس...")
-                        : tr("در حال اتصال در مرورگر...");
-    m_summaryText = tr("در حال دانلود %1 از %2: %3")
+                        ? tr("Acquiring automatic SESS session...")
+                        : tr("Connecting in browser...");
+    m_summaryText = tr("Downloading %1 of %2: %3")
                         .arg(m_completedInBatch + 1)
                         .arg(m_totalInBatch)
                         .arg(it.title);
@@ -613,7 +613,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
 
     it.status = QStringLiteral("downloading");
     it.progress = 0.0;
-    it.statusText = tr("شروع دانلود...");
+    it.statusText = tr("Starting download...");
     notifyRowChanged(idx);
     emit summaryChanged();
 
@@ -628,7 +628,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
         auto &item = m_items[idx];
         if (tot > 0) {
             item.progress = std::clamp(static_cast<double>(rec) / static_cast<double>(tot), 0.0, 1.0);
-            item.statusText = tr("%1 از %2")
+            item.statusText = tr("%1 of %2")
                                   .arg(LibreConnect::FormatUtils::formatBytes(rec),
                                        LibreConnect::FormatUtils::formatBytes(tot));
         } else {
@@ -683,7 +683,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
                 const QFileInfo existingFi(item.filePath);
                 item.existsOnDisk = existingFi.exists() && existingFi.size() > LibreConnect::FormatUtils::kMinValidZipBytes;
                 handleItemDownloadFailure(idx,
-                                          looksText ? QString() : tr("فایل دریافت‌شده یک آرشیو ZIP معتبر نیست"),
+                                          looksText ? QString() : tr("The downloaded file is not a valid ZIP archive"),
                                           looksText,
                                           dlPtr->url().toString(),
                                           snippet);
@@ -696,7 +696,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
                     QFile::remove(downloadedPath);
                     item.status = QStringLiteral("error");
                     item.progress = 0.0;
-                    item.statusText = tr("جایگزینی فایل قبلی ناموفق بود");
+                    item.statusText = tr("Failed to replace existing file");
                     notifyRowChanged(idx);
                     emit summaryChanged();
                     startNextInQueue();
@@ -706,7 +706,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
                     QFile::remove(downloadedPath);
                     item.status = QStringLiteral("error");
                     item.progress = 0.0;
-                    item.statusText = tr("ذخیرهٔ فایل نهایی ناموفق بود");
+                    item.statusText = tr("Failed to save final file");
                     notifyRowChanged(idx);
                     emit summaryChanged();
                     startNextInQueue();
@@ -719,7 +719,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
             item.selected = false;
             item.status = QStringLiteral("done");
             item.progress = 1.0;
-            item.statusText = tr("دانلود شد (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
+            item.statusText = tr("Downloaded (%1)").arg(LibreConnect::FormatUtils::formatBytes(fi.size()));
             ++m_completedInBatch;
             notifyRowChanged(idx);
             emit summaryChanged();
@@ -737,7 +737,7 @@ bool RecordingQueueModel::tryHandleWebDownload(QObject *downloadObj)
             auto &item = m_items[idx];
             item.status = QStringLiteral("error");
             item.progress = 0.0;
-            item.statusText = tr("دانلود توسط مرورگر متوقف شد");
+            item.statusText = tr("Download interrupted by browser");
             notifyRowChanged(idx);
             emit summaryChanged();
 
@@ -891,20 +891,20 @@ void RecordingQueueModel::handleItemDownloadFailure(int idx,
     item.progress = 0.0;
 
     if (isNotFound) {
-        item.statusText = tr("فایل ZIP روی سرور پیدا نشد (۴۰۴) — سرور /output/%1.zip را ارائه نمی‌دهد").arg(item.slug);
+        item.statusText = tr("ZIP not found on server (404): /output/%1.zip is unavailable").arg(item.slug);
     } else if (isForbidden) {
-        item.statusText = tr("دسترسی به فایل ضبط‌شده مجاز نیست (۴۰۳) — مجوز یا نشست را بررسی کنید");
+        item.statusText = tr("Access to recording denied (403): check permissions or session");
     } else if (isLogin) {
-        item.statusText = tr("نشست منقضی شده یا نیاز به ورود مجدد در «نمای وب» است");
+        item.statusText = tr("Session expired or sign-in required in Web View");
     } else if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(cleanFinalUrl)
                || (htmlReturned && !cleanReason.isEmpty())) {
-        item.statusText = tr("صفحهٔ غیرپشتیبانی‌شده به‌جای ZIP: %1").arg(cleanReason.left(48));
+        item.statusText = tr("Unsupported page instead of ZIP: %1").arg(cleanReason.left(48));
     } else if (htmlReturned) {
-        item.statusText = tr("سرور به‌جای فایل ZIP صفحهٔ وب برگرداند (احتمالاً پشتیبانی نمی‌شود)");
+        item.statusText = tr("Server returned a web page instead of a ZIP file (likely unsupported)");
     } else if (!cleanReason.isEmpty()) {
         item.statusText = cleanReason.left(80);
     } else {
-        item.statusText = tr("فایل ZIP برای این جلسه در دسترس نبود");
+        item.statusText = tr("ZIP file was not available for this session");
     }
 
     notifyRowChanged(idx);

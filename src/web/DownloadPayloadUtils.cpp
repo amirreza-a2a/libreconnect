@@ -429,20 +429,20 @@ FailureInfo classifyZipFailure(int httpStatus,
     if (isExplicit404 || isSoft404) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "فایل ZIP این جلسه روی سرور پیدا نشد (کد ۴۰۴) — سرور مسیر /output/%1.zip را ارائه نمی‌دهد یا دانشگاه از فرمت/مسیر دیگری برای ضبط استفاده می‌کند.")
+            "This session's ZIP file was not found on the server (404). The server does not provide /output/%1.zip, or the university uses a different recording path/format.")
             .arg(slug.isEmpty() ? QStringLiteral("<slug>") : slug);
     } else if (isForbidden) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "دسترسی به فایل ZIP این جلسه مجاز نیست (کد ۴۰۳) — مطمئن شوید با حسابی وارد شده‌اید که مجوز دانلود این کلاس را دارد.");
+            "Access to this session's ZIP file is denied (403). Make sure you are signed in with an account permitted to download this class.");
         out.needsLogin = true;
     } else if (isAuthRequired) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "نشست کاربری منقضی شده یا سرور صفحهٔ ورود برگرداند (%1) — لطفاً در تب «کلاس آنلاین» دوباره وارد سامانهٔ دانشگاه شوید.")
+            "Your session expired or the server returned a login page (%1). Sign in again in the Live Class tab.")
             .arg(httpStatus > 0
-                     ? QCoreApplication::translate("WebSessionManager", "کد %1").arg(httpStatus)
-                     : QCoreApplication::translate("WebSessionManager", "نیازمند ورود"));
+                     ? QCoreApplication::translate("WebSessionManager", "code %1").arg(httpStatus)
+                     : QCoreApplication::translate("WebSessionManager", "sign-in required"));
         out.needsLogin = true;
     } else if (FormatUtils::isLikelyLmsWrapperUrl(finalUrl)
                || ((httpStatus == 200 || httpStatus == 0)
@@ -452,19 +452,19 @@ FailureInfo classifyZipFailure(int httpStatus,
                        || !rawSnippet.isEmpty()))) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "پاسخ سرور یک آرشیو ZIP ادوبی کانکت نبود (صفحهٔ وب غیرپشتیبانی‌شده یا سرور غیرادوبی‌کانکت).");
+            "The server response was not an Adobe Connect ZIP archive (unsupported web page or non-Adobe Connect server).");
     } else if (netErr != QNetworkReply::NoError || httpStatus >= 400) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "خطا در دانلود جلسه (%1).")
+            "Error downloading session (%1).")
             .arg(httpStatus > 0
-                     ? QCoreApplication::translate("WebSessionManager", "کد %1").arg(httpStatus)
+                     ? QCoreApplication::translate("WebSessionManager", "code %1").arg(httpStatus)
                      : errStr);
     } else {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "سرور فایل ZIP معتبری برنگرداند (نوع: %1).")
-            .arg(contentType.isEmpty() ? QStringLiteral("نامشخص") : contentType);
+            "The server did not return a valid ZIP file (type: %1).")
+            .arg(contentType.isEmpty() ? QCoreApplication::translate("WebSessionManager", "unknown") : contentType);
     }
     return out;
 }
@@ -492,31 +492,31 @@ FailureInfo classifyPdfFailure(int httpStatus,
     if (isZipWithoutPdf) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "فایل ZIP دریافت‌شده از سرور فاقد فایل PDF معتبر بود.");
+            "The downloaded ZIP file did not contain a valid PDF.");
     } else if (isExplicitNotFound || isSoftNotFound) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "فایل PDF در این سرور پیدا نشد (کد ۴۰۴) — اگر این کلاس روی سرور دیگری (مثلاً vc1 به‌جای vc2) برگزار شده، آدرس سرور بالا را تغییر دهید.");
+            "The PDF file was not found on this server (404). If the class was held on another server (e.g., vc1 instead of vc2), change the server URL above.");
     } else if (isForbidden) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "دسترسی به فایل PDF روی این سرور مجاز نیست (کد ۴۰۳) — مطمئن شوید با حسابی وارد شده‌اید که به این کلاس دسترسی دارد.");
+            "Access to the PDF file on this server is denied (403). Make sure you are signed in with an account that has access to this class.");
         out.needsLogin = true;
     } else if (isLoginLike) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "سرور به‌جای فایل PDF صفحهٔ ورود برگرداند. ابتدا در تب «کلاس آنلاین» وارد سامانهٔ دانشگاه شوید و دوباره امتحان کنید.");
+            "The server returned a login page instead of the PDF. Sign in from the Live Class tab first and try again.");
         out.needsLogin = true;
     } else if (netErr != QNetworkReply::NoError || httpStatus >= 400) {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "خطا در دریافت فایل از سرور (کد %1).")
+            "Error retrieving file from server (code %1).")
             .arg(httpStatus > 0 ? QString::number(httpStatus) : errStr);
     } else {
         out.message = QCoreApplication::translate(
             "WebSessionManager",
-            "پاسخ سرور فایل PDF معتبر نبود (نوع: %1، حجم: %2 بایت).")
-            .arg(contentType.isEmpty() ? QStringLiteral("نامشخص") : contentType)
+            "The server response was not a valid PDF file (type: %1, size: %2 bytes).")
+            .arg(contentType.isEmpty() ? QCoreApplication::translate("WebSessionManager", "unknown") : contentType)
             .arg(rawData.size());
     }
     return out;
@@ -558,16 +558,16 @@ ProgressUpdate formatDownloadProgress(qint64 receivedBytes,
     if (totalBytes > 0) {
         out.progress = std::clamp(static_cast<double>(receivedBytes) / static_cast<double>(totalBytes), 0.0, 1.0);
         out.statusText = (verb == ProgressVerb::Download
-                              ? QCoreApplication::translate("WebSessionManager", "در حال دانلود %1 (%2 از %3)")
-                              : QCoreApplication::translate("WebSessionManager", "در حال دریافت %1 (%2 از %3)"))
+                              ? QCoreApplication::translate("WebSessionManager", "Downloading %1 (%2 of %3)")
+                              : QCoreApplication::translate("WebSessionManager", "Receiving %1 (%2 of %3)"))
                              .arg(fileName,
                                   FormatUtils::formatBytes(receivedBytes),
                                   FormatUtils::formatBytes(totalBytes));
     } else {
         out.progress = -1.0;
         out.statusText = (verb == ProgressVerb::Download
-                              ? QCoreApplication::translate("WebSessionManager", "در حال دانلود %1 (%2)")
-                              : QCoreApplication::translate("WebSessionManager", "در حال دریافت %1 (%2)"))
+                              ? QCoreApplication::translate("WebSessionManager", "Downloading %1 (%2)")
+                              : QCoreApplication::translate("WebSessionManager", "Receiving %1 (%2)"))
                              .arg(fileName, FormatUtils::formatBytes(receivedBytes));
     }
     return out;

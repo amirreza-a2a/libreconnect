@@ -810,8 +810,8 @@ void LiveTests::testPdfZipExtractionAnd404Classification()
     session.downloadPdfFromServer(url404, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 7);
 
     QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
-    QVERIFY(session.lastError().contains(QStringLiteral("۴۰۴")) || session.lastError().contains(QStringLiteral("404")));
-    QVERIFY(!session.lastError().contains(QStringLiteral("صفحهٔ ورود")));
+    QVERIFY(session.lastError().contains(QStringLiteral("404")));
+    QVERIFY(!session.lastError().contains(QStringLiteral("login page"), Qt::CaseInsensitive));
 
     // 3) Loopback server returning ZIP-wrapped PDF -> extracts and emits pdfDownloadCompleted
     QTcpServer srvZip;
@@ -867,7 +867,7 @@ void LiveTests::testPdfZipExtractionAnd404Classification()
     session.downloadPdfFromServer(urlLogin, QStringLiteral("/_a7/p1/source/Elec1.1.pdf"), QStringLiteral("Elec1.1.pdf"), 9);
     QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
     QCOMPARE(loginSpy.count(), 1);
-    QVERIFY(session.lastError().contains(QStringLiteral("صفحهٔ ورود")));
+    QVERIFY(session.lastError().contains(QStringLiteral("login page"), Qt::CaseInsensitive));
 
     // 5) With WebEngine PDF bridge ready, auth-gated HTTP response delegates to webEnginePdfRequested
     WebSessionManager bridgedSession;
@@ -2165,13 +2165,13 @@ void LiveTests::testWebViewBootstrapFallbackAndHtmlConnect()
                                              QStringLiteral("https://vc2.example.edu/system/login"),
                                              QStringLiteral("https://vc2.example.edu/r123/")));
     QVERIFY(!client.connecting());
-    QCOMPARE(client.statusText(), QStringLiteral("دریافت اطلاعات ورود ناموفق بود"));
+    QCOMPARE(client.statusText(), QStringLiteral("Failed to retrieve entry credentials"));
     QVERIFY(!client.lastError().isEmpty());
     QCOMPARE(webFetchSpy.count(), 0);
 
     QVERIFY(!client.connectWithBootstrapHtml(QString(), QString(), QStringLiteral("https://vc2.example.edu/r123/")));
     QVERIFY(!client.connecting());
-    QCOMPARE(client.statusText(), QStringLiteral("دریافت اطلاعات ورود ناموفق بود"));
+    QCOMPARE(client.statusText(), QStringLiteral("Failed to retrieve entry credentials"));
     QCOMPARE(webFetchSpy.count(), 0);
 
     // 3) connectWithBootstrapHtml: valid HTML bootstrap succeeds and starts WebSocket handshake
@@ -2704,7 +2704,7 @@ void LiveTests::testLiveRoomClientWrapper404AndCasBootstrap()
     QSignalSpy stateSpy(&notFoundClient, &LiveRoomClient::stateChanged);
     notFoundClient.connectToRoom(QStringLiteral("http://127.0.0.1:%1/r999/").arg(srv.serverPort()), &session);
     QTRY_VERIFY_WITH_TIMEOUT(!notFoundClient.connecting() && !notFoundClient.lastError().isEmpty(), 4000);
-    QVERIFY(notFoundClient.lastError().contains(QStringLiteral("۴۰۴")));
+    QVERIFY(notFoundClient.lastError().contains(QStringLiteral("404")));
 
     const auto casLoginInfo = LibreConnect::LiveRoomBootstrap::parseHtmlBootstrap(
         QStringLiteral("<html><head><title>CAS Login</title></head><body><input type=\"password\" name=\"pw\"></body></html>"),

@@ -11,9 +11,9 @@ Rectangle {
 
     function roleLabel(role) {
         const r = String(role || "").toLowerCase()
-        if (r === "host" || r === "owner") return qsTr("میزبان")
-        if (r === "presenter") return qsTr("ارائه‌دهنده")
-        return qsTr("شرکت‌کننده")
+        if (r === "host" || r === "owner") return qsTr("Host")
+        if (r === "presenter") return qsTr("Presenter")
+        return qsTr("Participant")
     }
 
     Layout.preferredWidth: 310
@@ -45,7 +45,7 @@ Rectangle {
                 Layout.fillWidth: true
                 compact: true
                 primary: root.sidebarTab === 0
-                text: qsTr("گفتگو (%1)").arg(root.liveClient.liveChatMessages.length)
+                text: qsTr("Chat (%1)").arg(root.liveClient.liveChatMessages.length)
                 onClicked: root.sidebarTab = 0
             }
 
@@ -53,7 +53,7 @@ Rectangle {
                 Layout.fillWidth: true
                 compact: true
                 primary: root.sidebarTab === 1
-                text: qsTr("حاضران (%1)").arg(root.liveClient.attendees.length)
+                text: qsTr("Attendees (%1)").arg(root.liveClient.attendees.length)
                 onClicked: root.sidebarTab = 1
             }
         }
@@ -127,7 +127,7 @@ Rectangle {
                     visible: root.liveClient.liveChatMessages.length === 0
                     color: "#64748b"
                     font.pixelSize: 12
-                    text: qsTr("هنوز پیامی دریافت نشده است.")
+                    text: qsTr("No messages yet.")
                 }
             }
 
@@ -165,7 +165,7 @@ Rectangle {
                         Text {
                             anchors.fill: parent
                             verticalAlignment: Text.AlignVCenter
-                            text: root.liveClient.connected ? qsTr("پیام خود را بنویسید...") : qsTr("ابتدا متصل شوید")
+                            text: root.liveClient.connected ? qsTr("Type a message...") : qsTr("Connect first")
                             color: "#64748b"
                             font.pixelSize: 11
                             visible: !chatInput.text && !chatInput.activeFocus
@@ -177,7 +177,7 @@ Rectangle {
                     compact: true
                     primary: true
                     enabled: root.liveClient.connected && chatInput.text.trim() !== ""
-                    text: qsTr("ارسال")
+                    text: qsTr("Send")
                     onClicked: {
                         root.liveClient.sendChatMessage(chatInput.text)
                         chatInput.text = ""
@@ -241,7 +241,7 @@ Rectangle {
                 visible: root.liveClient.attendees.length === 0
                 color: "#64748b"
                 font.pixelSize: 12
-                text: qsTr("لیست حاضران خالی است.")
+                text: qsTr("Attendee list is empty.")
             }
         }
     }

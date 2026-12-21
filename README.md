@@ -6,8 +6,10 @@
 
 <p align="center">
 <strong>Cross-platform native desktop client, instant offline ZIP recording player, AI noise-cancelling studio exporter, live session recorder, and batch downloader for Adobe Connect.</strong>
-<br />
-کلاینت دسکتاپ بومی، پخش‌کنندهٔ فوری جلسات ضبط‌شده، ضبط زندهٔ کلاس، حذف نویز هوش مصنوعی، دانلودر دسته‌جمعی و خروجی‌گیر ویدیو برای کلاس‌های ادوبی کانکت
+</p>
+
+<p align="center">
+<strong>English</strong> | <a href="README.fa.md">فارسی</a>
 </p>
 
 <p align="center">
@@ -28,13 +30,15 @@
 
 * **AI Studio Audio & Real-Time Noise Cancellation:** Built-in **Studio** (**DeepFilterNet3** LADSPA + EQ + `-16 LUFS` loudness leveling) and **Clear** (**RNNoise** + dynamic normalization) modes for crystal-clear voice playback in real time and in exported videos.
 
-* **Course Library & Filesystem Manager:** Organize recordings by course folders with instant search, sorting (`Newest`, `Name`, `Unwatched`), Jalali dates, watched badges, rename/move/trash actions, bookmarks, auto-resume, playback speed (`0.5x`–`3x`), and clickable Persian RTL chat (`ftchat*.xml`).
+* **Course Library & Filesystem Manager:** Organize recordings by course folders with instant search, sorting (`Newest`, `Name`, `Unwatched`), Jalali/Gregorian dates, watched badges, rename/move/trash actions, bookmarks, auto-resume, playback speed (`0.5x`–`3x`), and clickable Persian RTL chat (`ftchat*.xml`).
 
 * **Synchronized Whiteboard, Native PDFium & Auto-PDF Recovery:** Renders vector strokes, shapes, laser pointer, and multi-PDF zoom/scroll sync via native **Qt PDFium** (with async `pdftoppm` fallback). Missing instructor PDFs are automatically fetched from your university's Adobe Connect server using your persistent session.
 
 * **Live Classes, Zero-Reencode Live Recording & Batch Downloader:** Join live sessions via built-in **QtWebEngine** or **Native Live Mode (Beta)** over WebSocket/FLV, sign in once via university SSO, open `connectpro://` deep-links directly from your browser, **record live classes losslessly** straight into offline-ready `.zip` archives (with auto-record & automatic course folder routing), and archive full courses with the **Smart Single & Batch Downloader**.
 
 * **Shareable Video & Audio Exporter:** Export any recording to **Telegram-ready MP4 (720p)**, **Full HD MP4 (1080p)**, or **Audio-only M4A**, with optional **DeepFilterNet3 Studio** audio processing and toggleable UTF-8 Persian chat subtitles (`mov_text`).
+
+* **Bilingual Interface (English & Persian):** First-run language picker and instant live switching between **English (LTR)** and **Persian (RTL)** with automatic layout mirroring and Jalali/Gregorian library dates.
 
 ## Screenshots
 
@@ -87,7 +91,7 @@ Grab the latest prebuilt package for your platform from the [**Releases**](https
 
 ```
 sudo apt install build-essential cmake ninja-build pkg-config \
-  qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
+  qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
   libmpv-dev ffmpeg poppler-utils
 
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -107,7 +111,7 @@ You can also open a `.zip` recording or a `connectpro://` link directly from the
 
 ```
 sudo dnf install cmake ninja-build pkgconf-pkg-config gcc-c++ \
-  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtwebengine-devel \
+  qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qttools-devel qt6-linguist qt6-qtwebengine-devel \
   qt6-qtwebsockets-devel mpv-libs-devel mesa-libGL-devel ffmpeg poppler-utils
 
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -119,7 +123,7 @@ cmake --build build -j"$(nproc)"
 
 ```
 sudo pacman -S --needed base-devel cmake ninja pkgconf \
-  qt6-base qt6-declarative qt6-webengine qt6-websockets mpv ffmpeg
+  qt6-base qt6-declarative qt6-tools qt6-webengine qt6-websockets mpv ffmpeg
 
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
@@ -142,7 +146,7 @@ cmake --build build -j"$(nproc)"
 ## Documentation
 
 * [**Architecture**](docs/ARCHITECTURE.md): module map, Mermaid dataflows, and core engineering invariants.
-* [**Troubleshooting (Persian)**](docs/TROUBLESHOOTING.md): fixes for subtitles, university login/VPN, missing PDFs, Linux Wayland/Qt, FFmpeg, and redacted debug logs.
+* [**Troubleshooting**](docs/TROUBLESHOOTING.md) ([فارسی](docs/TROUBLESHOOTING.fa.md)): fixes for subtitles, university login/VPN, missing PDFs, Linux Wayland/Qt, FFmpeg, and redacted debug logs.
 * [**Contributing**](CONTRIBUTING.md): build prerequisites (Ubuntu, Arch, Fedora, Windows), verification gates, and PR checklist.
 * [**Changelog**](CHANGELOG.md): release history and unreleased changes.
 

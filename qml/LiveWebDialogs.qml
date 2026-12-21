@@ -115,7 +115,7 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("درخواست دسترسی %1").arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
+                text: qsTr("%1 access requested").arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
                 color: "#f1f5f9"
                 font.pixelSize: 14
                 font.bold: true
@@ -124,7 +124,7 @@ Item {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("سایت «%1» درخواست دسترسی به %2 دارد. آیا اجازه می‌دهید؟")
+                text: qsTr("\"%1\" is requesting access to %2. Allow?")
                       .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.host : "")
                       .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
                 color: "#cbd5e1"
@@ -140,7 +140,7 @@ Item {
 
                 AppButton {
                     compact: true
-                    text: qsTr("رد")
+                    text: qsTr("Deny")
                     onClicked: {
                         root.resolvePendingMediaPermission(false)
                         mediaPermissionDialog.close()
@@ -150,7 +150,7 @@ Item {
                 AppButton {
                     compact: true
                     primary: true
-                    text: qsTr("اجازه")
+                    text: qsTr("Allow")
                     onClicked: {
                         root.resolvePendingMediaPermission(true)
                         mediaPermissionDialog.close()
@@ -189,7 +189,7 @@ Item {
                 Layout.fillWidth: true
                 text: (root.pendingJsDialogRequest && String(root.pendingJsDialogRequest.title || "") !== "")
                       ? String(root.pendingJsDialogRequest.title)
-                      : qsTr("پیام صفحهٔ کلاس")
+                      : qsTr("Class page message")
                 color: "#f1f5f9"
                 font.pixelSize: 14
                 font.bold: true
@@ -240,7 +240,7 @@ Item {
                 AppButton {
                     compact: true
                     visible: Boolean(root.pendingJsDialogRequest) && !root.pendingJsIsAlert
-                    text: qsTr("انصراف")
+                    text: qsTr("Cancel")
                     onClicked: {
                         root.resolvePendingJsDialog(false)
                         jsDialog.close()
@@ -250,7 +250,7 @@ Item {
                 AppButton {
                     compact: true
                     primary: true
-                    text: qsTr("تأیید")
+                    text: qsTr("OK")
                     onClicked: {
                         root.resolvePendingJsDialog(true)
                         jsDialog.close()
@@ -268,7 +268,7 @@ Item {
 
     QtDialogs.FileDialog {
         id: webFileDialog
-        title: qsTr("انتخاب فایل")
+        title: qsTr("Select File")
         onAccepted: {
             const req = root.pendingFileDialogRequest
             root.pendingFileDialogRequest = null

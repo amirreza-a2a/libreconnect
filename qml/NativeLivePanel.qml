@@ -40,16 +40,16 @@ Rectangle {
     }
 
     function streamKindLabel(kind) {
-        if (kind === "screenshare") return qsTr("اشتراک صفحه")
-        if (kind === "cameraVoip") return qsTr("صدا و ویدیو")
-        if (kind === "audio") return qsTr("صدا (VoIP)")
-        return qsTr("ویدیو")
+        if (kind === "screenshare") return qsTr("Screen Share")
+        if (kind === "cameraVoip") return qsTr("Audio & Video")
+        if (kind === "audio") return qsTr("Audio (VoIP)")
+        return qsTr("Video")
     }
 
     function connectCurrentRoom() {
         const url = String(root.currentRoomUrl || "").trim()
         if (url === "") {
-            root.toastRequested(qsTr("ابتدا آدرس اتاق کلاس را در نوار آدرس وارد کنید یا در نمای وب وارد کلاس شوید."), true)
+            root.toastRequested(qsTr("Enter a class room URL in the address bar or join a class in Web View first."), true)
             return
         }
         root.connectRequested()
@@ -150,10 +150,10 @@ Rectangle {
 
                     Repeater {
                         model: [
-                            { title: qsTr("سرور فعال"), value: roomClient.serverHost !== "" ? roomClient.serverHost : "—" },
-                            { title: qsTr("حاضران"), value: String(roomClient.attendees.length) },
-                            { title: qsTr("بسته‌های باینری"), value: String(roomClient.binaryPacketsCount) },
-                            { title: qsTr("ترافیک دریافتی"), value: root.formatBytes(roomClient.binaryBytesCount) }
+                            { title: qsTr("Active Server"), value: roomClient.serverHost !== "" ? roomClient.serverHost : "—" },
+                            { title: qsTr("Attendees"), value: String(roomClient.attendees.length) },
+                            { title: qsTr("Binary Packets"), value: String(roomClient.binaryPacketsCount) },
+                            { title: qsTr("Received Data"), value: root.formatBytes(roomClient.binaryBytesCount) }
                         ]
 
                         delegate: Rectangle {
@@ -258,10 +258,10 @@ Rectangle {
                                     font.pixelSize: 13
                                     font.bold: true
                                     text: roomClient.liveAudioUrls.length > 0
-                                          ? qsTr("صدای زندهٔ کلاس در حال پخش است (%1 جریان)").arg(roomClient.liveAudioUrls.length)
+                                          ? qsTr("Playing live class audio (%1 streams)").arg(roomClient.liveAudioUrls.length)
                                           : (roomClient.connected
-                                             ? qsTr("اتصال زنده برقرار است — در انتظار اشتراک صفحه یا صدا")
-                                             : qsTr("آمادهٔ اتصال نیتیو به کلاس"))
+                                             ? qsTr("Connected — waiting for screen share or audio")
+                                             : qsTr("Ready for native connection"))
                                 }
 
                                 Label {
@@ -273,8 +273,8 @@ Rectangle {
                                     text: roomClient.unsupportedVideoNotice !== ""
                                           ? roomClient.unsupportedVideoNotice
                                           : (roomClient.connected
-                                             ? qsTr("به‌محض شروع اشتراک صفحه توسط استاد، تصویر به‌صورت خودکار با تأخیر کم در همین بخش پخش می‌شود.")
-                                             : qsTr("ابتدا در «نمای وب» وارد کلاس شوید و سپس روی «اتصال زنده به کلاس» کلیک کنید."))
+                                             ? qsTr("As soon as the instructor starts screen sharing, it will play here with low latency.")
+                                             : qsTr("Join the class in Web View first, then click \"Connect to Live Class\"."))
                                 }
                             }
 
@@ -348,8 +348,8 @@ Rectangle {
                                                 font.pixelSize: 11
                                                 font.bold: true
                                                 text: root.activeWebcamSpeaker !== ""
-                                                      ? qsTr("ویدیوی استاد • %1").arg(root.activeWebcamSpeaker)
-                                                      : qsTr("ویدیوی استاد")
+                                                      ? qsTr("Instructor Video • %1").arg(root.activeWebcamSpeaker)
+                                                      : qsTr("Instructor Video")
                                             }
 
                                             AppButton {
@@ -358,8 +358,8 @@ Rectangle {
                                                 text: root.webcamPipMode ? "◧" : "❐"
                                                 ToolTip.visible: hovered
                                                 ToolTip.text: root.webcamPipMode
-                                                              ? qsTr("چسباندن به کنار صفحه")
-                                                              : qsTr("نمایش پنجرهٔ شناور (PiP)")
+                                                              ? qsTr("Dock to side")
+                                                              : qsTr("Float window (PiP)")
                                                 onClicked: root.webcamPipMode = !root.webcamPipMode
                                             }
 
@@ -368,8 +368,8 @@ Rectangle {
                                                 text: root.webcamCollapsed ? "▾" : "▴"
                                                 ToolTip.visible: hovered
                                                 ToolTip.text: root.webcamCollapsed
-                                                              ? qsTr("باز کردن ویدیوی استاد")
-                                                              : qsTr("بستن موقت ویدیوی استاد")
+                                                              ? qsTr("Open instructor video")
+                                                              : qsTr("Minimize instructor video")
                                                 onClicked: root.webcamCollapsed = !root.webcamCollapsed
                                             }
                                         }
@@ -454,7 +454,7 @@ Rectangle {
                                             compact: true
                                             text: liveMpv.muted ? "🔇" : "🔊"
                                             ToolTip.visible: hovered
-                                            ToolTip.text: liveMpv.muted ? qsTr("وصل صدا") : qsTr("قطع صدا")
+                                            ToolTip.text: liveMpv.muted ? qsTr("Unmute") : qsTr("Mute")
                                             onClicked: liveMpv.toggleMute()
                                         }
 
@@ -472,7 +472,7 @@ Rectangle {
 
                                         Label {
                                             Layout.preferredWidth: 42
-                                            text: liveMpv.muted ? qsTr("بی‌صدا") : (Math.round(liveMpv.volume) + "%")
+                                            text: liveMpv.muted ? qsTr("Muted") : (Math.round(liveMpv.volume) + "%")
                                             color: liveMpv.volume > 100 ? "#f59e0b" : "#94a3b8"
                                             font.pixelSize: 11
                                         }
@@ -482,10 +482,10 @@ Rectangle {
                                         compact: true
                                         primary: liveMpv.voiceEnhanceMode > 0
                                         text: liveMpv.voiceEnhanceMode === 0
-                                              ? qsTr("🎙 تقویت صدا")
-                                              : (liveMpv.voiceEnhanceMode === 1 ? qsTr("🎙 شفاف") : qsTr("🎙 استودیو"))
+                                              ? qsTr("🎙 Voice Boost")
+                                              : (liveMpv.voiceEnhanceMode === 1 ? qsTr("🎙 Clear") : qsTr("🎙 Studio"))
                                         ToolTip.visible: hovered
-                                        ToolTip.text: qsTr("چرخهٔ بهبود صدای زنده: خاموش ← شفاف ← استودیو")
+                                        ToolTip.text: qsTr("Cycle live voice enhancement: Off → Clear → Studio")
                                         onClicked: liveMpv.cycleVoiceEnhanceMode()
                                     }
 
@@ -501,22 +501,22 @@ Rectangle {
                                         compact: true
                                         primary: roomClient.publishingAudio
                                         visible: roomClient.connected && roomClient.canPublishAudio
-                                        text: roomClient.publishingAudio ? qsTr("🎙 قطع میکروفون") : qsTr("🎙 میکروفون")
+                                        text: roomClient.publishingAudio ? qsTr("🎙 Stop Mic") : qsTr("🎙 Mic")
                                         ToolTip.visible: hovered
                                         ToolTip.text: roomClient.publishingAudio
-                                                      ? qsTr("توقف ارسال صدای میکروفون")
-                                                      : qsTr("شروع ارسال صدای میکروفون به کلاس")
+                                                      ? qsTr("Stop sending microphone audio")
+                                                      : qsTr("Start sending microphone audio to class")
                                         onClicked: roomClient.togglePublishAudio()
                                     }
 
                                     AppButton {
                                         compact: true
                                         visible: roomClient.connected && roomClient.publishingAudio
-                                        text: roomClient.micMuted ? qsTr("🔇 بی‌صدا") : qsTr("🎤 فعال")
+                                        text: roomClient.micMuted ? qsTr("🔇 Muted") : qsTr("🎤 Live")
                                         ToolTip.visible: hovered
                                         ToolTip.text: roomClient.micMuted
-                                                      ? qsTr("وصل مجدد میکروفون")
-                                                      : qsTr("بی‌صدا کردن موقت میکروفون")
+                                                      ? qsTr("Unmute microphone")
+                                                      : qsTr("Temporarily mute microphone")
                                         onClicked: roomClient.toggleMicMute()
                                     }
 
@@ -524,11 +524,11 @@ Rectangle {
                                         compact: true
                                         primary: roomClient.publishingVideo
                                         visible: roomClient.connected && roomClient.canPublishVideo
-                                        text: roomClient.publishingVideo ? qsTr("📷 قطع وب‌کم") : qsTr("📷 وب‌کم")
+                                        text: roomClient.publishingVideo ? qsTr("📷 Stop Cam") : qsTr("📷 Webcam")
                                         ToolTip.visible: hovered
                                         ToolTip.text: roomClient.publishingVideo
-                                                      ? qsTr("توقف ارسال تصویر وب‌کم")
-                                                      : qsTr("شروع ارسال تصویر وب‌کم به کلاس")
+                                                      ? qsTr("Stop sending webcam video")
+                                                      : qsTr("Start sending webcam video to class")
                                         onClicked: roomClient.togglePublishVideo()
                                     }
 
@@ -540,7 +540,7 @@ Rectangle {
                                         color: "#64748b"
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
-                                        text: qsTr("در انتظار مجوز میکروفون/وب‌کم از استاد")
+                                        text: qsTr("Waiting for host mic/webcam permission")
                                     }
 
                                     AppButton {
@@ -548,7 +548,7 @@ Rectangle {
                                         visible: roomClient.connected && (roomClient.canPublishAudio || roomClient.canPublishVideo)
                                         text: "⚙"
                                         ToolTip.visible: hovered
-                                        ToolTip.text: qsTr("انتخاب میکروفون و وب‌کم")
+                                        ToolTip.text: qsTr("Select microphone and webcam")
                                         onClicked: {
                                             roomClient.refreshMediaDevices()
                                             if (deviceSettingsPopup.opened) {
@@ -572,7 +572,7 @@ Rectangle {
                                     Label {
                                         id: mediaBadgeLbl
                                         anchors.centerIn: parent
-                                        text: qsTr("صدا: %1  •  ویدیو: %2")
+                                        text: qsTr("Audio: %1  •  Video: %2")
                                               .arg(roomClient.liveAudioUrls.length)
                                               .arg(root.activeVideoCount)
                                         color: (roomClient.liveAudioUrls.length > 0 || root.activeVideoCount > 0) ? "#4ade80" : "#94a3b8"
@@ -601,7 +601,7 @@ Rectangle {
                         spacing: 6
 
                         Label {
-                            text: qsTr("جریان‌های زندهٔ شناسایی‌شده (wss://:1443)")
+                            text: qsTr("Detected Live Streams (wss://:1443)")
                             color: "#cbd5e1"
                             font.pixelSize: 11
                             font.bold: true
@@ -661,7 +661,7 @@ Rectangle {
                                             font.pixelSize: 11
                                         }
                                         Label {
-                                            text: qsTr("%1  •  %2 بسته  •  %3")
+                                            text: qsTr("%1  •  %2 packets  •  %3")
                                                   .arg(streamDelegate.modelData.nsId)
                                                   .arg(streamDelegate.modelData.packets)
                                                   .arg(root.formatBytes(streamDelegate.modelData.bytes))
@@ -677,7 +677,7 @@ Rectangle {
                                 visible: roomClient.activeStreams.length === 0
                                 color: "#64748b"
                                 font.pixelSize: 11
-                                text: qsTr("هنوز جریان رسانه‌ای فعالی ثبت نشده است.")
+                                text: qsTr("No active media streams detected yet.")
                             }
                         }
                     }

@@ -94,7 +94,7 @@ void WebTests::testBatchDownloadPlayButtonAndQueuePaths()
     QVERIFY(!targetPath.isEmpty());
     QCOMPARE(targetPath, QDir::cleanPath(targetPath));
 
-    // Create a valid >1024-byte ZIP artifact on disk so the row transitions to "exists" and shows "پخش"
+    // Create a valid >1024-byte ZIP artifact on disk so the row transitions to "exists" and shows "Play"
     QDir().mkpath(QFileInfo(targetPath).absolutePath());
     {
         QFile zipFile(targetPath);
@@ -112,7 +112,7 @@ void WebTests::testBatchDownloadPlayButtonAndQueuePaths()
     QCOMPARE(library.totalCount(), 1);
     QCOMPARE(library.data(library.index(0), LibraryModel::FilePathRole).toString(), targetPath);
 
-    // Load BatchDownloadDialog inside a Loader matching Main.qml and trigger the real "پخش" button click
+    // Load BatchDownloadDialog inside a Loader matching Main.qml and trigger the real "Play" button click
     QQmlEngine qmlEngine;
     qmlEngine.rootContext()->setContextProperty(QStringLiteral("testQueueModel"), &queue);
 
@@ -176,7 +176,7 @@ void WebTests::testBatchDownloadPlayButtonAndQueuePaths()
         if (!cur) {
             continue;
         }
-        if (cur->property("text").toString() == QStringLiteral("پخش")) {
+        if (cur->property("text").toString() == QStringLiteral("Play")) {
             playBtn = cur;
             break;
         }
@@ -378,26 +378,27 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Missing"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
         QVERIFY(errSpy.count() >= 1);
-        QVERIFY(session.lastError().contains(QStringLiteral("۴۰۴")));
+        QVERIFY(session.lastError().contains(QStringLiteral("404")));
         QVERIFY(session.lastError().contains(QStringLiteral("p1234567")));
     }
 
-    // 3) 403 Forbidden -> actionable 403 Persian error
+    // 3) 403 Forbidden -> actionable 403 error
     mode = ServerMode::Forbidden403;
     {
         session.clearLastError();
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Forbidden"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
-        QVERIFY(session.lastError().contains(QStringLiteral("۴۰۳")));
+        QVERIFY(session.lastError().contains(QStringLiteral("403")));
     }
 
-    // 4) Login page HTML -> actionable session/login Persian error
+    // 4) Login page HTML -> actionable session/login error
     mode = ServerMode::LoginHtml;
     {
         session.clearLastError();
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Login"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
-        QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
+        QVERIFY(session.lastError().contains(QStringLiteral("login"), Qt::CaseInsensitive)
+                || session.lastError().contains(QStringLiteral("session"), Qt::CaseInsensitive));
     }
 
     // 4b) Large >16KB SSO login page with #404040 in CSS -> still classified as login/session-expired, NOT 404
@@ -406,8 +407,9 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
         session.clearLastError();
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Large SSO"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
-        QVERIFY(session.lastError().contains(QStringLiteral("ورود")) || session.lastError().contains(QStringLiteral("نشست")));
-        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
+        QVERIFY(session.lastError().contains(QStringLiteral("login"), Qt::CaseInsensitive)
+                || session.lastError().contains(QStringLiteral("session"), Qt::CaseInsensitive));
+        QVERIFY(!session.lastError().contains(QStringLiteral("404")));
     }
 
     // 5) Unsupported non-Adobe HTML page containing #404040 / 404px -> NOT misclassified as 404
@@ -416,8 +418,9 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
         session.clearLastError();
         session.downloadRecordingZip(baseRecUrl, QStringLiteral("SBU Unsupported"));
         QTRY_VERIFY_WITH_TIMEOUT(!session.downloading() && !session.lastError().isEmpty(), 4000);
-        QVERIFY(session.lastError().contains(QStringLiteral("غیرپشتیبانی")) || session.lastError().contains(QStringLiteral("غیرادوبی")));
-        QVERIFY(!session.lastError().contains(QStringLiteral("۴۰۴")));
+        QVERIFY(session.lastError().contains(QStringLiteral("unsupported"), Qt::CaseInsensitive)
+                || session.lastError().contains(QStringLiteral("non-Adobe"), Qt::CaseInsensitive));
+        QVERIFY(!session.lastError().contains(QStringLiteral("404")));
     }
 
     // 6) LMS wrapper URL rejected immediately with clear message
@@ -426,7 +429,7 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
         session.downloadRecordingZip(QStringLiteral("https://lms.sbu.ac.ir/mod/adobeconnect/view.php?id=99"),
                                      QStringLiteral("Moodle Link"));
         QVERIFY(!session.downloading());
-        QVERIFY(session.lastError().contains(QStringLiteral("LMS")) || session.lastError().contains(QStringLiteral("مودل")));
+        QVERIFY(session.lastError().contains(QStringLiteral("LMS")) || session.lastError().contains(QStringLiteral("Moodle")));
     }
 
     // 7) RecordingQueueModel: non-Shiraz portal does NOT trigger Shiraz SESS SSO, uses 404 fallback, and classifies errors
@@ -482,7 +485,7 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
                                                   QStringLiteral("https://vc.sbu.ac.ir/p7654321/output/p7654321.zip"),
                                                   QStringLiteral("Not Found"));
         QCOMPARE(queue.data(queue.index(0), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
-        QVERIFY(queue.data(queue.index(0), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("۴۰۴")));
+        QVERIFY(queue.data(queue.index(0), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("404")));
 
         // Item 1 started automatically: simulate 403 Forbidden -> immediate clear 403 error
         QCOMPARE(requestedDownloads.size(), 3);
@@ -490,7 +493,7 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
                                                   QStringLiteral("https://vc.sbu.ac.ir/p7654322/output/p7654322.zip?download=zip"),
                                                   QStringLiteral("Access Denied"));
         QCOMPARE(queue.data(queue.index(1), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
-        QVERIFY(queue.data(queue.index(1), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("۴۰۳")));
+        QVERIFY(queue.data(queue.index(1), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("403")));
 
         // Item 2 started automatically: simulate login redirect -> immediate clear login error
         QCOMPARE(requestedDownloads.size(), 4);
@@ -498,7 +501,8 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
                                                   QStringLiteral("https://vc.sbu.ac.ir/system/login"),
                                                   QStringLiteral("Login Password"));
         QCOMPARE(queue.data(queue.index(2), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
-        QVERIFY(queue.data(queue.index(2), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
+        QVERIFY(queue.data(queue.index(2), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("sign-in"), Qt::CaseInsensitive)
+                || queue.data(queue.index(2), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("session"), Qt::CaseInsensitive));
 
         // Item 3 started automatically: Persian SSO page with password input marker -> immediate clear login error
         QCOMPARE(requestedDownloads.size(), 5);
@@ -506,7 +510,8 @@ void WebTests::testRecordingZipCookies404FallbackAndErrorClassification()
                                                   QStringLiteral("https://sso.sbu.ac.ir/login"),
                                                   QStringLiteral("نام کاربری رمز عبور [LC_PWD_INPUT]"));
         QCOMPARE(queue.data(queue.index(3), RecordingQueueModel::StatusRole).toString(), QStringLiteral("error"));
-        QVERIFY(queue.data(queue.index(3), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("ورود")));
+        QVERIFY(queue.data(queue.index(3), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("sign-in"), Qt::CaseInsensitive)
+                || queue.data(queue.index(3), RecordingQueueModel::StatusTextRole).toString().contains(QStringLiteral("session"), Qt::CaseInsensitive));
     }
 }
 
@@ -841,10 +846,10 @@ void WebTests::testDownloadPayloadUtilsZipStreamAndForm()
     // Progress formatting
     const auto dlProg = Utils::formatDownloadProgress(150, 100, QStringLiteral("a.zip"), Utils::ProgressVerb::Download);
     QCOMPARE(dlProg.progress, 1.0);
-    QVERIFY(dlProg.statusText.contains(QStringLiteral("دانلود")));
+    QVERIFY(dlProg.statusText.contains(QStringLiteral("Downloading")));
     const auto rxProg = Utils::formatDownloadProgress(50, -1, QStringLiteral("a.pdf"), Utils::ProgressVerb::Receive);
     QCOMPARE(rxProg.progress, -1.0);
-    QVERIFY(rxProg.statusText.contains(QStringLiteral("دریافت")));
+    QVERIFY(rxProg.statusText.contains(QStringLiteral("Receiving")));
 }
 
 QTEST_MAIN(WebTests)

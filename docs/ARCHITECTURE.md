@@ -1,12 +1,12 @@
 # Architecture
 
-LibreConnect is a C++20 and Qt 6 desktop application compiled into a single static library (`libreconnect_lib`), a thin executable (`libreconnect` from [`src/main.cpp`](../src/main.cpp)), and six standalone CTest binaries. All 32 QML files live in the `LibreConnect` QML module (URI `LibreConnect`, version `1.0`) and talk directly to `QML_ELEMENT` C++ types inside `libreconnect_lib`.
+LibreConnect is a C++20 and Qt 6 desktop application compiled into a single static library (`libreconnect_lib`), a thin executable (`libreconnect` from [`src/main.cpp`](../src/main.cpp)), and six standalone CTest binaries. All 33 QML files live in the `LibreConnect` QML module (URI `LibreConnect`, version `1.0`) and talk directly to `QML_ELEMENT` C++ types inside `libreconnect_lib`.
 
 ## High-level architecture
 
 ```mermaid
 flowchart LR
-    subgraph UI["QML UI layer (qml/, 32 files)"]
+    subgraph UI["QML UI layer (qml/, 33 files)"]
         SHELL["Bootstrap & chrome<br/>Main, AppHeader, AppShortcuts"]
         SHARED["Shared controls<br/>AppButton, SpinnerRing, Sliders"]
         PLAYER_UI["Offline player & library<br/>PlayerView, ChatPanel, LibraryPanel, MissingPdfDialog"]
@@ -55,17 +55,18 @@ flowchart LR
 
 ## Subsystem inventory
 
-Inside `src/`, five subdirectories hold 35 header files and 35 implementation files, alongside `src/main.cpp` (an empty `src/platform/` directory also exists as a placeholder).
+Inside `src/`, five subdirectories hold 36 header files and 36 implementation files, alongside `src/main.cpp` (an empty `src/platform/` directory also exists as a placeholder).
 
 ### Entrypoint
 
 - [`src/main.cpp`](../src/main.cpp): Configures `QSGRendererInterface::OpenGL`, initializes `QtWebEngineQuick`, sets `"LibreConnect"` as both organization and application name, sets `LC_NUMERIC` to `"C"`, loads bundled Vazirmatn fonts, parses CLI targets (`.zip` path or `connectpro://` / `https://` / `http://` URL), enforces single-instance handoff via `SingleInstanceGuard`, and loads `LibreConnect/Main`.
 
-### `src/core/` (9 headers, 9 `.cpp`)
+### `src/core/` (10 headers, 10 `.cpp`)
 
 Classes:
 
-- `AppSettings` (`QML_ELEMENT`): `QSettings`-backed preferences with `app/settingsVersion` migration (`kCurrentSettingsVersion = 1`).
+- `AppSettings` (`QML_ELEMENT`): `QSettings`-backed preferences with `app/settingsVersion` migration (`kCurrentSettingsVersion = 1`) and `ui/language` persistence (`"fa"` / `"en"`).
+- `TranslationManager` (`QML_ELEMENT`): Live English/Persian switcher managing `QTranslator` (`:/i18n/libreconnect_fa.qm` compiled from `translations/libreconnect_fa.ts` via `qt_add_lrelease`), `QGuiApplication::setLayoutDirection()`, and `QQmlEngine::retranslate()`.
 - `DeepFilterManager` (`QML_ELEMENT`): On-demand SHA-256-verified downloader and lifecycle manager for DeepFilterNet3 v0.5.6 (`deep-filter` CLI on Linux/Windows x86_64, plus `libdeep_filter_ladspa.so` on Linux x86_64) stored under `QStandardPaths::AppLocalDataLocation`.
 - `DeepLinkParser`: Stateless parser and validator for `connectpro://`, `adobeconnect://`, and HTTP(S) room URLs (`ParsedDeepLink`).
 - `FfmpegLocator` and `ScopedFfmpegProcess` (inside `namespace LibreConnect`): Cross-platform `ffmpeg` discovery, cached device/encoder probing (`pulse`, `alsa`, `v4l2`, `dshow`), and RAII subprocess termination.
@@ -136,7 +137,7 @@ Free-function namespaces:
 - `namespace LibreConnect` ([`FfmpegPlanBuilder.h`](../src/export/FfmpegPlanBuilder.h)): `ExportPreset` (`Telegram`, `Hd`, `Audio`), `ExportPipelineKind`, `parseExportPreset()`, `presetSpec()`, `buildAudioFilterGraph()`, `buildFfmpegPlan()`, and `buildDeepFilterCliArgs()`.
 - `namespace LibreConnect` ([`SrtSubtitleWriter.h`](../src/export/SrtSubtitleWriter.h)): `formatSrtTime()`, `formatChatSrt()`, and `writeChatSrtFile()`.
 
-### QML layer (`qml/`, 32 files)
+### QML layer (`qml/`, 33 files)
 
 Following the Phase 2B modularization, `NativeLivePanel`, `LiveClassView`, and `SettingsDialog` are decomposed into focused components compatible with Qt 6.4+:
 
@@ -146,7 +147,7 @@ Following the Phase 2B modularization, `NativeLivePanel`, `LiveClassView`, and `
 - Course library (2): `LibraryPanel.qml`, `LibraryDialogs.qml`.
 - Web session and batch download (3): `WebProfileHost.qml`, `BatchDownloadDialog.qml`, `DownloadBanner.qml`.
 - Live class, WebView bridge, and Native Live (8): `LiveClassView.qml`, `LiveClassToolbar.qml`, `LiveHiddenBridge.qml`, `LiveWebDialogs.qml`, `NativeLivePanel.qml`, `NativeLiveHeaderBar.qml`, `NativeLiveSidebar.qml`, `NativeLiveDevicePopup.qml`.
-- Settings (6): `SettingsDialog.qml`, `SettingsSectionCard.qml`, `SettingsToggleRow.qml`, `SettingsPlaybackSection.qml`, `SettingsServerSection.qml`, `SettingsPrivacySection.qml`.
+- Settings & i18n (7): `SettingsDialog.qml`, `SettingsSectionCard.qml`, `SettingsToggleRow.qml`, `SettingsPlaybackSection.qml`, `SettingsServerSection.qml`, `SettingsPrivacySection.qml`, `LanguagePickerDialog.qml`.
 - Export (1): `ExportDialog.qml`.
 
 ### Test suites (`tests/`, 6 CTest targets + `TestHelpers.h`)
@@ -284,4 +285,4 @@ In [`src/core/SingleInstanceGuard.cpp`](../src/core/SingleInstanceGuard.cpp), Wi
 - `Qt6::WebSockets` defines `LIBRECONNECT_HAS_WEBSOCKETS=1` for Native Live Mode; omitting it keeps the WebView-only fallback.
 - `OrganizationName` and `ApplicationName` remain `"LibreConnect"` so existing `QSettings`, bookmarks, and `QtWebEngine` SSO profiles survive upgrades. Downloaded models and DeepFilterNet3 binaries live under `QStandardPaths::AppLocalDataLocation` (never Roaming `AppDataLocation`).
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for build/test workflows and [docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md) for the Persian end-user troubleshooting guide.
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for build/test workflows and [docs/TROUBLESHOOTING.md](TROUBLESHOOTING.md) ([فارسی](TROUBLESHOOTING.fa.md)) for the bilingual end-user troubleshooting guide.

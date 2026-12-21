@@ -28,8 +28,8 @@ struct FailureInfo
 
 enum class ProgressVerb
 {
-    Download, // "در حال دانلود ..."
-    Receive   // "در حال دریافت ..."
+    Download, // "Downloading ..."
+    Receive   // "Receiving ..."
 };
 
 struct ProgressUpdate

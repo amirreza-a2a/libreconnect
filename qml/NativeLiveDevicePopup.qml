@@ -116,7 +116,7 @@ Popup {
 
             Label {
                 Layout.fillWidth: true
-                text: qsTr("تنظیمات میکروفون و وب‌کم")
+                text: qsTr("Microphone & Webcam Settings")
                 color: "#f1f5f9"
                 font.pixelSize: 13
                 font.bold: true
@@ -126,7 +126,7 @@ Popup {
                 compact: true
                 text: "↻"
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("تازه‌سازی لیست دستگاه‌ها")
+                ToolTip.text: qsTr("Refresh device list")
                 onClicked: root.liveClient.refreshMediaDevices()
             }
 
@@ -142,7 +142,7 @@ Popup {
             spacing: 4
 
             Label {
-                text: qsTr("میکروفون ورودی")
+                text: qsTr("Input Microphone")
                 color: "#94a3b8"
                 font.pixelSize: 11
             }
@@ -150,7 +150,7 @@ Popup {
             DeviceCombo {
                 devices: root.liveClient.audioInputDevices
                 selectedId: root.liveClient.selectedAudioDeviceId
-                emptyText: qsTr("میکروفونی یافت نشد")
+                emptyText: qsTr("No microphones found")
                 onDeviceSelected: (deviceId) => {
                     root.liveClient.selectedAudioDeviceId = deviceId
                 }
@@ -162,7 +162,7 @@ Popup {
             spacing: 4
 
             Label {
-                text: qsTr("دوربین (وب‌کم)")
+                text: qsTr("Camera (Webcam)")
                 color: "#94a3b8"
                 font.pixelSize: 11
             }
@@ -170,7 +170,7 @@ Popup {
             DeviceCombo {
                 devices: root.liveClient.videoInputDevices
                 selectedId: root.liveClient.selectedVideoDeviceId
-                emptyText: qsTr("وب‌کمی یافت نشد")
+                emptyText: qsTr("No webcams found")
                 onDeviceSelected: (deviceId) => {
                     root.liveClient.selectedVideoDeviceId = deviceId
                 }

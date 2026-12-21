@@ -118,15 +118,15 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
     QString trimmed = raw.trimmed();
 
     if (trimmed.isEmpty()) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "آدرس واردشده خالی است.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The entered URL is empty.");
         return out;
     }
     if (trimmed.size() > kMaxInputLength) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "طول آدرس بیش از حد مجاز است.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The URL exceeds the maximum allowed length.");
         return out;
     }
     if (containsControlChars(trimmed)) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "آدرس شامل کاراکترهای نامعتبر است.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The URL contains invalid characters.");
         return out;
     }
 
@@ -139,7 +139,7 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
         if (colon > 0 && (slash < 0 || colon < slash)) {
             const QString maybeScheme = trimmed.left(colon).toLower();
             if (isForbiddenScheme(maybeScheme) || colon + 1 >= trimmed.size() || !trimmed.at(colon + 1).isDigit()) {
-                out.errorMessage = QCoreApplication::translate("DeepLinkParser", "پروتکل این آدرس پشتیبانی نمی‌شود.");
+                out.errorMessage = QCoreApplication::translate("DeepLinkParser", "This URL protocol is not supported.");
                 return out;
             }
         }
@@ -148,13 +148,13 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
 
     const QUrl url(parseInput, QUrl::TolerantMode);
     if (!url.isValid()) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "ساختار آدرس معتبر نیست.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The URL format is invalid.");
         return out;
     }
 
     const QString lowerScheme = url.scheme().toLower();
     if (isForbiddenScheme(lowerScheme)) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "پروتکل این آدرس مجاز نیست.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "This URL protocol is not allowed.");
         return out;
     }
 
@@ -165,19 +165,19 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
     if (!deepLink && !httpLike) {
         out.errorMessage = QCoreApplication::translate(
             "DeepLinkParser",
-            "فقط آدرس‌های https://، http://، connectpro:// و adobeconnect:// پشتیبانی می‌شوند.");
+            "Only https://, http://, connectpro://, and adobeconnect:// URLs are supported.");
         return out;
     }
 
     // Prevent userinfo host-spoofing (e.g. connectpro://trusted.edu@evil.com/room)
     if (!url.userInfo().isEmpty()) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "آدرس شامل بخش نام کاربری نامعتبر است.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The URL contains an invalid username section.");
         return out;
     }
 
     const QString host = url.host().toLower();
     if (!isValidHost(host)) {
-        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "نام دامنهٔ سرور معتبر نیست.");
+        out.errorMessage = QCoreApplication::translate("DeepLinkParser", "The server domain name is invalid.");
         return out;
     }
 
