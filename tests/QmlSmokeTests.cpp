@@ -4,6 +4,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFont>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QMutex>
 #include <QMutexLocker>
@@ -99,7 +101,32 @@ private:
 void QmlSmokeTests::initTestCase()
 {
     m_env.init(QStringLiteral("LibreConnectQmlSmokeTests"));
+    Q_INIT_RESOURCE(app_fonts);
     Q_INIT_RESOURCE(app_icons);
+
+    // Match src/main.cpp: register bundled Vazirmatn fonts so offscreen QPA (especially Windows CI
+    // without lib/fonts) uses the app's real font metrics instead of missing-font fallback widths.
+    const QStringList bundledFonts = {
+        QStringLiteral(":/fonts/Vazirmatn-Regular.ttf"),
+        QStringLiteral(":/fonts/Vazirmatn-Medium.ttf"),
+        QStringLiteral(":/fonts/Vazirmatn-Bold.ttf")
+    };
+    QString vazirFamily;
+    for (const QString &fontRes : bundledFonts) {
+        const int id = QFontDatabase::addApplicationFont(fontRes);
+        QVERIFY2(id >= 0, qPrintable(QStringLiteral("Failed to load bundled font: %1").arg(fontRes)));
+        if (vazirFamily.isEmpty()) {
+            const QStringList fams = QFontDatabase::applicationFontFamilies(id);
+            if (!fams.isEmpty()) {
+                vazirFamily = fams.constFirst();
+            }
+        }
+    }
+    QVERIFY2(!vazirFamily.isEmpty(), "Bundled Vazirmatn font returned no font families");
+    QFont appFont(vazirFamily);
+    appFont.setPointSize(10);
+    appFont.setHintingPreference(QFont::PreferNoHinting);
+    QGuiApplication::setFont(appFont);
 }
 
 void QmlSmokeTests::cleanupTestCase()
