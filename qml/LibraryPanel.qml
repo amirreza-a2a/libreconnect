@@ -226,9 +226,9 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 6
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 4
 
                 Label {
                     Layout.fillWidth: true
@@ -257,7 +257,7 @@ Rectangle {
                 AppButton {
                     id: openFolderBtn
                     compact: true
-                    implicitWidth: 30
+                    implicitWidth: 26
                     leftPadding: 0
                     rightPadding: 0
                     ToolTip.visible: hovered
@@ -304,8 +304,9 @@ Rectangle {
 
                 AppButton {
                     compact: true
-                    leftPadding: 7
-                    rightPadding: 7
+                    implicitWidth: 26
+                    leftPadding: 0
+                    rightPadding: 0
                     text: "↻"
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Refresh sessions list")
@@ -314,8 +315,9 @@ Rectangle {
 
                 AppButton {
                     compact: true
-                    leftPadding: 7
-                    rightPadding: 7
+                    implicitWidth: 26
+                    leftPadding: 0
+                    rightPadding: 0
                     text: "✕"
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Close library (K)")
