@@ -1,9 +1,10 @@
 #pragma once
 
+#include "LiveMediaRelay.h"
 #include "LiveRoomBootstrap.h"
+#include "LiveRoomState.h"
 
 #include <QElapsedTimer>
-#include <QHash>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -17,14 +18,13 @@
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
-#include <functional>
-
 #ifdef LIBRECONNECT_HAS_WEBSOCKETS
 #include <QtWebSockets/QWebSocket>
 #endif
 
+#include <functional>
+
 namespace LibreConnect {
-class LiveFlvMuxer;
 class LiveMediaPublisher;
 class LiveSessionRecorder;
 }
@@ -78,7 +78,7 @@ class LiveRoomClient : public QObject
     Q_PROPERTY(QString recordingOutputDir READ recordingOutputDir WRITE setRecordingOutputDir NOTIFY autoRecordConfigChanged)
 
 public:
-    enum RecordingState {
+    enum RecordingState : int {
         RecordingIdle = 0,
         RecordingActive = 1,
         RecordingFinalizing = 2,
@@ -97,22 +97,22 @@ public:
     QString lastError() const { return m_lastError; }
     QString roomName() const { return m_roomName; }
     QString serverHost() const { return m_serverHost; }
-    QString userName() const { return m_userName; }
-    QString userRole() const { return m_userRole; }
+    QString userName() const { return m_roomState.userName(); }
+    QString userRole() const { return m_roomState.userRole(); }
     bool handRaised() const { return m_handRaised; }
     QVariantList attendees() const { return m_attendees; }
     QVariantList activeStreams() const { return m_activeStreams; }
-    QVariantList liveChatMessages() const { return m_liveChatMessages; }
+    QVariantList liveChatMessages() const { return m_roomState.chatMessages(); }
     qint64 binaryPacketsCount() const { return m_binaryPacketsCount; }
     qint64 binaryBytesCount() const { return m_binaryBytesCount; }
-    QString liveVideoUrl() const { return m_liveVideoUrl; }
-    QStringList liveAudioUrls() const { return m_liveAudioUrls; }
-    QString liveWebcamUrl() const { return m_liveWebcamUrl; }
-    QVariantList liveWebcamStreams() const { return m_liveWebcamStreams; }
+    QString liveVideoUrl() const { return m_mediaRelay.liveVideoUrl(); }
+    QStringList liveAudioUrls() const { return m_mediaRelay.liveAudioUrls(); }
+    QString liveWebcamUrl() const { return m_mediaRelay.liveWebcamUrl(); }
+    QVariantList liveWebcamStreams() const { return m_mediaRelay.liveWebcamStreams(); }
     QString unsupportedVideoNotice() const { return m_unsupportedVideoNotice; }
     QString unsupportedWebcamNotice() const { return m_unsupportedWebcamNotice; }
-    bool canPublishAudio() const { return m_canPublishAudio; }
-    bool canPublishVideo() const { return m_canPublishVideo; }
+    bool canPublishAudio() const { return m_roomState.canPublishAudio(); }
+    bool canPublishVideo() const { return m_roomState.canPublishVideo(); }
     bool publishingAudio() const { return m_publishingAudio; }
     bool publishingVideo() const { return m_publishingVideo; }
     bool micMuted() const { return m_micMuted; }
@@ -165,8 +165,8 @@ public:
     void sendOutboundAudioTagForTest(quint32 timestampMs, const QByteArray &payload) { onPublisherAudioTag(timestampMs, payload); }
     void sendOutboundVideoTagForTest(quint32 timestampMs, const QByteArray &payload) { onPublisherVideoTag(timestampMs, payload); }
     LibreConnect::LiveMediaPublisher *mediaPublisherForTest() const { return m_mediaPublisher; }
-    QSet<QString> subscribedSharedObjectsForTest() const { return m_subscribedSoNames; }
-    QSet<QString> subscribedChatPodsForTest() const { return m_subscribedChatPods; }
+    QSet<QString> subscribedSharedObjectsForTest() const { return m_roomState.subscribedSoNames(); }
+    QSet<QString> subscribedChatPodsForTest() const { return m_roomState.subscribedChatPods(); }
     void pruneStaleWebcamStreamsForTest(qint64 nowMs) { checkStaleWebcamStreams(nowMs); }
     static QList<QByteArray> buildOutboundVideoPayloads(const QByteArray &flvVideoPayload,
                                                         qsizetype maxChunkPayloadBytes = 16384);
@@ -189,38 +189,29 @@ signals:
     void recordingSaved(const QString &zipPath);
 
 private:
-    struct StreamStats
-    {
-        QString nsId;
-        QString streamName;
-        QString kind; // "audio", "screenshare", "video"
-        qint64 packets = 0;
-        qint64 bytes = 0;
-        bool hasMedia = false;
-        bool hasAudioMedia = false;
-        bool hasVideoMedia = false;
-        qint64 lastVideoPacketMs = 0;
-        QString speakerId;
-        QString speakerName;
-        LibreConnect::LiveFlvMuxer *muxer = nullptr;
-        LibreConnect::LiveFlvMuxer *videoMuxer = nullptr;
-        QByteArray audioInitPayload;
-        QByteArray videoInitPayload;
-        QByteArray lastVideoKeyframePayload;
+    enum class EmitPolicy {
+        Silent,
+        EmitSignals
     };
 
-    enum class PublishStreamState
-    {
+    enum class FallbackPolicy {
+        Preserve,
+        Clear
+    };
+
+    enum class PublishStreamState {
         Idle,
         Creating,
         Active
     };
 
-    static bool isValidFlvVideoPayload(const QByteArray &payload);
-    static bool isValidFlvAudioPayload(const QByteArray &payload);
-    bool tryFallbackFreshBootstrap();
+    enum class PersistPolicy {
+        Volatile,
+        Persistent
+    };
 
-    void disconnectInternal(bool emitSignals, bool clearFallback = true);
+    bool tryFallbackFreshBootstrap();
+    void disconnectInternal(EmitPolicy emitPolicy, FallbackPolicy fallbackPolicy = FallbackPolicy::Clear);
     void startHttpBootstrap(const QString &roomUrl,
                             const QString &originUrl,
                             const QString &host,
@@ -229,36 +220,27 @@ private:
                             WebSessionManager *session);
     void startWebSocket(const LibreConnect::LiveRoomBootstrapInfo &info);
     void sendJson(const QJsonObject &obj);
-    void subscribeSharedObject(const QString &soName, bool persistence);
+    void subscribeSharedObject(const QString &soName, PersistPolicy persistence);
     void subscribeCoreSharedObjects();
     void subscribeChatPod(const QString &podId, const QString &explicitSoName = QString());
-    void discoverPodsFromValue(const QString &key, const QJsonValue &val);
+    void discoverAndSubscribePods(const QString &key, const QJsonValue &val);
     void subscribeStream(const QString &streamName,
                          const QString &speakerId = QString(),
                          const QString &speakerName = QString());
     void unsubscribeStream(const QString &streamNameOrKey);
-    void stopStreamVideoMuxer(StreamStats &st);
     void checkStaleWebcamStreams(qint64 nowMs = 0);
-    QString resolveSpeakerName(const StreamStats &st) const;
-    QString resolveSpeakerRole(const StreamStats &st) const;
     void sendBinaryFrame(const QByteArray &frame);
     qint64 currentSocketBytesToWrite() const;
-    void updatePublishRightsFromUserObj(const QJsonObject &userObj,
-                                        const QString &slotKey = QString(),
-                                        const QString &soName = QString());
-    void updatePublishRightsFromRoomOrStage(const QJsonObject &obj, const QString &soName);
-    void recomputePublishRights();
+    void handleRightsUpdate(const LibreConnect::LiveRoomState::RightsUpdateResult &res);
     void ensurePublishNetStream();
-    void sendPublishOnStream(const QString &nsId, const QString &streamName);
     void teardownPublishNetStream(bool sendCloseDelete);
     void syncPublisherPipelines();
     void onPublisherAudioTag(quint32 timestampMs, const QByteArray &payload);
     void onPublisherVideoTag(quint32 timestampMs, const QByteArray &payload);
     void loadMediaDevicesInternal(bool refresh);
-    void sendPlayForStream(const QString &nsId, const QString &streamName);
     void appendChatMessage(const QString &sender,
                            const QString &text,
-                           bool fromServerEcho = false,
+                           bool fromServerEcho,
                            const QString &dedupKey = QString(),
                            qint64 whenMs = 0,
                            bool hasWhen = false,
@@ -266,9 +248,8 @@ private:
                            const QString &toName = QString(),
                            const QString &color = QString(),
                            int msgType = -1);
-    void parseChatMessageObject(const QJsonObject &msgObj, const QString &fallbackKey = QString());
-    void parseChatHistory(const QJsonValue &historyVal, const QString &keyPrefix = QString());
-    void parseChatPayload(const QJsonValue &val, const QString &keyPrefix = QString());
+    void processChatPayload(const QJsonValue &val, const QString &keyPrefix = QString());
+    void applyCodecNotice(LibreConnect::LiveMediaRelay::CodecNoticeKind kind);
     void handleSoSync(const QJsonObject &obj);
     void handleTextMessage(const QString &message);
     void handleBinaryMessage(const QByteArray &data);
@@ -284,6 +265,8 @@ private:
 #endif
     QTimer m_telemetryTimer;
     LibreConnect::LiveRoomBootstrapInfo m_bootstrapInfo;
+    LibreConnect::LiveRoomState m_roomState;
+    LibreConnect::LiveMediaRelay m_mediaRelay;
 
     bool m_connecting = false;
     bool m_connected = false;
@@ -292,9 +275,6 @@ private:
     int m_nextNsCounter = 0;
     int m_debugSoSyncCount = 0;
     int m_debugControlCount = 0;
-    int m_debugUnknownBinaryCount = 0;
-    int m_debugAudioBinaryCount = 0;
-    int m_debugReassembledVideoCount = 0;
     int m_debugChatCmdCount = 0;
     int m_debugResponderCount = 0;
     bool m_debugDumpedUsersEvent = false;
@@ -310,48 +290,21 @@ private:
     QString m_lastError;
     QString m_roomName;
     QString m_serverHost;
-    QString m_userName;
-    QString m_userRole;
-    QString m_userId;
-    QString m_activeChatPodId;
-    QString m_activeChatSoName;
 
-    QHash<QString, QVariantMap> m_attendeeMap;
-    QHash<QString, StreamStats> m_streamsByNsId;
     QHash<QString, QString> m_pendingPlayByNsId;
-    QSet<int> m_chatHistoryResponders;
-    QSet<QString> m_seenChatKeys;
-    QStringList m_pendingLocalChatTexts;
-    QSet<QString> m_subscribedSoNames;
-    QSet<QString> m_subscribedChatPods;
-    QSet<QString> m_subscribedStreamNames;
-    QHash<QString, int> m_debugBinaryPerStream;
-    QHash<QString, QByteArray> m_videoChunkBuffers;
     QVariantList m_attendees;
     QVariantList m_activeStreams;
-    QVariantList m_liveChatMessages;
     qint64 m_binaryPacketsCount = 0;
     qint64 m_binaryBytesCount = 0;
     bool m_telemetryDirty = false;
-    QString m_liveVideoUrl;
-    QStringList m_liveAudioUrls;
-    QString m_liveWebcamUrl;
-    QVariantList m_liveWebcamStreams;
     QString m_unsupportedVideoNotice;
     QString m_unsupportedWebcamNotice;
+
     LibreConnect::LiveMediaPublisher *m_mediaPublisher = nullptr;
     PublishStreamState m_publishStreamState = PublishStreamState::Idle;
     QString m_publishNsId;
     QString m_publishStreamName;
     QString m_publishError;
-    bool m_canPublishAudio = false;
-    bool m_canPublishVideo = false;
-    bool m_roomAllowsAudio = false;
-    bool m_roomAllowsVideo = false;
-    bool m_hasUserAudioOverride = false;
-    bool m_userAudioAllowed = false;
-    bool m_hasUserVideoOverride = false;
-    bool m_userVideoAllowed = false;
     bool m_wantPublishAudio = false;
     bool m_wantPublishVideo = false;
     bool m_publishingAudio = false;

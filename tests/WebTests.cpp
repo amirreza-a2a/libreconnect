@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QNetworkCookie>
+#include <QNetworkCookieJar>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -20,8 +21,11 @@
 
 #include <memory>
 
+#include "DownloadPayloadUtils.h"
+#include "HostCookieStore.h"
 #include "LibraryModel.h"
 #include "RecordingQueueModel.h"
+#include "ServerProfileStore.h"
 #include "TestHelpers.h"
 #include "WebSessionManager.h"
 
@@ -42,6 +46,9 @@ private slots:
     void testPortalUrlsDoNotOverwriteAdobeServerUrl();
     void testRecordingZipCookies404FallbackAndErrorClassification();
     void testRecordingQueueModelLifecycleAndSsoRetry();
+    void testServerProfileStoreMultiUniversityAndSso();
+    void testHostCookieStorePrecedenceAndJarSync();
+    void testDownloadPayloadUtilsZipStreamAndForm();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -640,6 +647,204 @@ void WebTests::testRecordingQueueModelLifecycleAndSsoRetry()
     QCOMPARE(queue.totalCount(), 0);
     QVERIFY(queue.courseName().isEmpty());
     QVERIFY(queue.targetFolder().isEmpty());
+}
+
+void WebTests::testServerProfileStoreMultiUniversityAndSso()
+{
+    using Store = LibreConnect::ServerProfileStore;
+
+    QCOMPARE(Store::normalizeServerBaseUrl(QStringLiteral("VC.SBU.AC.IR:8443/room")),
+             QStringLiteral("https://vc.sbu.ac.ir:8443"));
+    QVERIFY(Store::normalizeServerBaseUrl(QStringLiteral("   ")).isEmpty());
+    QVERIFY(Store::normalizeServerBaseUrl(QStringLiteral("https://")).isEmpty());
+    QCOMPARE(Store::normalizeHostKey(QStringLiteral(".VC2.SHIRAZU.AC.IR")),
+             QStringLiteral("vc2.shirazu.ac.ir"));
+    QCOMPARE(Store::normalizeHostKey(QStringLiteral("VC2.SHIRAZU.AC.IR/path")),
+             QStringLiteral("vc2.shirazu.ac.ir"));
+    QCOMPARE(Store::normalizeHostKey(QStringLiteral("https://VC2.SHIRAZU.AC.IR/path")),
+             QStringLiteral("vc2.shirazu.ac.ir"));
+    QVERIFY(Store::isGenericPortalHost(QStringLiteral("https://sess.shirazu.ac.ir")));
+    QVERIFY(Store::isGenericPortalHost(QStringLiteral("cas2.ut.ac.ir")));
+    QVERIFY(!Store::isGenericPortalHost(QStringLiteral("vc2.shirazu.ac.ir")));
+    QVERIFY(Store::hostMatchesDomain(QStringLiteral("vc2.shirazu.ac.ir"), QStringLiteral(".shirazu.ac.ir")));
+    QVERIFY(!Store::hostMatchesDomain(QStringLiteral("evilshirazu.ac.ir"), QStringLiteral("shirazu.ac.ir")));
+
+    QString err;
+    QCOMPARE(Store::resolveSameOriginUrl(QStringLiteral("http://vc2.shirazu.ac.ir"), QStringLiteral("/_a7/p1/s.pdf"), &err).toString(),
+             QStringLiteral("https://vc2.shirazu.ac.ir/_a7/p1/s.pdf"));
+    QCOMPARE(Store::resolveSameOriginUrl(QStringLiteral("http://127.0.0.1:9000"), QStringLiteral("/s.pdf"), &err).toString(),
+             QStringLiteral("http://127.0.0.1:9000/s.pdf"));
+    QVERIFY(!Store::resolveSameOriginUrl(QStringLiteral("https://vc2.shirazu.ac.ir"), QStringLiteral("https://evil.example/s.pdf"), &err).isValid());
+    QVERIFY(!Store::resolveSameOriginUrl(QStringLiteral("https://vc2.shirazu.ac.ir:443"), QStringLiteral("https://vc2.shirazu.ac.ir:8443/s.pdf"), &err).isValid());
+
+    QVERIFY(Store::looksLike404Body(QStringLiteral("<title>Error 404</title>")));
+    QVERIFY(!Store::looksLike404Body(QStringLiteral("<html><body>welcome</body></html>")));
+    QVERIFY(Store::isLoginLikeHtml(200, QStringLiteral("https://sso.sbu.ac.ir/cas/login"), QString()));
+    QVERIFY(Store::isLoginLikeHtml(200, QStringLiteral("https://vc.sbu.ac.ir/x"), QStringLiteral("نام کاربری و رمز عبور")));
+    QVERIFY(Store::isLoginLikeHtml(401, QStringLiteral("https://vc.sbu.ac.ir/x"), QString()));
+
+    Store store;
+    store.load();
+    const QString initialBase = store.serverBaseUrl();
+    QVERIFY(!initialBase.isEmpty());
+
+    // Generic portal profile is stored without overwriting serverBaseUrl
+    const auto portalRes = store.addProfile(QStringLiteral("SBU LMS"), QStringLiteral("https://lms.sbu.ac.ir"));
+    QVERIFY(portalRes.ok && portalRes.profilesChanged && !portalRes.baseUrlChanged);
+    QCOMPARE(store.serverBaseUrl(), initialBase);
+    const int portalIdx = static_cast<int>(store.serverProfiles().size()) - 1;
+    QVERIFY(!store.selectProfile(portalIdx));
+
+    // Real Adobe Connect host switches active serverBaseUrl and persists
+    const auto adobeRes = store.addProfile(QStringLiteral("SBU VC"), QStringLiteral("https://vc.sbu.ac.ir"));
+    QVERIFY(adobeRes.ok && adobeRes.baseUrlChanged);
+    QVERIFY(store.isConfirmedAdobeHost(QStringLiteral("vc.sbu.ac.ir")));
+    QVERIFY(store.isAdobeConnectServerUrl(QUrl(QStringLiteral("https://vc.sbu.ac.ir/r123/"))));
+    QVERIFY(!store.isAdobeConnectServerUrl(QUrl(QStringLiteral("https://lms.sbu.ac.ir/mod/adobeconnect/view.php?id=1"))));
+
+    Store reloaded;
+    reloaded.load();
+    QCOMPARE(reloaded.serverBaseUrl(), QStringLiteral("https://vc.sbu.ac.ir"));
+    QVERIFY(reloaded.isConfirmedAdobeHost(QStringLiteral("vc.sbu.ac.ir")));
+}
+
+void WebTests::testHostCookieStorePrecedenceAndJarSync()
+{
+    LibreConnect::HostCookieStore store;
+
+    QNetworkCookie parentBreeze(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("parent-token"));
+    parentBreeze.setDomain(QStringLiteral(".shirazu.ac.ir"));
+    parentBreeze.setPath(QStringLiteral("/"));
+    QNetworkCookie exactBreeze(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("exact-token"));
+    exactBreeze.setDomain(QStringLiteral("vc2.shirazu.ac.ir"));
+    exactBreeze.setPath(QStringLiteral("/"));
+    QNetworkCookie otherUni(QByteArrayLiteral("SID"), QByteArrayLiteral("sbu-1"));
+    otherUni.setDomain(QStringLiteral("vc.sbu.ac.ir"));
+    otherUni.setPath(QStringLiteral("/"));
+    QNetworkCookie expired(QByteArrayLiteral("OLD"), QByteArrayLiteral("gone"));
+    expired.setDomain(QStringLiteral("vc2.shirazu.ac.ir"));
+    expired.setPath(QStringLiteral("/"));
+    expired.setExpirationDate(QDateTime::currentDateTimeUtc().addSecs(-60));
+
+    QVERIFY(LibreConnect::HostCookieStore::sameCookieIdentity(parentBreeze, parentBreeze));
+    QVERIFY(!LibreConnect::HostCookieStore::sameCookieIdentity(parentBreeze, exactBreeze));
+
+    store.trackCookieAdded(parentBreeze);
+    store.trackCookieAdded(exactBreeze);
+    store.trackCookieAdded(otherUni);
+    store.trackCookieAdded(expired);
+
+    QCOMPARE(store.cookieCount(), 3);
+    QCOMPARE(store.breezeSessionForHost(QStringLiteral("vc2.shirazu.ac.ir")), QStringLiteral("exact-token"));
+    QCOMPARE(store.breezeSessionForHost(QStringLiteral("vc1.shirazu.ac.ir")), QStringLiteral("parent-token"));
+    QVERIFY(store.cookieHeaderForHost(QStringLiteral("vc2.shirazu.ac.ir")).contains("BREEZESESSION=exact-token"));
+
+    // Replacing existing cookie with expired copy removes it
+    QNetworkCookie expiredOther = otherUni;
+    expiredOther.setExpirationDate(QDateTime::currentDateTimeUtc().addSecs(-1));
+    store.trackCookieAdded(expiredOther);
+    QCOMPARE(store.cookieCount(), 2);
+
+    store.trackCookieAdded(otherUni);
+    QNetworkCookieJar matchJar;
+    store.syncIntoCookieJar(&matchJar, QStringLiteral("vc2.shirazu.ac.ir"), LibreConnect::HostCookieStore::JarSyncScope::MatchingHost);
+    QVERIFY(!matchJar.cookiesForUrl(QUrl(QStringLiteral("https://vc2.shirazu.ac.ir/"))).isEmpty());
+    QVERIFY(matchJar.cookiesForUrl(QUrl(QStringLiteral("https://vc.sbu.ac.ir/"))).isEmpty());
+
+    QNetworkCookieJar allJar;
+    store.syncIntoCookieJar(&allJar, QStringLiteral("vc2.shirazu.ac.ir"), LibreConnect::HostCookieStore::JarSyncScope::AllHosts);
+    QVERIFY(!allJar.cookiesForUrl(QUrl(QStringLiteral("https://vc.sbu.ac.ir/"))).isEmpty());
+
+    store.clearForHost(QStringLiteral("vc2.shirazu.ac.ir"), &allJar);
+    QCOMPARE(store.cookieCount(), 1);
+    QCOMPARE(store.cookieCountForHost(QStringLiteral("vc.sbu.ac.ir")), 1);
+
+    bool cbCalled = false;
+    QObject receiver;
+    store.syncCookiesForHost(QStringLiteral("vc.sbu.ac.ir"), &receiver, [&cbCalled]() { cbCalled = true; });
+    QVERIFY(cbCalled);
+}
+
+void WebTests::testDownloadPayloadUtilsZipStreamAndForm()
+{
+    namespace Utils = LibreConnect::DownloadPayloadUtils;
+
+    QCOMPARE(Utils::unescapeHtmlAttr(QStringLiteral(" a&amp;b &quot;c&quot; ")), QStringLiteral("a&b \"c\""));
+
+    // Form parsing: POST, GET fallback, cross-origin block, non-share HTML ignored
+    const QString postHtml = QStringLiteral(
+        "<title>Adobe Connect File Share</title>"
+        "<form name='downloadForm' method='POST' action='/_a7/p1/source/a.pdf?x=1&amp;y=2'>"
+        "<input type='hidden' name='tok' value='abc'/></form>");
+    const auto postForm = Utils::parseDownloadFormHtml(
+        postHtml, QUrl(QStringLiteral("https://vc2.shirazu.ac.ir/system/download")), QStringLiteral("vc2.shirazu.ac.ir"));
+    QVERIFY(postForm.found && postForm.isPost);
+    QCOMPARE(postForm.postBody, QByteArray("tok=abc"));
+
+    const QString crossOriginHtml = QStringLiteral(
+        "<form name='downloadForm' action='https://evil.example/steal'></form>");
+    QVERIFY(!Utils::parseDownloadFormHtml(
+                crossOriginHtml, QUrl(QStringLiteral("https://vc2.shirazu.ac.ir/system/download")), QStringLiteral("vc2.shirazu.ac.ir")).found);
+
+    QVERIFY(!Utils::parseDownloadFormHtml(
+                QStringLiteral("<html><body>hello</body></html>"), QUrl(QStringLiteral("https://vc2.shirazu.ac.ir/")), QStringLiteral("vc2.shirazu.ac.ir")).found);
+
+    // ZipStreamWriter: split 4-byte magic across 1-byte chunks
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString goodZipPath = tmp.filePath(QStringLiteral("good.zip"));
+    Utils::ZipStreamWriter writer;
+    QVERIFY(writer.open(goodZipPath));
+    QCOMPARE(writer.appendChunk(QByteArray("\x50", 1)), Utils::ZipStreamWriter::AppendResult::Ok);
+    QCOMPARE(writer.appendChunk(QByteArray("\x4B", 1)), Utils::ZipStreamWriter::AppendResult::Ok);
+    QVERIFY(!writer.isMagicChecked());
+    QCOMPARE(writer.appendChunk(QByteArray("\x03\x04", 2)), Utils::ZipStreamWriter::AppendResult::Ok);
+    QVERIFY(writer.isValidZip());
+    QCOMPARE(writer.appendChunk(QByteArrayLiteral("PAYLOAD")), Utils::ZipStreamWriter::AppendResult::Ok);
+    QVERIFY(writer.commit());
+    QFile saved(goodZipPath);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("\x50\x4B\x03\x04PAYLOAD", 11));
+
+    // ZipStreamWriter: non-ZIP bounded snippet & cancel
+    const QString badZipPath = tmp.filePath(QStringLiteral("bad.zip"));
+    QVERIFY(writer.open(badZipPath));
+    QCOMPARE(writer.appendChunk(QByteArray(Utils::kMaxNonZipSnippetBytes + 1024, 'H')),
+             Utils::ZipStreamWriter::AppendResult::AbortNonZipFull);
+    QCOMPARE(writer.nonZipSnippet().size(), Utils::kMaxNonZipSnippetBytes);
+    writer.cancel();
+    QVERIFY(!QFileInfo::exists(badZipPath));
+
+    // ZipStreamWriter: finalizePendingMagic captures <4 byte body
+    QVERIFY(writer.open(badZipPath));
+    QCOMPARE(writer.appendChunk(QByteArrayLiteral("no")), Utils::ZipStreamWriter::AppendResult::Ok);
+    writer.finalizePendingMagic();
+    QCOMPARE(writer.nonZipSnippet(), QByteArrayLiteral("no"));
+    writer.cancel();
+
+    // Failure classification
+    const auto zip404 = Utils::classifyZipFailure(404, QNetworkReply::ContentNotFoundError, QString(), QString(), QString(), QByteArray(), QStringLiteral("p123"));
+    QVERIFY(zip404.message.contains(QStringLiteral("p123")));
+    const auto zip403 = Utils::classifyZipFailure(403, QNetworkReply::ContentAccessDenied, QString(), QString(), QString(), QByteArray(), QStringLiteral("p123"));
+    QVERIFY(zip403.needsLogin);
+    const auto pdfZipEmpty = Utils::classifyPdfFailure(200, QNetworkReply::NoError, QString(), QString(), QString(), QByteArray("\x50\x4B\x03\x04", 4));
+    QVERIFY(pdfZipEmpty.message.contains(QStringLiteral("PDF")));
+    const auto pdfLogin = Utils::classifyPdfFailure(401, QNetworkReply::AuthenticationRequiredError, QString(), QString(), QString(), QByteArray());
+    QVERIFY(pdfLogin.needsLogin);
+
+    // Safe PDF output path blocks traversal
+    QString safeName;
+    const QString safePath = Utils::buildSafePdfOutputPath(tmp.path(), QStringLiteral("../../evil.PDF"), &safeName);
+    QCOMPARE(safeName, QStringLiteral("evil.pdf"));
+    QCOMPARE(QFileInfo(safePath).absolutePath(), QDir::cleanPath(tmp.path()));
+
+    // Progress formatting
+    const auto dlProg = Utils::formatDownloadProgress(150, 100, QStringLiteral("a.zip"), Utils::ProgressVerb::Download);
+    QCOMPARE(dlProg.progress, 1.0);
+    QVERIFY(dlProg.statusText.contains(QStringLiteral("دانلود")));
+    const auto rxProg = Utils::formatDownloadProgress(50, -1, QStringLiteral("a.pdf"), Utils::ProgressVerb::Receive);
+    QCOMPARE(rxProg.progress, -1.0);
+    QVERIFY(rxProg.statusText.contains(QStringLiteral("دریافت")));
 }
 
 QTEST_MAIN(WebTests)

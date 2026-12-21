@@ -1,18 +1,17 @@
 #pragma once
 
+#include "DownloadPayloadUtils.h"
+#include "HostCookieStore.h"
 #include "RecordingQueueModel.h"
+#include "ServerProfileStore.h"
 
-#include <QHash>
 #include <QList>
-#include <QPair>
 #include <QNetworkAccessManager>
 #include <QNetworkCookie>
 #include <QNetworkCookieJar>
 #include <QNetworkReply>
 #include <QObject>
 #include <QPointer>
-#include <QSaveFile>
-#include <QSet>
 #include <QString>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -50,11 +49,11 @@ public:
     explicit WebSessionManager(QObject *parent = nullptr);
     ~WebSessionManager() override;
 
-    QString serverBaseUrl() const { return m_serverBaseUrl; }
+    QString serverBaseUrl() const { return m_profileStore.serverBaseUrl(); }
     void setServerBaseUrl(const QString &url);
 
-    QString activeHost() const;
-    QVariantList serverProfiles() const { return m_serverProfiles; }
+    QString activeHost() const { return m_profileStore.activeHost(); }
+    QVariantList serverProfiles() const { return m_profileStore.serverProfiles(); }
 
     QString downloadsDir() const { return m_downloadsDir; }
     void setDownloadsDir(const QString &dirPathOrUrl);
@@ -66,7 +65,7 @@ public:
     QString lastDownloadedZipPath() const { return m_lastDownloadedZipPath; }
     QString lastDownloadedZipName() const { return m_lastDownloadedZipName; }
     QString lastError() const { return m_lastError; }
-    int cookieCount() const { return m_cookieCount; }
+    int cookieCount() const { return m_cookieStore.cookieCount(); }
     int activeHostCookieCount() const;
     RecordingQueueModel *recordingQueue() { return &m_recordingQueue; }
 
@@ -81,6 +80,9 @@ public:
     QList<QNetworkCookie> cookiesForHost(const QString &hostOrUrl) const;
     QList<QNetworkCookie> allCookies() const;
     QByteArray cookieHeaderForHost(const QString &hostOrUrl) const;
+    void syncCookiesIntoJar(QNetworkCookieJar *jar,
+                            const QString &fallbackHost = QString(),
+                            bool includeAllHosts = false) const;
     Q_INVOKABLE void clearCookiesForHost(const QString &hostOrUrl);
 
     static QUrl resolvePdfDownloadUrl(const QString &serverBaseUrl,
@@ -92,7 +94,7 @@ public:
     Q_INVOKABLE bool isConfirmedAdobeHost(const QString &hostOrUrl) const;
     Q_INVOKABLE void confirmAdobeHost(const QString &hostOrUrl);
     QNetworkRequest buildPdfRequest(const QUrl &url, const QString &host) const;
-    void injectCookieForTest(const QNetworkCookie &cookie) { trackCookieAdded(cookie); }
+    void injectCookieForTest(const QNetworkCookie &cookie) { m_cookieStore.trackCookieAdded(cookie); }
 
     Q_INVOKABLE void attachProfile(QObject *profileObj);
     Q_INVOKABLE void refreshCookiesFromProfile();
@@ -134,15 +136,11 @@ signals:
 
 private:
     static QString defaultDownloadsDir();
-    static QString normalizeServerBaseUrl(const QString &raw);
-    static QString normalizeHostKey(const QString &hostOrUrl);
-    void loadServerProfiles();
-    void saveServerProfiles();
-    void trackCookieAdded(const QNetworkCookie &cookie);
-    void trackCookieRemoved(const QNetworkCookie &cookie);
-    void recomputeCookieCount();
+    void applyProgressUpdate(qint64 receivedBytes,
+                             qint64 totalBytes,
+                             const QString &fileName,
+                             LibreConnect::DownloadPayloadUtils::ProgressVerb verb);
     void cancelDownloadInternal(bool emitSignals);
-    void cleanupActiveZipFile(bool cancelSave);
     void startZipDownloadAttempt(int zipSerial,
                                  const QList<QUrl> &candidates,
                                  int attemptIdx,
@@ -169,7 +167,6 @@ private:
                                    const QString &host,
                                    const QString &fileName,
                                    int targetCtId);
-    static bool isLoginLikeHtml(int httpStatus, const QString &finalUrl, const QString &bodyLower);
     void failPdfDownload(int httpStatus,
                          QNetworkReply::NetworkError netErr,
                          const QString &errStr,
@@ -181,21 +178,13 @@ private:
     QNetworkAccessManager m_nam;
     QNetworkCookieJar *m_cookieJar = nullptr;
     RecordingQueueModel m_recordingQueue;
-    QPointer<QQuickWebEngineProfile> m_profile;
+    LibreConnect::ServerProfileStore m_profileStore;
+    LibreConnect::HostCookieStore m_cookieStore;
+    LibreConnect::DownloadPayloadUtils::ZipStreamWriter m_zipWriter;
+
     QPointer<QNetworkReply> m_activeReply;
     QPointer<QWebEngineDownloadRequest> m_activeWebDownload;
 
-    std::unique_ptr<QSaveFile> m_activeZipFile;
-    bool m_zipMagicChecked = false;
-    bool m_zipMagicValid = false;
-    bool m_zipWriteError = false;
-    QByteArray m_zipMagicBuf;
-
-    QString m_serverBaseUrl;
-    QVariantList m_serverProfiles;
-    QSet<QString> m_confirmedAdobeHosts;
-    QHash<QString, QList<QNetworkCookie>> m_cookiesByHost;
-    QList<QPair<QNetworkCookie, QUrl>> m_pendingInjectedCookies;
     QString m_downloadsDir;
     bool m_downloading = false;
     QString m_downloadFileName;
@@ -204,7 +193,6 @@ private:
     QString m_lastDownloadedZipPath;
     QString m_lastDownloadedZipName;
     QString m_lastError;
-    int m_cookieCount = 0;
     int m_pdfRequestSerial = 0;
     int m_zipRequestSerial = 0;
     bool m_webEnginePdfBridgeReady = false;

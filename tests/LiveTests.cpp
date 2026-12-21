@@ -38,8 +38,11 @@
 #include "LiveFlvTagReader.h"
 #include "LiveFrameDemuxer.h"
 #include "LiveMediaPublisher.h"
+#include "LiveMediaRelay.h"
+#include "LiveProtocolCodec.h"
 #include "LiveRoomBootstrap.h"
 #include "LiveRoomClient.h"
+#include "LiveRoomState.h"
 #include "LiveSessionRecorder.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
@@ -94,6 +97,9 @@ private slots:
     void testWebViewBootstrapFallbackAndHtmlConnect();
     void testLiveSessionRecorderRoundTrip();
     void testLiveRoomClientWrapper404AndCasBootstrap();
+    void testLiveProtocolCodecEdgeCases();
+    void testLiveRoomStateRightsAndEchoSuppression();
+    void testLiveMediaRelayChunkReassemblyAndStalePrune();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -2715,6 +2721,256 @@ void LiveTests::testLiveRoomClientWrapper404AndCasBootstrap()
         QStringLiteral("https://vc.sbu.ac.ir/ac/r9001/"));
     QVERIFY(escapedSwfInfo.valid);
     QCOMPARE(escapedSwfInfo.ticket, QStringLiteral("sbuticket123456"));
+}
+
+void LiveTests::testLiveProtocolCodecEdgeCases()
+{
+    namespace Codec = LibreConnect::LiveProtocolCodec;
+
+    // Role normalization & sort ranks
+    QCOMPARE(Codec::normalizeRole(QStringLiteral("Hosts")), QStringLiteral("host"));
+    QCOMPARE(Codec::normalizeRole(QStringLiteral("owner")), QStringLiteral("host"));
+    QCOMPARE(Codec::normalizeRole(QStringLiteral("Presenters")), QStringLiteral("presenter"));
+    QCOMPARE(Codec::normalizeRole(QString()), QStringLiteral("viewer"));
+    QVERIFY(Codec::roleSortRank(QStringLiteral("host")) < Codec::roleSortRank(QStringLiteral("presenter")));
+    QVERIFY(Codec::roleSortRank(QStringLiteral("presenter")) < Codec::roleSortRank(QStringLiteral("viewer")));
+
+    // Stream-to-user matching boundary safety
+    QVERIFY(Codec::streamNameMatchesUserId(QStringLiteral("public/all/cameraVoip_12"), QStringLiteral("12")));
+    QVERIFY(Codec::streamNameMatchesUserId(QStringLiteral("cameraVoip_12"), QStringLiteral("12")));
+    QVERIFY(!Codec::streamNameMatchesUserId(QStringLiteral("public/all/cameraVoip_123"), QStringLiteral("12")));
+    QVERIFY(!Codec::streamNameMatchesUserId(QStringLiteral("mycameraVoip_12"), QStringLiteral("12")));
+    QVERIFY(!Codec::streamNameMatchesUserId(QStringLiteral("public/all/cameraVoip_12"), QString()));
+
+    // unwrapArg0 respects maxDepth = 3
+    QJsonObject deep{{QStringLiteral("leaf"), 1}};
+    for (int i = 0; i < 4; ++i) {
+        deep = QJsonObject{{QStringLiteral("arg_0"), deep}};
+    }
+    QVERIFY(Codec::unwrapArg0(deep).contains(QStringLiteral("arg_0")));
+    QVERIFY(Codec::unwrapArg0(deep, 4).contains(QStringLiteral("leaf")));
+
+    // Optional bool string parsing
+    QCOMPARE(Codec::jsonValueToOptionalBool(QStringLiteral("allowed")), std::optional<bool>(true));
+    QCOMPARE(Codec::jsonValueToOptionalBool(QStringLiteral("revoked")), std::optional<bool>(false));
+    QCOMPARE(Codec::jsonValueToOptionalBool(QStringLiteral("OFF")), std::optional<bool>(false));
+    QCOMPARE(Codec::jsonValueToOptionalBool(QStringLiteral("maybe")), std::optional<bool>(std::nullopt));
+
+    // extractSyncEvents: oldValue fallback, top-level data map, and null wrapper guard
+    const QJsonObject soSyncObj{
+        {QStringLiteral("type"), QStringLiteral("SOSync")},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("slotB"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Bob")}}}}},
+        {QStringLiteral("changeList"), QJsonArray{
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")},
+                        {QStringLiteral("name"), QStringLiteral("slotA")},
+                        {QStringLiteral("oldValue"), QJsonObject{{QStringLiteral("arg_0"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Alice")}}}}}},
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")},
+                        {QStringLiteral("name"), QStringLiteral("slotB")}},
+            QJsonObject{{QStringLiteral("code"), QStringLiteral("change")},
+                        {QStringLiteral("name"), QStringLiteral("slotNull")},
+                        {QStringLiteral("newValue"), QJsonValue::Null}}
+        }}
+    };
+    const auto events = Codec::extractSyncEvents(soSyncObj, QStringLiteral("SOSync"));
+    QCOMPARE(events.size(), 3);
+    QCOMPARE(events.at(0).newValue.toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Alice"));
+    QCOMPARE(events.at(1).newValue.toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Bob"));
+    QVERIFY(events.at(2).newValue.isNull());
+
+    // Chat HTML cleanup, typing filter, sorting & dedup key
+    QCOMPARE(Codec::cleanChatText(QStringLiteral("<p>Hello<br/>&amp; <b>world</b></p>")),
+             QStringLiteral("Hello\n& world"));
+    const QJsonObject chatMap{
+        {QStringLiteral("2"), QJsonObject{{QStringLiteral("fromName"), QStringLiteral("B")}, {QStringLiteral("text"), QStringLiteral("second")}, {QStringLiteral("when"), 2000}}},
+        {QStringLiteral("1"), QJsonObject{{QStringLiteral("fromName"), QStringLiteral("A")}, {QStringLiteral("text"), QStringLiteral("first")}, {QStringLiteral("when"), 1000}}},
+        {QStringLiteral("3"), QJsonObject{{QStringLiteral("fromName"), QStringLiteral("C")}, {QStringLiteral("text"), QStringLiteral("typing")}, {QStringLiteral("typingStatus"), 6}}}
+    };
+    const auto msgs = Codec::parseChatPayload(QJsonObject{{QStringLiteral("history"), chatMap}});
+    QCOMPARE(msgs.size(), 2);
+    QCOMPARE(msgs.at(0).cleanText, QStringLiteral("first"));
+    QCOMPARE(msgs.at(1).cleanText, QStringLiteral("second"));
+    QVERIFY(msgs.at(0).dedupKey.startsWith(QStringLiteral("when:1000|")));
+
+    // FLV guards & outbound video chunking
+    QVERIFY(!Codec::isValidFlvVideoPayload(QByteArrayLiteral("\x17")));
+    QVERIFY(!Codec::isValidFlvVideoPayload(QByteArrayLiteral("F0V0V123456789012")));
+    QVERIFY(Codec::isValidFlvVideoPayload(QByteArrayLiteral("\x17\x00\x00\x00")));
+    QVERIFY(Codec::isAvcSeqHeader(QByteArrayLiteral("\x17\x00\x01")));
+    QVERIFY(Codec::isFlvVideoKeyframe(QByteArrayLiteral("\x17\x01\x02")));
+    QVERIFY(!Codec::isFlvVideoKeyframe(QByteArrayLiteral("\x27\x01\x02")));
+    QVERIFY(Codec::isAacSeqHeader(QByteArrayLiteral("\xAF\x00\x12")));
+    QVERIFY(!Codec::isValidFlvAudioPayload(QByteArrayLiteral("\x90\x00")));
+    QVERIFY(Codec::isValidFlvAudioPayload(QByteArrayLiteral("\x62\x55")));
+
+    QVERIFY(Codec::buildOutboundVideoPayloads(QByteArray()).isEmpty());
+    const QByteArray rawVideo(10, 'V');
+    const auto unchunked = Codec::buildOutboundVideoPayloads(rawVideo, 0);
+    QCOMPARE(unchunked.size(), 1);
+    QCOMPARE(unchunked.at(0), rawVideo);
+    const auto chunked = Codec::buildOutboundVideoPayloads(rawVideo, 4);
+    QCOMPARE(chunked.size(), 3);
+    QCOMPARE(static_cast<quint8>(chunked.at(0).at(1)), static_cast<quint8>(2));
+    QCOMPARE(static_cast<quint8>(chunked.at(1).at(1)), static_cast<quint8>(1));
+    QCOMPARE(static_cast<quint8>(chunked.at(2).at(1)), static_cast<quint8>(0));
+    QCOMPARE(chunked.at(2).size(), 2 + 2);
+
+    // Outbound command builders
+    QCOMPARE(Codec::makeHandshakeCommands().size(), 3);
+    QCOMPARE(Codec::makeConnectCommand(QStringLiteral("rtmp://h/app"), QStringLiteral("tk"), QStringLiteral("https://h/s")).value(QStringLiteral("method")).toString(),
+             QStringLiteral("connect"));
+    QCOMPARE(Codec::makeSendChatCommand(QStringLiteral("pod1"), QStringLiteral("hi"), QStringLiteral("Me"), 7).value(QStringLiteral("method-name")).toString(),
+             QStringLiteral("clientToServerCall"));
+    QCOMPARE(Codec::makeSendChatCommand(QString(), QStringLiteral("hi"), QStringLiteral("Me"), 8).value(QStringLiteral("method-name")).toString(),
+             QStringLiteral("sendChatMessage"));
+    QCOMPARE(Codec::makeRaiseHandCommand(QStringLiteral("42"), true, QStringLiteral("Me"), 9).value(QStringLiteral("method-name")).toString(),
+             QStringLiteral("userMgrCall"));
+    QCOMPARE(Codec::makeCloseStreamCommand(QStringLiteral("nsID_1")).value(QStringLiteral("method")).toString(),
+             QStringLiteral("closeStream"));
+    QCOMPARE(Codec::makeDeleteStreamCommand(QStringLiteral("nsID_1")).value(QStringLiteral("method")).toString(),
+             QStringLiteral("deleteStream"));
+}
+
+void LiveTests::testLiveRoomStateRightsAndEchoSuppression()
+{
+    LibreConnect::LiveRoomState state;
+    state.setUserIdentity(QStringLiteral("100"), QStringLiteral("Student"), QStringLiteral("viewer"));
+
+    // Attendee role sorting & source-scoped clear
+    QVERIFY(state.upsertAttendee(QJsonObject{{QStringLiteral("userID"), 1}, {QStringLiteral("fullName"), QStringLiteral("Zara")}, {QStringLiteral("role"), QStringLiteral("viewer")}},
+                                 QStringLiteral("1"), QStringLiteral("soA")).attendeeUpdated);
+    QVERIFY(state.upsertAttendee(QJsonObject{{QStringLiteral("userID"), 2}, {QStringLiteral("fullName"), QStringLiteral("Prof")}, {QStringLiteral("role"), QStringLiteral("host")}},
+                                 QStringLiteral("2"), QStringLiteral("soB")).attendeeUpdated);
+    QVERIFY(state.upsertAttendee(QJsonObject{{QStringLiteral("userID"), 3}, {QStringLiteral("fullName"), QStringLiteral("TA")}, {QStringLiteral("role"), QStringLiteral("presenter")}},
+                                 QStringLiteral("3"), QStringLiteral("soB")).attendeeUpdated);
+    const QVariantList sorted = state.attendeesVariant();
+    QCOMPARE(sorted.size(), 3);
+    QCOMPARE(sorted.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Prof"));
+    QCOMPARE(sorted.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("TA"));
+    QCOMPARE(sorted.at(2).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Zara"));
+    QVERIFY(state.clearAttendeesBySourceSo(QStringLiteral("soA")));
+    QCOMPARE(state.attendeesVariant().size(), 2);
+    QVERIFY(state.removeAttendee(QStringLiteral("3"), QStringLiteral("soB")));
+    QCOMPARE(state.attendeesVariant().size(), 1);
+
+    // Chat dedup, self-echo suppression & max history cap
+    state.recordPendingLocalChat(QStringLiteral("Hello class"));
+    QVERIFY(!state.appendChatMessage(QStringLiteral("Student"), QStringLiteral("Fallback"), QStringLiteral("Hello class"), true).appended);
+    QVERIFY(state.appendChatMessage(QStringLiteral("Other"), QStringLiteral("Fallback"), QStringLiteral("Hi"), true, QStringLiteral("k1")).appended);
+    QVERIFY(!state.appendChatMessage(QStringLiteral("Other"), QStringLiteral("Fallback"), QStringLiteral("Hi"), true, QStringLiteral("k1")).appended);
+    for (int i = 0; i < LibreConnect::LiveRoomState::kMaxLiveChatHistory + 10; ++i) {
+        QVERIFY(state.appendChatMessage(QStringLiteral("Other"), QStringLiteral("Fallback"), QStringLiteral("msg %1").arg(i), false).appended);
+    }
+    QCOMPARE(state.chatMessages().size(), LibreConnect::LiveRoomState::kMaxLiveChatHistory);
+
+    // Pod discovery ignores chatPreferences and extracts nested FtChat/FtStage
+    const QJsonObject layout{
+        {QStringLiteral("pods"), QJsonObject{
+            {QStringLiteral("chatPreferences"), QJsonObject{{QStringLiteral("id"), QStringLiteral("chatPreferences")}}},
+            {QStringLiteral("FtChat1"), QJsonObject{{QStringLiteral("podType"), QStringLiteral("FtChat")}, {QStringLiteral("podID"), QStringLiteral("FtChat1")}}},
+            {QStringLiteral("FtStage1"), QJsonObject{{QStringLiteral("podType"), QStringLiteral("FtStage")}, {QStringLiteral("podID"), QStringLiteral("FtStage1")}}}
+        }}
+    };
+    const auto pods = LibreConnect::LiveRoomState::discoverPodsFromValue(QStringLiteral("layout1"), layout);
+    QCOMPARE(pods.chatPods.size(), 1);
+    QCOMPARE(pods.chatPods.at(0).podId, QStringLiteral("FtChat1"));
+    QCOMPARE(pods.stageSharedObjects.size(), 1);
+    QVERIFY(state.markSoSubscribed(QStringLiteral("public/all/roomInfo")));
+    QVERIFY(!state.markSoSubscribed(QStringLiteral("public/all/roomInfo")));
+    QVERIFY(state.markChatPodSubscribed(QStringLiteral("FtChat1"), QString()));
+    QVERIFY(!state.markChatPodSubscribed(QStringLiteral("FtChat1"), QString()));
+    state.trackChatHistoryResponder(11);
+    QVERIFY(state.takeChatHistoryResponder(11));
+    QVERIFY(!state.takeChatHistoryResponder(11));
+
+    // Rights state machine
+    auto r = state.updatePublishRightsFromRoomOrStage(QJsonObject{{QStringLiteral("allParticipantsAudio"), true}}, false);
+    QVERIFY(r.changed && r.canPublishAudio && !r.canPublishVideo);
+    // Stage updates must NOT overwrite room-level audio rights
+    r = state.updatePublishRightsFromRoomOrStage(QJsonObject{{QStringLiteral("allParticipantsAudio"), false}, {QStringLiteral("allParticipantsVideo"), true}}, true);
+    QVERIFY(r.canPublishAudio && r.canPublishVideo);
+    // Explicit user override takes precedence over room allow
+    r = state.updatePublishRightsFromUserObj(QJsonObject{{QStringLiteral("audioRights"), false}});
+    QVERIFY(!r.canPublishAudio && r.canPublishVideo);
+    // Privileged role overrides explicit deny
+    QVERIFY(state.setUserRole(QStringLiteral("host")));
+    r = state.recomputePublishRights();
+    QVERIFY(r.canPublishAudio && r.canPublishVideo);
+
+    state.reset();
+    QCOMPARE(state.attendeesVariant().size(), 0);
+    QCOMPARE(state.chatMessages().size(), 0);
+    QVERIFY(!state.canPublishAudio() && !state.canPublishVideo());
+}
+
+void LiveTests::testLiveMediaRelayChunkReassemblyAndStalePrune()
+{
+    LibreConnect::LiveRoomState state;
+    state.upsertAttendee(QJsonObject{{QStringLiteral("userID"), 10}, {QStringLiteral("fullName"), QStringLiteral("Dr Host")}, {QStringLiteral("role"), QStringLiteral("host")}},
+                         QStringLiteral("10"), QStringLiteral("userList"));
+    state.upsertAttendee(QJsonObject{{QStringLiteral("userID"), 20}, {QStringLiteral("fullName"), QStringLiteral("Viewer")}, {QStringLiteral("role"), QStringLiteral("viewer")}},
+                         QStringLiteral("20"), QStringLiteral("userList"));
+
+    LibreConnect::LiveMediaRelay relay;
+    int nextNs = 0;
+
+    const auto subViewer = relay.subscribeStream(QStringLiteral("public/all/cameraVoip_20"), nextNs);
+    QVERIFY(subViewer.isNew);
+    const auto dupViewer = relay.subscribeStream(QStringLiteral("public/all/cameraVoip_20"), nextNs, QStringLiteral("20"), QStringLiteral("Viewer"));
+    QVERIFY(!dupViewer.isNew && dupViewer.metadataUpdated);
+    const auto subHost = relay.subscribeStream(QStringLiteral("public/all/cameraVoip_10"), nextNs);
+    QVERIFY(subHost.isNew);
+    const auto subScreen = relay.subscribeStream(QStringLiteral("public/all/screenshare_10"), nextNs);
+    QVERIFY(subScreen.isNew);
+
+    // Audio routing with 2-byte zero prefix + AAC seq header cache
+    const QByteArray aacInit = QByteArrayLiteral("\xAF\x00\x12\x10");
+    const QByteArray prefixedAudio = QByteArrayLiteral("\x00\x00") + aacInit;
+    const auto audioRes = relay.handleBinaryFrame(
+        LibreConnect::LiveFrameDemuxer::mux(0x08, 100, subHost.nsId, prefixedAudio), nullptr, false);
+    QVERIFY(audioRes.matchedStream && audioRes.mediaUrlsChanged);
+    QCOMPARE(relay.findStream(subHost.nsId)->audioInitPayload, aacInit);
+
+    // Dual webcam muxer on cameraVoip streams + role sorting (host before viewer)
+    const QByteArray h264Keyframe = QByteArrayLiteral("\x17\x00\x00\x00\x00\x01\x42\x00\x1E");
+    const QByteArray chunk0 = QByteArrayLiteral("\x00\x01") + h264Keyframe.left(4);
+    const QByteArray chunk1 = QByteArrayLiteral("\x00\x00") + h264Keyframe.mid(4);
+    QVERIFY(!relay.handleBinaryFrame(LibreConnect::LiveFrameDemuxer::mux(0x04, 150, subViewer.nsId, chunk0), nullptr, false).mediaUrlsChanged);
+    const auto v2 = relay.handleBinaryFrame(LibreConnect::LiveFrameDemuxer::mux(0x04, 150, subViewer.nsId, chunk1), nullptr, false);
+    QVERIFY(v2.streamsChanged && v2.mediaUrlsChanged);
+    QVERIFY(relay.handleBinaryFrame(LibreConnect::LiveFrameDemuxer::mux(0x04, 160, subHost.nsId, chunk0), nullptr, false).matchedStream);
+    QVERIFY(relay.handleBinaryFrame(LibreConnect::LiveFrameDemuxer::mux(0x04, 160, subHost.nsId, chunk1), nullptr, false).mediaUrlsChanged);
+
+    const auto media = relay.rebuildMediaUrls(state);
+    QCOMPARE(media.webcamStreams.size(), 2);
+    QCOMPARE(media.webcamStreams.at(0).toMap().value(QStringLiteral("speakerName")).toString(), QStringLiteral("Dr Host"));
+
+    // F0V0V screenshare notice + clear on valid frame
+    const QByteArray f0v0vPayload = QByteArray("\x00\x00", 2) + QByteArrayLiteral("F0V0V123456789012");
+    const auto badScreen = relay.handleBinaryFrame(
+        LibreConnect::LiveFrameDemuxer::mux(0x04, 200, subScreen.nsId, f0v0vPayload), nullptr, false);
+    QCOMPARE(badScreen.codecNotice, LibreConnect::LiveMediaRelay::CodecNoticeKind::ScreenshareF0V0V);
+    const auto goodScreen = relay.handleBinaryFrame(
+        LibreConnect::LiveFrameDemuxer::mux(0x04, 220, subScreen.nsId, QByteArrayLiteral("\x00\x00") + h264Keyframe), nullptr, false);
+    QVERIFY(goodScreen.clearScreenshareNotice);
+
+    // Oversized chunk (>4 MB) resets buffer safely without crashing
+    const QByteArray bigChunk = QByteArrayLiteral("\x00\x01") + QByteArray(LibreConnect::LiveMediaRelay::kMaxReassembledVideoBytes + 8, 'X');
+    const auto bigRes = relay.handleBinaryFrame(
+        LibreConnect::LiveFrameDemuxer::mux(0x04, 250, subScreen.nsId, bigChunk), nullptr, false);
+    QVERIFY(bigRes.matchedStream && !bigRes.mediaUrlsChanged);
+
+    // Stale webcam pruning
+    const qint64 now = relay.findStream(subViewer.nsId)->lastVideoPacketMs;
+    QVERIFY(!relay.checkStaleWebcamStreams(now + LibreConnect::LiveMediaRelay::kWebcamInactivityMs - 100));
+    QVERIFY(relay.checkStaleWebcamStreams(now + LibreConnect::LiveMediaRelay::kWebcamInactivityMs + 10));
+    QCOMPARE(relay.rebuildMediaUrls(state).webcamStreams.size(), 0);
+
+    // Unsubscribe & clear cleanly stop and destroy owned muxers
+    const auto unsub = relay.unsubscribeStream(subScreen.nsId);
+    QVERIFY(unsub.removed && unsub.removedKind == QLatin1String("screenshare"));
+    QCOMPARE(relay.streamCount(), 2);
+    relay.clear();
+    QCOMPARE(relay.streamCount(), 0);
 }
 
 QTEST_MAIN(LiveTests)

@@ -149,8 +149,14 @@ qt_add_qml_module(libreconnect_lib
         src/player/TimelineEngine.cpp
         src/player/MpvItem.h
         src/player/MpvItem.cpp
+        src/web/DownloadPayloadUtils.h
+        src/web/DownloadPayloadUtils.cpp
+        src/web/HostCookieStore.h
+        src/web/HostCookieStore.cpp
         src/web/RecordingQueueModel.h
         src/web/RecordingQueueModel.cpp
+        src/web/ServerProfileStore.h
+        src/web/ServerProfileStore.cpp
         src/web/WebSessionManager.h
         src/web/WebSessionManager.cpp
         src/live/LiveFlvMuxer.h
@@ -161,10 +167,16 @@ qt_add_qml_module(libreconnect_lib
         src/live/LiveFrameDemuxer.cpp
         src/live/LiveMediaPublisher.h
         src/live/LiveMediaPublisher.cpp
+        src/live/LiveMediaRelay.h
+        src/live/LiveMediaRelay.cpp
+        src/live/LiveProtocolCodec.h
+        src/live/LiveProtocolCodec.cpp
         src/live/LiveRoomBootstrap.h
         src/live/LiveRoomBootstrap.cpp
         src/live/LiveRoomClient.h
         src/live/LiveRoomClient.cpp
+        src/live/LiveRoomState.h
+        src/live/LiveRoomState.cpp
         src/live/LiveSessionRecorder.h
         src/live/LiveSessionRecorder.cpp
         src/export/SrtSubtitleWriter.h
