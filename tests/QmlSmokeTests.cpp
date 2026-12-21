@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QJSEngine>
 #include <QPointF>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -93,6 +94,7 @@ private slots:
     void testAllComponentsOffscreenSmoke();
     void testPhase2BInteractiveContracts();
     void testLanguagePickerAndLiveSwitch();
+    void testSbuRecordingToolbarAndScannerJs();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1801,6 +1803,171 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
     QMutexLocker locker(&capturedLog().mutex);
     QVERIFY2(capturedLog().runtimeErrors.isEmpty(),
              qPrintable(capturedLog().runtimeErrors.join(QLatin1Char('\n'))));
+}
+
+void QmlSmokeTests::testSbuRecordingToolbarAndScannerJs()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+    WebSessionManager webSession;
+    webSession.setDownloadsDir(dlDir.path());
+
+    // 1) LiveClassToolbar enables Download Session ZIP on ?session= recording URL without showing ?session= in urlInput
+    QQmlEngine qmlEngine;
+    QQmlComponent tbComp(&qmlEngine, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/LiveClassToolbar.qml")));
+    QVERIFY2(tbComp.isReady(), qPrintable(tbComp.errorString()));
+    std::unique_ptr<QObject> tb(tbComp.createWithInitialProperties({
+        {QStringLiteral("width"), 1024},
+        {QStringLiteral("webSession"), QVariant::fromValue(&webSession)},
+        {QStringLiteral("currentRecordingUrl"), QStringLiteral("https://vc1.sbu.ac.ir/rec1001/?session=breezsecret")}
+    }));
+    QVERIFY2(tb != nullptr, qPrintable(tbComp.errorString()));
+    QCoreApplication::processEvents();
+    QVERIFY(QMetaObject::invokeMethod(tb.get(), "setUrlTextIfUnfocused",
+                                      Q_ARG(QVariant, QStringLiteral("https://vc1.sbu.ac.ir/rec1001/"))));
+    QVERIFY(!tb->property("urlInputText").toString().contains(QStringLiteral("session=")));
+    QObject *dlBtn = nullptr;
+    for (QObject *child : tb->findChildren<QObject *>()) {
+        if (child->inherits("QQuickAbstractButton")
+            && child->property("text").toString() == QStringLiteral("Download Session ZIP")) {
+            dlBtn = child;
+            break;
+        }
+    }
+    QVERIFY(dlBtn != nullptr);
+    QVERIFY(dlBtn->property("visible").toBool());
+    QVERIFY(dlBtn->property("enabled").toBool());
+
+    // 2) Execute the real scanPageForRecordings & extractHtmlViewRedirectUrl JS extracted from LiveClassView.qml
+    QFile qmlFile(QStringLiteral(":/qt/qml/LibreConnect/qml/LiveClassView.qml"));
+    QVERIFY(qmlFile.open(QIODevice::ReadOnly));
+    const QString qmlSource = QString::fromUtf8(qmlFile.readAll());
+
+    const int fnStart = qmlSource.indexOf(QStringLiteral("function extractHtmlViewRedirectUrl(rawUrl)"));
+    const int fnEnd = qmlSource.indexOf(QStringLiteral("function navigateTo(rawUrl)"), fnStart);
+    QVERIFY(fnStart >= 0 && fnEnd > fnStart);
+    const QString redirectFnJs = qmlSource.mid(fnStart, fnEnd - fnStart);
+
+    const int scanStart = qmlSource.indexOf(QStringLiteral("const js = `"));
+    const int tickOpen = qmlSource.indexOf(QLatin1Char('`'), scanStart);
+    const int tickClose = qmlSource.indexOf(QLatin1Char('`'), tickOpen + 1);
+    QVERIFY(scanStart >= 0 && tickOpen > scanStart && tickClose > tickOpen);
+    QString scanJs = qmlSource.mid(tickOpen + 1, tickClose - tickOpen - 1);
+    scanJs.replace(QStringLiteral("${sessionFallbackPrefix}"), QStringLiteral("\"Session \""));
+    // Unescape JS template-literal escaping (\\ -> \) as Qt's QML JS engine does at runtime
+    scanJs.replace(QStringLiteral("\\\\"), QStringLiteral("\\"));
+
+    QJSEngine js;
+    const QJSValue redirRes = js.evaluate(QStringLiteral("(function() { %1; return {\n"
+        "  after: extractHtmlViewRedirectUrl('https://vc1.sbu.ac.ir/system/get-player?urlPath=%2Fclass-123%2F&session=breez123'),\n"
+        "  before: extractHtmlViewRedirectUrl('https://vc1.sbu.ac.ir/system/get-player?BREEZESESSION=bs999&urlPath=%2Frec456%2F'),\n"
+        "  dedup: extractHtmlViewRedirectUrl('https://vc1.sbu.ac.ir/system/get-player?session=outer&urlPath=%2Fp123456%2F%3Fsession%3Dinner')\n"
+        "}; })()").arg(redirectFnJs));
+    QVERIFY2(!redirRes.isError(), qPrintable(redirRes.toString()));
+    QCOMPARE(redirRes.property(QStringLiteral("after")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/class-123/?html-view=true&session=breez123"));
+    QCOMPARE(redirRes.property(QStringLiteral("before")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec456/?html-view=true&BREEZESESSION=bs999"));
+    QCOMPARE(redirRes.property(QStringLiteral("dedup")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/p123456/?session=inner&html-view=true"));
+
+    const QString mockDom = QStringLiteral(
+        "var mkCell = function(t) { return { textContent: t }; };\n"
+        "var mkAnchor = function(href, text, rowCells, onclick) {\n"
+        "  var tr = rowCells ? { querySelectorAll: function() { return rowCells; } } : null;\n"
+        "  return {\n"
+        "    href: href,\n"
+        "    textContent: text,\n"
+        "    getAttribute: function(k) { return k === 'onclick' ? (onclick || '') : (k === 'href' ? href : ''); },\n"
+        "    closest: function(sel) { return sel === 'tr' ? tr : null; }\n"
+        "  };\n"
+        "};\n"
+        "var els = [\n"
+        "  mkAnchor('https://lms2.sbu.ac.ir/mod/onlineclass/view.php?id=12&action=recording.list', 'Moodle', null, ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/class-123/?html-view=true&session=breezlive', 'Live', null, ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/badtok1/?BREEZESESSION=bad;tok', 'BadSemi', null, ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/badtok2/?session=breez%3Bbad', 'BadEncodedSemi', null, ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/class-456/?html-view=true&pbmode=offline&session=breezpb&extra=1#top', 'مشاهده',\n"
+        "           [mkCell('۱'), mkCell('۱۴۰۵/۰۲/۱۰'), mkCell('۱۴:۳۰ - ۱۶:۰۰'), mkCell('جلسه سوم - سیستم‌های خطی'), mkCell('مشاهده')], ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/ab12cd34/?BREEZESESSION=bs_7788&foo=bar#sec', 'لينك',\n"
+        "           [mkCell('2'), mkCell('2026-04-12'), mkCell('09:15'), mkCell('Lecture 4'), mkCell('View')], ''),\n"
+        "  mkAnchor('https://example.com/item/?session=plain_tok_1234', 'BadHost', null, ''),\n"
+        "  mkAnchor('https://vc1.sbu.ac.ir/playback/?session=breez99', 'Marker', null, '')\n"
+        "];\n"
+        "var window = { location: { origin: 'https://lms2.sbu.ac.ir', href: 'https://lms2.sbu.ac.ir/mod/onlineclass/view.php?id=12' } };\n"
+        "var document = {\n"
+        "  title: 'SBU Signals Course',\n"
+        "  getElementById: function() { return null; },\n"
+        "  querySelectorAll: function(sel) { return sel === 'a[href], [onclick]' ? els : []; }\n"
+        "};\n");
+    const QJSValue scanRes = js.evaluate(mockDom + QStringLiteral("var __r = ") + scanJs + QStringLiteral("; __r;"));
+    QVERIFY2(!scanRes.isError(), qPrintable(scanRes.toString()));
+    const QVariantMap resMap = scanRes.toVariant().toMap();
+    const QVariantList sessions = resMap.value(QStringLiteral("sessions")).toList();
+    QCOMPARE(sessions.size(), 2);
+
+    const QVariantMap s0 = sessions.at(0).toMap();
+    QCOMPARE(s0.value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/class-456/?pbmode=offline&session=breezpb"));
+    QCOMPARE(s0.value(QStringLiteral("title")).toString(), QStringLiteral("جلسه سوم - سیستم‌های خطی"));
+    QCOMPARE(s0.value(QStringLiteral("date")).toString(), QStringLiteral("۱۴۰۵/۰۲/۱۰"));
+    QCOMPARE(s0.value(QStringLiteral("time")).toString(), QStringLiteral("۱۴:۳۰"));
+
+    const QVariantMap s1 = sessions.at(1).toMap();
+    QCOMPARE(s1.value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?BREEZESESSION=bs_7788"));
+    QCOMPARE(s1.value(QStringLiteral("title")).toString(), QStringLiteral("Lecture 4"));
+    QCOMPARE(s1.value(QStringLiteral("date")).toString(), QStringLiteral("2026-04-12"));
+    QCOMPARE(s1.value(QStringLiteral("time")).toString(), QStringLiteral("09:15"));
+
+    // 3) Execute real transientSessionUrl helpers extracted from LiveClassView.qml
+    const int transStart = qmlSource.indexOf(QStringLiteral("function isValidSessionTokenValue(rawTok)"));
+    const int transEnd = qmlSource.indexOf(QStringLiteral("function openExternalRoomUrl("), transStart);
+    QVERIFY(transStart >= 0 && transEnd > transStart);
+    const QString transJs = qmlSource.mid(transStart, transEnd - transStart);
+    const QJSValue transRes = js.evaluate(QStringLiteral(
+        "(function() {\n"
+        "  var root = {\n"
+        "    transientSessionUrl: '',\n"
+        "    isAdobeConnectRecordingUrl: function(u) {\n"
+        "      return /\\/rec\\d+\\/?\\?(?!.*html-view=).*session=/i.test(u)\n"
+        "          || /\\/rec\\d+\\/?\\?.*pbmode=.*session=/i.test(u);\n"
+        "    }\n"
+        "  };\n"
+        "  %1\n"
+        "  root.isValidSessionTokenValue = isValidSessionTokenValue;\n"
+        "  root.extractNormalizedOriginAndPath = extractNormalizedOriginAndPath;\n"
+        "  root.rememberTransientSessionUrl = rememberTransientSessionUrl;\n"
+        "  root.effectiveRecordingCandidateUrl = effectiveRecordingCandidateUrl;\n"
+        "  root.rememberTransientSessionUrl('https://vc1.sbu.ac.ir/rec12345/?session=breez_ok_99#frag', 'https://vc1.sbu.ac.ir/rec12345/');\n"
+        "  var saved = root.transientSessionUrl;\n"
+        "  var effSame = root.effectiveRecordingCandidateUrl('https://vc1.sbu.ac.ir/rec12345');\n"
+        "  var effPort = root.effectiveRecordingCandidateUrl('HTTPS://VC1.SBU.AC.IR:443/rec12345/');\n"
+        "  var effOtherPath = root.effectiveRecordingCandidateUrl('https://vc1.sbu.ac.ir/other/');\n"
+        "  var effOtherHost = root.effectiveRecordingCandidateUrl('https://vc2.sbu.ac.ir/rec12345/');\n"
+        "  root.rememberTransientSessionUrl('connectpro://vc1.sbu.ac.ir/rec12345/?pbmode=offline&session=bad%3Btok', 'https://vc1.sbu.ac.ir/rec12345/?pbmode=offline&html-view=true');\n"
+        "  var badDeep = root.transientSessionUrl;\n"
+        "  root.rememberTransientSessionUrl('connectpro://vc1.sbu.ac.ir/rec12345/?pbmode=offline&session=breez_dl_77', 'https://vc1.sbu.ac.ir/rec12345/?pbmode=offline&html-view=true');\n"
+        "  var goodDeep = root.transientSessionUrl;\n"
+        "  root.rememberTransientSessionUrl('https://vc1.sbu.ac.ir/rec12345/?html-view=true&session=breez_live', 'https://vc1.sbu.ac.ir/rec12345/?html-view=true');\n"
+        "  var liveSuppressed = root.transientSessionUrl;\n"
+        "  return { saved: saved, effSame: effSame, effPort: effPort, effOtherPath: effOtherPath, effOtherHost: effOtherHost, badDeep: badDeep, goodDeep: goodDeep, liveSuppressed: liveSuppressed };\n"
+        "})()").arg(transJs));
+    QVERIFY2(!transRes.isError(), qPrintable(transRes.toString()));
+    QCOMPARE(transRes.property(QStringLiteral("saved")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?session=breez_ok_99"));
+    QCOMPARE(transRes.property(QStringLiteral("effSame")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?session=breez_ok_99"));
+    QCOMPARE(transRes.property(QStringLiteral("effPort")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?session=breez_ok_99"));
+    QCOMPARE(transRes.property(QStringLiteral("effOtherPath")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/other/"));
+    QCOMPARE(transRes.property(QStringLiteral("effOtherHost")).toString(),
+             QStringLiteral("https://vc2.sbu.ac.ir/rec12345/"));
+    QVERIFY(transRes.property(QStringLiteral("badDeep")).toString().isEmpty());
+    QCOMPARE(transRes.property(QStringLiteral("goodDeep")).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?pbmode=offline&html-view=true&session=breez_dl_77"));
+    QVERIFY(transRes.property(QStringLiteral("liveSuppressed")).toString().isEmpty());
 }
 
 QTEST_MAIN(QmlSmokeTests)

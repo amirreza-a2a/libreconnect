@@ -57,6 +57,10 @@ WebSessionManager::WebSessionManager(QObject *parent)
 
     connect(&m_recordingQueue, &RecordingQueueModel::detectedRecordingUrl,
             this, [this](const QString &recUrl) { noteVisitedUrl(QUrl(recUrl)); });
+    connect(&m_recordingQueue, &RecordingQueueModel::browserDownloadRequested,
+            this, [this](const QString &, const QString &recordingUrl, const QString &, bool) {
+                injectBreezeSessionFromUrl(QUrl(recordingUrl));
+            });
 }
 
 WebSessionManager::~WebSessionManager()
@@ -145,6 +149,43 @@ void WebSessionManager::setServerBaseUrl(const QString &url)
     saveServerBaseUrl(url);
 }
 
+bool WebSessionManager::injectBreezeSessionFromUrl(const QUrl &url)
+{
+    if (!url.isValid() || url.host().isEmpty()) {
+        return false;
+    }
+    const QString scheme = url.scheme().toLower();
+    if (scheme != QLatin1String("http") && scheme != QLatin1String("https")) {
+        return false;
+    }
+    const QString urlStr = url.toString();
+    if (LibreConnect::FormatUtils::isLikelyLmsWrapperUrl(urlStr) || isGenericPortalHost(urlStr)) {
+        return false;
+    }
+    const QString token = LibreConnect::FormatUtils::extractSessionTokenFromUrl(url);
+    if (token.isEmpty() || !DeepLinkParser::isValidSessionToken(token)) {
+        return false;
+    }
+    if (!isAdobeConnectServerUrl(url)) {
+        return false;
+    }
+    const QString host = LibreConnect::ServerProfileStore::normalizeHostKey(url.host());
+    if (host.isEmpty()) {
+        return false;
+    }
+
+    QNetworkCookie cookie(QByteArrayLiteral("BREEZESESSION"), token.toUtf8());
+    cookie.setDomain(host);
+    cookie.setPath(QStringLiteral("/"));
+    cookie.setSecure(scheme == QLatin1String("https"));
+    cookie.setHttpOnly(true);
+    cookie.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
+
+    const QUrl origin(LibreConnect::ServerProfileStore::originFromUrl(url, host));
+    m_cookieStore.setInjectedCookie(cookie, origin, m_cookieJar);
+    return true;
+}
+
 QVariantMap WebSessionManager::resolveAndPrepareUrl(const QString &rawUrl)
 {
     QVariantMap out;
@@ -155,19 +196,23 @@ QVariantMap WebSessionManager::resolveAndPrepareUrl(const QString &rawUrl)
         return out;
     }
 
-    noteVisitedUrl(parsed.isDeepLinkScheme ? QUrl(rawUrl.trimmed()) : QUrl(parsed.roomUrl));
+    const QString trimmed = rawUrl.trimmed();
+    const QUrl normalizedInputUrl = trimmed.contains(QLatin1String("://"))
+                                        ? QUrl(trimmed)
+                                        : QUrl(QStringLiteral("%1://%2").arg(
+                                              parsed.useHttps ? QStringLiteral("https") : QStringLiteral("http"),
+                                              trimmed));
+    noteVisitedUrl(normalizedInputUrl);
 
     bool injected = false;
     if (!parsed.sessionToken.isEmpty()) {
-        QNetworkCookie cookie(QByteArrayLiteral("BREEZESESSION"), parsed.sessionToken.toUtf8());
-        cookie.setDomain(parsed.host);
-        cookie.setPath(QStringLiteral("/"));
-        cookie.setSecure(parsed.useHttps);
-        cookie.setHttpOnly(true);
-        cookie.setExpirationDate(QDateTime::currentDateTimeUtc().addDays(1));
-
-        m_cookieStore.setInjectedCookie(cookie, QUrl(parsed.originUrl), m_cookieJar);
-        injected = true;
+        QUrl injectUrl = parsed.isDeepLinkScheme ? QUrl(parsed.roomUrl) : normalizedInputUrl;
+        if (parsed.isDeepLinkScheme) {
+            QUrlQuery q(injectUrl);
+            q.addQueryItem(QStringLiteral("session"), parsed.sessionToken);
+            injectUrl.setQuery(q);
+        }
+        injected = injectBreezeSessionFromUrl(injectUrl);
     }
 
     out.insert(QStringLiteral("valid"), true);
@@ -447,6 +492,7 @@ void WebSessionManager::downloadRecordingZip(const QString &recordingUrl, const 
         if (zipSerial != m_zipRequestSerial || !m_downloading) {
             return;
         }
+        injectBreezeSessionFromUrl(QUrl(trimmedUrl));
         startZipDownloadAttempt(zipSerial, candidates, 0, host, finalPath, cleanName, trimmedUrl);
     });
 }
@@ -811,7 +857,8 @@ void WebSessionManager::startWebEnginePdfDownload(const QUrl &targetUrl,
     emit downloadStateChanged();
 
     const int serial = m_pdfRequestSerial;
-    qInfo().noquote() << "[PdfDownload] delegating to WebEngine profile jar:" << targetUrl.toString(QUrl::RemoveUserInfo);
+    qInfo().noquote() << "[PdfDownload] delegating to WebEngine profile jar:"
+                      << LibreConnect::FormatUtils::redactUrlForDebug(targetUrl.toString(QUrl::RemoveUserInfo));
     emit webEnginePdfRequested(targetUrl, serial);
 
     QTimer::singleShot(45000, this, [this, serial]() {
@@ -941,7 +988,8 @@ void WebSessionManager::notifyWebEnginePdfPageLoaded(int requestSerial,
     }
     emit webEnginePdfCancelRequested();
     const QByteArray combined = (pageTitle + QLatin1Char('\n') + bodyText).toUtf8();
-    qInfo().noquote() << "[PdfDownload WebEngine] HTML loaded instead of download url=" << pageUrl.toString()
+    qInfo().noquote() << "[PdfDownload WebEngine] HTML loaded instead of download url="
+                      << LibreConnect::FormatUtils::redactUrlForDebug(pageUrl.toString())
                       << "title=" << pageTitle
                       << "preview=" << QString::fromUtf8(combined.left(250)).simplified();
     failPdfDownload(200,
@@ -960,7 +1008,9 @@ void WebSessionManager::notifyWebEnginePdfLoadFailed(int requestSerial,
         return;
     }
     emit webEnginePdfCancelRequested();
-    qInfo().noquote() << "[PdfDownload WebEngine] loadFailed url=" << pageUrl.toString() << "err=" << errorString;
+    qInfo().noquote() << "[PdfDownload WebEngine] loadFailed url="
+                      << LibreConnect::FormatUtils::redactUrlForDebug(pageUrl.toString())
+                      << "err=" << errorString;
     failPdfDownload(0,
                     QNetworkReply::UnknownNetworkError,
                     errorString.isEmpty() ? tr("Browser error") : errorString,

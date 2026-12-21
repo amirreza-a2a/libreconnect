@@ -49,6 +49,7 @@ private slots:
     void testServerProfileStoreMultiUniversityAndSso();
     void testHostCookieStorePrecedenceAndJarSync();
     void testDownloadPayloadUtilsZipStreamAndForm();
+    void testSbuSessionCookieInjectionAndBatchDownloads();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -850,6 +851,140 @@ void WebTests::testDownloadPayloadUtilsZipStreamAndForm()
     const auto rxProg = Utils::formatDownloadProgress(50, -1, QStringLiteral("a.pdf"), Utils::ProgressVerb::Receive);
     QCOMPARE(rxProg.progress, -1.0);
     QVERIFY(rxProg.statusText.contains(QStringLiteral("Receiving")));
+}
+
+void WebTests::testSbuSessionCookieInjectionAndBatchDownloads()
+{
+    QTemporaryDir dlDir;
+    QVERIFY(dlDir.isValid());
+
+    WebSessionManager session;
+    session.setDownloadsDir(dlDir.path());
+
+    // 1) Local QTcpServer: downloadRecordingZip() overrides stale BREEZESESSION, sends ?download=zip&session=...,
+    //    and preserves ?session=... on 404 fallback.
+    //    NOTE: staleCookie MUST be non-secure because the local QTcpServer speaks plain http://;
+    //    a secure=true cookie would never be sent over HTTP even without overriding it.
+    QNetworkCookie staleCookie(QByteArrayLiteral("BREEZESESSION"), QByteArrayLiteral("stale_old_cookie"));
+    staleCookie.setDomain(QStringLiteral("127.0.0.1"));
+    staleCookie.setPath(QStringLiteral("/"));
+    staleCookie.setSecure(false);
+    session.injectCookieForTest(staleCookie);
+    QCOMPARE(session.breezeSessionForHost(QStringLiteral("127.0.0.1")), QStringLiteral("stale_old_cookie"));
+
+    QStringList seenRequests;
+    QTcpServer srv;
+    QVERIFY(srv.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&srv, &QTcpServer::newConnection, &srv, [&srv, &seenRequests]() {
+        while (srv.hasPendingConnections()) {
+            QTcpSocket *sock = srv.nextPendingConnection();
+            QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, &seenRequests]() {
+                const QString reqText = QString::fromUtf8(sock->readAll());
+                seenRequests.append(reqText);
+                const QString firstLine = reqText.section(QLatin1Char('\n'), 0, 0).trimmed();
+                const QByteArray body = firstLine.contains(QStringLiteral("download=zip"))
+                    ? QByteArrayLiteral("<html><title>404 Not Found</title><body>Not Found</body></html>")
+                    : (QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'S'));
+                const QByteArray status = firstLine.contains(QStringLiteral("download=zip"))
+                    ? QByteArrayLiteral("404 Not Found")
+                    : QByteArrayLiteral("200 OK");
+                const QByteArray ct = firstLine.contains(QStringLiteral("download=zip"))
+                    ? QByteArrayLiteral("text/html")
+                    : QByteArrayLiteral("application/zip");
+                sock->write("HTTP/1.1 " + status + "\r\nContent-Type: " + ct
+                            + "\r\nContent-Length: " + QByteArray::number(body.size())
+                            + "\r\nConnection: close\r\n\r\n" + body);
+                sock->flush();
+                sock->disconnectFromHost();
+            });
+        }
+    });
+
+    const QString recWithSession = QStringLiteral("http://127.0.0.1:%1/p7654321/?session=breez_fresh_99")
+                                       .arg(srv.serverPort());
+    QSignalSpy doneSpy(&session, &WebSessionManager::zipDownloadCompleted);
+    session.downloadRecordingZip(recWithSession, QStringLiteral("SBU Live Test"));
+    QVERIFY(doneSpy.wait(4000));
+    QCOMPARE(doneSpy.count(), 1);
+    QVERIFY(seenRequests.size() >= 2);
+    QVERIFY(seenRequests.at(0).contains(QStringLiteral("download=zip")));
+    QVERIFY(seenRequests.at(0).contains(QStringLiteral("session=breez_fresh_99")));
+    QVERIFY(seenRequests.at(0).contains(QStringLiteral("BREEZESESSION=breez_fresh_99")));
+    QVERIFY(!seenRequests.at(0).contains(QStringLiteral("stale_old_cookie")));
+    QVERIFY(!seenRequests.at(1).contains(QStringLiteral("download=zip")));
+    QVERIFY(seenRequests.at(1).contains(QStringLiteral("session=breez_fresh_99")));
+    QVERIFY(seenRequests.at(1).contains(QStringLiteral("BREEZESESSION=breez_fresh_99")));
+
+    // 2) Host cookie isolation & rejection on LMS/portal/unconfirmed hosts and during loadDetectedSessions()
+    session.clearSessionCookies();
+    const QVariantMap lmsRes = session.resolveAndPrepareUrl(
+        QStringLiteral("https://lms.sbu.ac.ir/mod/onlineclass/view.php?id=12&session=breez_lms_no"));
+    QVERIFY(lmsRes.value(QStringLiteral("valid")).toBool());
+    QVERIFY(!lmsRes.value(QStringLiteral("injectedSession")).toBool());
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("lms.sbu.ac.ir")));
+
+    const QVariantMap unconfRes = session.resolveAndPrepareUrl(
+        QStringLiteral("https://example.com/item?session=plain_tok_1234"));
+    QVERIFY(unconfRes.value(QStringLiteral("valid")).toBool());
+    QVERIFY(!unconfRes.value(QStringLiteral("injectedSession")).toBool());
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("example.com")));
+
+    // loadDetectedSessions() must NOT inject BREEZESESSION cookies passively
+    RecordingQueueModel *queue = session.recordingQueue();
+    queue->loadDetectedSessions(QVariantMap{
+        {QStringLiteral("courseName"), QStringLiteral("SBU Signals")},
+        {QStringLiteral("portalOrigin"), QStringLiteral("https://lms2.sbu.ac.ir")},
+        {QStringLiteral("sessions"), QVariantList{
+            QVariantMap{
+                {QStringLiteral("title"), QStringLiteral("Session 1")},
+                {QStringLiteral("url"), QStringLiteral("https://vc1.sbu.ac.ir/rec1001/?session=breez_row_1")}
+            },
+            QVariantMap{
+                {QStringLiteral("title"), QStringLiteral("Session 2")},
+                {QStringLiteral("url"), QStringLiteral("https://vc1.sbu.ac.ir/rec1002/?BREEZESESSION=breez_row_2")}
+            }
+        }}
+    });
+    QCOMPARE(queue->rowCount(), 2);
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("vc1.sbu.ac.ir")));
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("vc2.sbu.ac.ir")));
+
+    // 3) Starting batch download triggers BREEZESESSION injection scoped strictly to vc1.sbu.ac.ir
+    //    and preserves session= on browserDownloadRequested without Shiraz SESS SSO retry
+    QList<QVariantList> batchReqs;
+    QObject::connect(queue, &RecordingQueueModel::browserDownloadRequested,
+                     queue, [&batchReqs](const QString &dlUrl, const QString &recUrl, const QString &portal, bool runSso) {
+        batchReqs.append(QVariantList{dlUrl, recUrl, portal, runSso});
+    });
+
+    queue->startSelectedDownloads();
+    QCOMPARE(batchReqs.size(), 1);
+    QCOMPARE(batchReqs.at(0).at(0).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec1001/output/rec1001.zip?download=zip&session=breez_row_1"));
+    QCOMPARE(batchReqs.at(0).at(1).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec1001/?session=breez_row_1"));
+    QCOMPARE(batchReqs.at(0).at(3).toBool(), false);
+    QCOMPARE(session.breezeSessionForHost(QStringLiteral("vc1.sbu.ac.ir")), QStringLiteral("breez_row_1"));
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("vc2.sbu.ac.ir")));
+    QVERIFY(!session.hasBreezeSessionForHost(QStringLiteral("example.com")));
+
+    // 404 fallback stays on session=breez_row_1, then error advances to item 2 with breez_row_2 override
+    queue->notifyBrowserDownloadFailedDetailed(QStringLiteral("404 Not Found"), false,
+                                               batchReqs.at(0).at(0).toString(), QString());
+    QTRY_COMPARE_WITH_TIMEOUT(batchReqs.size(), 2, 2000);
+    QCOMPARE(batchReqs.at(1).at(0).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec1001/output/rec1001.zip?session=breez_row_1"));
+    QCOMPARE(batchReqs.at(1).at(3).toBool(), false);
+
+    // Login failure on non-Shiraz LMS portal must NOT trigger Shiraz SESS SSO retry; advances to item 2
+    queue->notifyBrowserDownloadFailedDetailed(QStringLiteral("Login required"), true,
+                                               QStringLiteral("https://vc1.sbu.ac.ir/system/login"),
+                                               QStringLiteral("Adobe Connect Login"));
+    QTRY_COMPARE_WITH_TIMEOUT(batchReqs.size(), 3, 2000);
+    QCOMPARE(batchReqs.at(2).at(0).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec1002/output/rec1002.zip?download=zip&session=breez_row_2"));
+    QCOMPARE(batchReqs.at(2).at(3).toBool(), false);
+    QCOMPARE(session.breezeSessionForHost(QStringLiteral("vc1.sbu.ac.ir")), QStringLiteral("breez_row_2"));
 }
 
 QTEST_MAIN(WebTests)

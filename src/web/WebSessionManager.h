@@ -136,6 +136,7 @@ signals:
 
 private:
     static QString defaultDownloadsDir();
+    bool injectBreezeSessionFromUrl(const QUrl &url);
     void applyProgressUpdate(qint64 receivedBytes,
                              qint64 totalBytes,
                              const QString &fileName,

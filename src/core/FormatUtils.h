@@ -18,6 +18,7 @@ bool validateLibraryEntryName(const QString &raw,
                               QString *errorOut = nullptr);
 bool isLikelyLmsWrapperUrl(const QString &urlStr);
 bool isLikelyAdobeConnectUrl(const QString &urlStr);
+QString extractSessionTokenFromUrl(const QUrl &url);
 QString extractRecordingSlug(const QString &urlStr);
 QUrl buildZipDownloadUrl(const QString &serverBaseUrl, const QString &slug);
 QList<QUrl> buildZipDownloadCandidates(const QString &recordingUrl, const QString &slug = QString());

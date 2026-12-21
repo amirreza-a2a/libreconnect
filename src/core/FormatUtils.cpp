@@ -1,4 +1,5 @@
 #include "FormatUtils.h"
+#include "DeepLinkParser.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -133,6 +134,76 @@ QString originString(const QUrl &u)
         origin += QStringLiteral(":%1").arg(u.port());
     }
     return origin;
+}
+
+bool isLikelyAdobeConnectHostPrefix(const QString &host)
+{
+    const QString firstLabel = host.trimmed().toLower().section(QLatin1Char('.'), 0, 0);
+    static const QRegularExpression adobeHostRe(
+        QStringLiteral(R"(^(?:vc|ac|connect|adobeconnect|breeze)\d*$)"));
+    return adobeHostRe.match(firstLabel).hasMatch();
+}
+
+bool isGenericPortalHostPrefix(const QString &host)
+{
+    const QString firstLabel = host.trimmed().toLower().section(QLatin1Char('.'), 0, 0);
+    static const QRegularExpression portalLabelRe(
+        QStringLiteral(R"(^(?:sess|lms|golestan|elearn|moodle|sso|cas|auth)\d*$)"));
+    return portalLabelRe.match(firstLabel).hasMatch();
+}
+
+bool hasQueryKey(const QUrl &url, QLatin1String targetKeyLower)
+{
+    const QUrlQuery q(url);
+    const auto items = q.queryItems(QUrl::FullyDecoded);
+    for (const auto &pair : items) {
+        if (pair.first.compare(targetKeyLower, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasAdobeSessionQuerySignal(const QUrl &url)
+{
+    if (!url.isValid() || !url.hasQuery()) {
+        return false;
+    }
+    const bool adobeHost = isLikelyAdobeConnectHostPrefix(url.host());
+    const QUrlQuery q(url);
+    const auto items = q.queryItems(QUrl::FullyDecoded);
+    for (const auto &pair : items) {
+        const QString keyLower = pair.first.toLower();
+        const QString val = pair.second.trimmed();
+        if (keyLower == QLatin1String("pbmode")) {
+            return true;
+        }
+        if (keyLower == QLatin1String("breezesession") && DeepLinkParser::isValidSessionToken(val)) {
+            return true;
+        }
+        if (keyLower == QLatin1String("session") && DeepLinkParser::isValidSessionToken(val)) {
+            if (val.startsWith(QLatin1String("breez"), Qt::CaseInsensitive) || adobeHost) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+QUrl appendSessionQueryIfPresent(const QUrl &url, const QString &token)
+{
+    if (!url.isValid() || token.isEmpty()) {
+        return url;
+    }
+    if (hasQueryKey(url, QLatin1String("session"))
+        || hasQueryKey(url, QLatin1String("breezesession"))) {
+        return url;
+    }
+    QUrl out = url;
+    QUrlQuery q(out);
+    q.addQueryItem(QStringLiteral("session"), token);
+    out.setQuery(q);
+    return out;
 }
 
 } // namespace
@@ -315,6 +386,7 @@ bool isLikelyLmsWrapperUrl(const QString &urlStr)
     }
 
     if (lowerPath.contains(QLatin1String("/mod/adobeconnect/"))
+        || lowerPath.contains(QLatin1String("/mod/onlineclass/"))
         || lowerPath.contains(QLatin1String("/mod/url/"))
         || lowerPath.contains(QLatin1String("/mod/lti/"))
         || lowerPath.contains(QLatin1String("/mod/page/"))
@@ -411,10 +483,36 @@ bool isLikelyAdobeConnectUrl(const QString &urlStr)
     return lowerQuery.contains(QLatin1String("html-view="))
         || lowerQuery.contains(QLatin1String("pbmode="))
         || lowerQuery.contains(QLatin1String("session=breez"))
+        || lowerQuery.contains(QLatin1String("breezesession="))
         || lowerQuery.contains(QLatin1String("appinstance="))
         || lowerQuery.contains(QLatin1String("swfurl="))
         || lowerQuery.contains(QLatin1String("download-url="))
         || lowerQuery.contains(QLatin1String("launcher="));
+}
+
+QString extractSessionTokenFromUrl(const QUrl &url)
+{
+    if (!url.isValid()) {
+        return {};
+    }
+    const QUrlQuery q(url);
+    const auto items = q.queryItems(QUrl::FullyDecoded);
+    QString fallback;
+    for (const auto &pair : items) {
+        const QString keyLower = pair.first.toLower();
+        if (keyLower == QLatin1String("session") || keyLower == QLatin1String("breezesession")) {
+            const QString candidate = pair.second.trimmed();
+            if (DeepLinkParser::isValidSessionToken(candidate)) {
+                if (keyLower == QLatin1String("breezesession")) {
+                    return candidate;
+                }
+                if (fallback.isEmpty()) {
+                    fallback = candidate;
+                }
+            }
+        }
+    }
+    return fallback;
 }
 
 QString extractRecordingSlug(const QString &urlStr)
@@ -493,6 +591,20 @@ QString extractRecordingSlug(const QString &urlStr)
         }
     }
 
+    if (segs.size() == 1 && !isGenericPortalHostPrefix(u.host()) && hasAdobeSessionQuerySignal(u)) {
+        const bool hasHtmlView = hasQueryKey(u, QLatin1String("html-view"));
+        const bool hasPbMode = hasQueryKey(u, QLatin1String("pbmode"));
+        if (!(hasHtmlView && !hasPbMode)) {
+            const QString &onlySeg = segs.constFirst();
+            if (isSafeSlugSegment(onlySeg)
+                && !isGenericDeploymentPrefix(onlySeg)
+                && !isRecordingMarkerSegment(onlySeg)
+                && !isAdobeInternalTopSegment(onlySeg)) {
+                return onlySeg;
+            }
+        }
+    }
+
     return {};
 }
 
@@ -520,11 +632,21 @@ QUrl buildZipDownloadUrl(const QString &serverBaseUrl, const QString &slug)
         directUrl.setHost(base.host().toLower());
         directUrl.setFragment(QString());
         QUrlQuery q(directUrl);
-        if (!q.hasQueryItem(QStringLiteral("download"))) {
-            q.addQueryItem(QStringLiteral("download"), QStringLiteral("zip"));
-            directUrl.setQuery(q);
+        if (hasQueryKey(directUrl, QLatin1String("proto"))) {
+            QUrlQuery filtered;
+            const auto items = q.queryItems(QUrl::FullyDecoded);
+            for (const auto &pair : items) {
+                if (pair.first.compare(QLatin1String("proto"), Qt::CaseInsensitive) != 0) {
+                    filtered.addQueryItem(pair.first, pair.second);
+                }
+            }
+            q = filtered;
         }
-        return directUrl;
+        if (!hasQueryKey(directUrl, QLatin1String("download"))) {
+            q.addQueryItem(QStringLiteral("download"), QStringLiteral("zip"));
+        }
+        directUrl.setQuery(q);
+        return appendSessionQueryIfPresent(directUrl, extractSessionTokenFromUrl(base));
     }
 
     const QString cleanSlug = slug.trimmed();
@@ -554,7 +676,9 @@ QUrl buildZipDownloadUrl(const QString &serverBaseUrl, const QString &slug)
     pathSegs.append(QStringLiteral("output"));
     pathSegs.append(cleanSlug + QStringLiteral(".zip"));
 
-    return QUrl(QStringLiteral("%1/%2?download=zip").arg(origin, pathSegs.join(QLatin1Char('/'))));
+    return appendSessionQueryIfPresent(
+        QUrl(QStringLiteral("%1/%2?download=zip").arg(origin, pathSegs.join(QLatin1Char('/')))),
+        extractSessionTokenFromUrl(base));
 }
 
 QList<QUrl> buildZipDownloadCandidates(const QString &recordingUrl, const QString &slug)
@@ -593,14 +717,17 @@ QList<QUrl> buildZipDownloadCandidates(const QString &recordingUrl, const QStrin
         appendUnique(withoutDownloadQuery);
     }
 
+    const QString sessionToken = extractSessionTokenFromUrl(base);
     const QStringList baseSegs = base.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
     const bool alreadyDirectOutputZip = findOutputZipInSegments(baseSegs, nullptr, nullptr);
     if (!alreadyDirectOutputZip && isSafeSlugSegment(effectiveSlug)) {
         const QString rootPath = QStringLiteral("/%1/output/%1.zip").arg(effectiveSlug);
         if (primary.path().compare(rootPath, Qt::CaseInsensitive) != 0) {
             const QString origin = originString(base);
-            appendUnique(QUrl(origin + rootPath + QStringLiteral("?download=zip")));
-            appendUnique(QUrl(origin + rootPath));
+            appendUnique(appendSessionQueryIfPresent(
+                QUrl(origin + rootPath + QStringLiteral("?download=zip")), sessionToken));
+            appendUnique(appendSessionQueryIfPresent(
+                QUrl(origin + rootPath), sessionToken));
         }
     }
 

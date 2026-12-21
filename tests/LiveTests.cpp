@@ -33,6 +33,7 @@
 
 #include "AppSettings.h"
 #include "ChatModel.h"
+#include "DeepLinkParser.h"
 #include "LibraryModel.h"
 #include "LiveFlvMuxer.h"
 #include "LiveFlvTagReader.h"
@@ -2699,6 +2700,25 @@ void LiveTests::testLiveRoomClientWrapper404AndCasBootstrap()
     lmsClient.connectToRoom(QStringLiteral("https://lms.sbu.ac.ir/mod/adobeconnect/view.php?id=55"), &session);
     QVERIFY(!lmsClient.connecting());
     QVERIFY(lmsClient.lastError().contains(QStringLiteral("LMS")) || lmsClient.lastError().contains(QStringLiteral("مودل")));
+
+    LiveRoomClient onlineClassClient;
+    onlineClassClient.connectToRoom(
+        QStringLiteral("https://lms2.sbu.ac.ir/mod/onlineclass/view.php?id=55&action=recording.list"), &session);
+    QVERIFY(!onlineClassClient.connecting());
+    QVERIFY(onlineClassClient.lastError().contains(QStringLiteral("LMS"))
+            || onlineClassClient.lastError().contains(QStringLiteral("Moodle")));
+
+    const ParsedDeepLink sbuLive = DeepLinkParser::parse(
+        QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?html-view=true"));
+    QVERIFY2(sbuLive.valid, qPrintable(sbuLive.errorMessage));
+    QCOMPARE(sbuLive.host, QStringLiteral("vc1.sbu.ac.ir"));
+    QCOMPARE(sbuLive.roomUrl, QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?html-view=true"));
+
+    const ParsedDeepLink sbuBreeze = DeepLinkParser::parse(
+        QStringLiteral("https://vc1.sbu.ac.ir/rec12345/?BREEZESESSION=bs_live_test_99"));
+    QVERIFY2(sbuBreeze.valid, qPrintable(sbuBreeze.errorMessage));
+    QCOMPARE(sbuBreeze.sessionToken, QStringLiteral("bs_live_test_99"));
+    QVERIFY(!sbuBreeze.roomUrl.contains(QStringLiteral("BREEZESESSION="), Qt::CaseInsensitive));
 
     LiveRoomClient notFoundClient;
     QSignalSpy stateSpy(&notFoundClient, &LiveRoomClient::stateChanged);

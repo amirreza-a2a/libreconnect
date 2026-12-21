@@ -971,6 +971,100 @@ void CoreTests::testMultiUniversityUrlAndSlugHandling()
     QVERIFY(!redacted.contains(QStringLiteral("enc_secret_99")));
     QVERIFY(redacted.contains(QStringLiteral("<REDACTED>")));
     QVERIFY(redacted.contains(QStringLiteral("vc.sbu.ac.ir/p1234567/")));
+
+    // 8) Shahid Beheshti University (SBU, Issue #1) Moodle mod/onlineclass & single-segment ?session= URLs
+    const QString sbuMoodleList = QStringLiteral(
+        "https://lms2.sbu.ac.ir/mod/onlineclass/view.php?id=789&action=recording.list");
+    QVERIFY(isLikelyLmsWrapperUrl(sbuMoodleList));
+    QVERIFY(!isLikelyAdobeConnectUrl(sbuMoodleList));
+    QVERIFY(extractRecordingSlug(sbuMoodleList).isEmpty());
+    QVERIFY(!buildZipDownloadUrl(sbuMoodleList, QStringLiteral("rec99")).isValid());
+
+    const QString sbuLiveClass = QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?html-view=true");
+    QVERIFY(!isLikelyLmsWrapperUrl(sbuLiveClass));
+    QVERIFY(isLikelyAdobeConnectUrl(sbuLiveClass));
+    QVERIFY(extractRecordingSlug(sbuLiveClass).isEmpty());
+
+    // Combined ?html-view=true&session=... suppressed for single-segment non-p live rooms (Decision #1)
+    const QString sbuLiveWithSession = QStringLiteral(
+        "https://vc1.sbu.ac.ir/class-12345/?html-view=true&session=breezlive99");
+    QVERIFY(isLikelyAdobeConnectUrl(sbuLiveWithSession));
+    QVERIFY(extractRecordingSlug(sbuLiveWithSession).isEmpty());
+
+    // Combined ?html-view=true&pbmode=...&session=... IS treated as a recording
+    const QString sbuPbWithHtmlView = QStringLiteral(
+        "https://vc1.sbu.ac.ir/12345rec/?html-view=true&pbmode=offline&session=breezpb99");
+    QVERIFY(isLikelyAdobeConnectUrl(sbuPbWithHtmlView));
+    QCOMPARE(extractRecordingSlug(sbuPbWithHtmlView), QStringLiteral("12345rec"));
+
+    // Single-segment recording slugs with ?session= / ?BREEZESESSION= / ?pbmode=
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/p9876543/?session=breez12345")),
+             QStringLiteral("p9876543"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/r9876543/?session=sbu_tok_1234")),
+             QStringLiteral("r9876543"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?session=sbu_tok_1234")),
+             QStringLiteral("class-12345"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?BREEZESESSION=bs_tok_5678")),
+             QStringLiteral("ab12cd34"));
+    QVERIFY(isLikelyAdobeConnectUrl(QStringLiteral("https://custom.uni.edu/?BREEZESESSION=bs_tok_5678")));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://custom.uni.edu/rec-42/?pbmode=offline")),
+             QStringLiteral("rec-42"));
+    QCOMPARE(extractSessionTokenFromUrl(QUrl(QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?session=tok%5F1234"))),
+             QStringLiteral("tok_1234"));
+    QCOMPARE(extractSessionTokenFromUrl(QUrl(QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?BREEZESESSION=bs_9988"))),
+             QStringLiteral("bs_9988"));
+    QVERIFY(extractSessionTokenFromUrl(QUrl(QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?session=bad;tok"))).isEmpty());
+    QVERIFY(extractSessionTokenFromUrl(QUrl(QStringLiteral("https://vc1.sbu.ac.ir/ab12cd34/?session=ab"))).isEmpty());
+
+    // ZIP candidates propagate session= only and drop proto=true; redaction masks session tokens
+    const QList<QUrl> sbuCandidates = buildZipDownloadCandidates(
+        QStringLiteral("https://vc1.sbu.ac.ir/rec98765/?proto=true&session=breezsecret99"));
+    QCOMPARE(sbuCandidates.size(), 2);
+    QCOMPARE(sbuCandidates.at(0).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec98765/output/rec98765.zip?download=zip&session=breezsecret99"));
+    QCOMPARE(sbuCandidates.at(1).toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec98765/output/rec98765.zip?session=breezsecret99"));
+    for (const QUrl &cand : sbuCandidates) {
+        QVERIFY(!cand.toString().contains(QStringLiteral("proto=")));
+        const QString red = redactUrlForDebug(cand.toString());
+        QVERIFY(!red.contains(QStringLiteral("breezsecret99")));
+        QVERIFY(red.contains(QStringLiteral("<REDACTED>")));
+    }
+
+    // Direct /output/*.zip strips proto=true while keeping session= and adding download=zip
+    const QUrl directSbu = buildZipDownloadUrl(
+        QStringLiteral("https://vc1.sbu.ac.ir/rec98765/output/rec98765.zip?proto=true&session=breezsecret99"),
+        QStringLiteral("rec98765"));
+    QCOMPARE(directSbu.toString(),
+             QStringLiteral("https://vc1.sbu.ac.ir/rec98765/output/rec98765.zip?session=breezsecret99&download=zip"));
+    QVERIFY(!directSbu.toString().contains(QStringLiteral("proto=")));
+
+    // False-positive guards for single-segment session URLs (including generic portal host prefixes)
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://example.com/item123/?session=plain_tok_1234")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/playback/?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/ac/?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/system/?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms.sbu.ac.ir/mod/onlineclass/view.php?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms2.sbu.ac.ir/myroom/?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://sso.sbu.ac.ir/samlsso/?session=breezsecret99")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://moodle.sbu.ac.ir/room1/?BREEZESESSION=bs_9999")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://golestan.sbu.ac.ir/portal/?pbmode=offline")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?html-view=true")).isEmpty());
+
+    // DeepLinkParser strips BREEZESESSION= from roomUrl while extracting sessionToken and prefers BREEZESESSION=
+    const ParsedDeepLink bsParsed = DeepLinkParser::parse(
+        QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?BREEZESESSION=bs_sbu_7788&pbmode=offline"));
+    QVERIFY2(bsParsed.valid, qPrintable(bsParsed.errorMessage));
+    QCOMPARE(bsParsed.sessionToken, QStringLiteral("bs_sbu_7788"));
+    QVERIFY(!bsParsed.roomUrl.contains(QStringLiteral("BREEZESESSION="), Qt::CaseInsensitive));
+    QVERIFY(bsParsed.roomUrl.contains(QStringLiteral("pbmode=offline")));
+
+    const ParsedDeepLink bsPreferred = DeepLinkParser::parse(
+        QStringLiteral("https://vc1.sbu.ac.ir/class-12345/?BREEZESESSION=bs_pref_11&session=sess_other_22"));
+    QVERIFY2(bsPreferred.valid, qPrintable(bsPreferred.errorMessage));
+    QCOMPARE(bsPreferred.sessionToken, QStringLiteral("bs_pref_11"));
+    QVERIFY(!bsPreferred.roomUrl.contains(QStringLiteral("BREEZESESSION="), Qt::CaseInsensitive));
+    QVERIFY(!bsPreferred.roomUrl.contains(QStringLiteral("session="), Qt::CaseInsensitive));
 }
 
 void CoreTests::testSingleInstanceGuard()

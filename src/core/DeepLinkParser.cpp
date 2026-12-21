@@ -183,6 +183,7 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
 
     bool useHttps = (lowerScheme != QLatin1String("http"));
     QString extractedSession;
+    bool extractedFromBreezeSession = false;
     QString extractedGuest;
 
     const QUrlQuery inQuery(url);
@@ -190,10 +191,16 @@ ParsedDeepLink DeepLinkParser::parse(const QString &raw)
     const auto items = inQuery.queryItems(QUrl::FullyDecoded);
     for (const auto &pair : items) {
         const QString keyLower = pair.first.toLower();
-        if (keyLower == QLatin1String("session")) {
+        if (keyLower == QLatin1String("session") || keyLower == QLatin1String("breezesession")) {
             const QString candidate = pair.second.trimmed();
             if (isValidSessionToken(candidate)) {
-                extractedSession = candidate;
+                const bool isBreezeKey = (keyLower == QLatin1String("breezesession"));
+                if (isBreezeKey || !extractedFromBreezeSession) {
+                    extractedSession = candidate;
+                    if (isBreezeKey) {
+                        extractedFromBreezeSession = true;
+                    }
+                }
             }
             // Strip session token from visible roomUrl so it does not leak in URL bar / history
             continue;

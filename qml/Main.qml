@@ -14,6 +14,7 @@ ApplicationWindow {
     required property AppSettings settingsStore
     required property TranslationManager translationStore
     property string pendingLiveUrl: ""
+    property string pendingLiveRawUrl: ""
     property string toastMessage: ""
     property bool toastIsError: false
     property int currentTab: 0 // 0 = Offline Player, 1 = Live Class & Portal
@@ -91,12 +92,15 @@ ApplicationWindow {
             root.bringToFront()
             return
         }
+        const cleanRaw = String(rawUrl || "").trim()
         root.pendingLiveUrl = res.roomUrl
+        root.pendingLiveRawUrl = cleanRaw
         root.liveTabEverOpened = true
         root.currentTab = 1
         if (liveClassLoader.item) {
-            liveClassLoader.item.openExternalRoomUrl(res.roomUrl)
+            liveClassLoader.item.openExternalRoomUrl(res.roomUrl, cleanRaw)
             root.pendingLiveUrl = ""
+            root.pendingLiveRawUrl = ""
         }
         root.bringToFront()
         if (res.injectedSession) {
@@ -443,7 +447,11 @@ ApplicationWindow {
                         deepFilterManager: deepFilterStore
                         tabActive: root.currentTab === 1
                         initialExternalUrl: root.pendingLiveUrl
-                        onExternalUrlConsumed: root.pendingLiveUrl = ""
+                        initialExternalRawUrl: root.pendingLiveRawUrl
+                        onExternalUrlConsumed: {
+                            root.pendingLiveUrl = ""
+                            root.pendingLiveRawUrl = ""
+                        }
                         onOpenBatchDialogRequested: root.showBatchDownload = true
                         onToastRequested: (msg, isError) => root.showToast(msg, isError)
                         onRecordingSaved: (zipPath) => {
