@@ -202,10 +202,21 @@ qt_add_qml_module(libreconnect_lib
         qml/PlayerView.qml
         qml/ChatPanel.qml
         qml/WebProfileHost.qml
+        qml/LiveClassToolbar.qml
+        qml/LiveHiddenBridge.qml
+        qml/LiveWebDialogs.qml
         qml/LiveClassView.qml
+        qml/NativeLiveHeaderBar.qml
+        qml/NativeLiveSidebar.qml
+        qml/NativeLiveDevicePopup.qml
         qml/NativeLivePanel.qml
         qml/MissingPdfDialog.qml
         qml/DownloadBanner.qml
+        qml/SettingsSectionCard.qml
+        qml/SettingsToggleRow.qml
+        qml/SettingsPlaybackSection.qml
+        qml/SettingsServerSection.qml
+        qml/SettingsPrivacySection.qml
         qml/SettingsDialog.qml
         qml/BatchDownloadDialog.qml
         qml/ExportDialog.qml

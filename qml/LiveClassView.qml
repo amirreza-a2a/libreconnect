@@ -1,6 +1,4 @@
 import QtQuick
-import QtQuick.Controls.Basic
-import QtQuick.Dialogs as QtDialogs
 import QtQuick.Layouts
 import QtWebEngine
 import LibreConnect
@@ -14,13 +12,6 @@ Item {
     property var deepFilterManager: null
     property bool tabActive: false
     property string initialExternalUrl: ""
-
-    signal openBatchDialogRequested()
-    signal externalUrlConsumed()
-    signal toastRequested(string message, bool isError)
-    signal recordingSaved(string zipPath)
-    signal openRecordedZipRequested(string zipPath)
-
     property bool componentReady: false
     property bool initializedOnce: false
     property string currentRecordingUrl: ""
@@ -29,21 +20,13 @@ Item {
     property string savedRoomUrl: ""
     property string lastNonMeetingHtmlUrl: ""
     property var pendingBootstrapPayload: null
-
-    // Hidden Chromium downloader + SESS -> vc2 SSO bridge state
-    // dlMode: "idle" | "download" | "sso"
-    property string dlMode: "idle"
-    property string pendingDownloadUrl: ""
-    property string pendingDlFailUrl: ""
-    property string pendingDlFailError: ""
-    property string ssoPortalHost: ""
-    property bool ssoReachedTargetHost: false
     property var grantedMediaOrigins: ({})
-    property var pendingFeatureRequest: null
-    property var pendingJsDialogRequest: null
-    property var pendingFileDialogRequest: null
-    property int bootstrapFetchSerial: 0
-    property var pendingWebBootstrapFetch: null
+
+    signal openBatchDialogRequested()
+    signal externalUrlConsumed()
+    signal toastRequested(string message, bool isError)
+    signal recordingSaved(string zipPath)
+    signal openRecordedZipRequested(string zipPath)
 
     function featurePermissionLabel(feature) {
         if (feature === WebEngineView.MediaAudioCapture) {
@@ -92,49 +75,6 @@ Item {
         return false
     }
 
-    function resolvePendingMediaPermission(allow) {
-        const req = root.pendingFeatureRequest
-        root.pendingFeatureRequest = null
-        if (!req) {
-            return
-        }
-        if (allow) {
-            const next = Object.assign({}, root.grantedMediaOrigins || {})
-            next[String(req.origin)] = true
-            root.grantedMediaOrigins = next
-        }
-        webView.grantFeaturePermission(req.origin, req.feature, Boolean(allow))
-    }
-
-    function resolvePendingJsDialog(accepted) {
-        const req = root.pendingJsDialogRequest
-        root.pendingJsDialogRequest = null
-        if (!req) {
-            return
-        }
-        if (accepted) {
-            if (req.type === JavaScriptDialogRequest.DialogTypePrompt) {
-                req.dialogAccept(jsDialogInput.text)
-            } else {
-                req.dialogAccept()
-            }
-        } else {
-            req.dialogReject()
-        }
-    }
-
-    function urlToLocalPath(fileUrl) {
-        let s = String(fileUrl || "")
-        if (s.startsWith("file:///")) {
-            s = /^file:\/\/\/[A-Za-z]:/.test(s) ? s.slice(8) : s.slice(7)
-        }
-        try {
-            return decodeURIComponent(s)
-        } catch (e) {
-            return s
-        }
-    }
-
     function openExternalRoomUrl(roomUrl) {
         const clean = String(roomUrl || "").trim()
         if (clean === "") {
@@ -158,12 +98,7 @@ Item {
     }
 
     function onQueueDownloadClaimed() {
-        root.dlMode = "idle"
-        root.pendingDlFailUrl = ""
-        root.pendingDlFailError = ""
-        ssoTimeoutTimer.stop()
-        ssoCookieFlushTimer.stop()
-        dlFailGraceTimer.stop()
+        hiddenBridge.onQueueDownloadClaimed()
     }
 
     function isAdobeConnectRecordingUrl(rawUrl) {
@@ -219,80 +154,6 @@ Item {
             root.toastRequested(qsTr("نشست %1 از لینک connectpro:// تزریق شد.").arg(res.host), false)
         }
         webView.url = res.roomUrl
-    }
-
-    function resetHiddenDownloader() {
-        root.dlMode = "idle"
-        root.pendingDownloadUrl = ""
-        root.pendingDlFailUrl = ""
-        root.pendingDlFailError = ""
-        root.ssoReachedTargetHost = false
-        ssoTimeoutTimer.stop()
-        ssoCookieFlushTimer.stop()
-        dlFailGraceTimer.stop()
-        ssoWebView.stop()
-        ssoWebView.url = "about:blank"
-    }
-
-    function triggerDownloadInHiddenBrowser(downloadUrl) {
-        root.dlMode = "download"
-        root.pendingDownloadUrl = downloadUrl
-        ssoTimeoutTimer.restart()
-        ssoWebView.url = downloadUrl
-    }
-
-    function startBrowserDownloadOrSso(downloadUrl, recordingUrl, portalOrigin, runSsoFirst) {
-        root.pendingDownloadUrl = downloadUrl
-        root.ssoPortalHost = root.extractHost(portalOrigin)
-
-        if (!runSsoFirst) {
-            root.triggerDownloadInHiddenBrowser(downloadUrl)
-            return
-        }
-
-        root.dlMode = "sso"
-        root.ssoReachedTargetHost = false
-        ssoTimeoutTimer.restart()
-
-        const currentHost = root.extractHost(webView.url.toString())
-        const isSessPortal = /^sess\d*\./i.test(root.ssoPortalHost)
-                             || webView.url.toString().indexOf("/sess/") !== -1
-        if (!isSessPortal) {
-            root.triggerDownloadInHiddenBrowser(downloadUrl)
-            return
-        }
-        if (currentHost !== root.ssoPortalHost) {
-            ssoWebView.url = recordingUrl
-            return
-        }
-
-        const js = `
-            (function() {
-                try {
-                    var xhr = new XMLHttpRequest();
-                    xhr.open('POST', '/sess/Script/AjaxMember.aspx?Act=OpenLinkVirtualClass&Ident=' + ${JSON.stringify(recordingUrl)}, false);
-                    xhr.send();
-                    return (xhr.responseText || '').trim();
-                } catch (e) {
-                    return 'ERR:' + e.message;
-                }
-            })();
-        `
-        webView.runJavaScript(js, function(resp) {
-            if (root.dlMode !== "sso") {
-                return
-            }
-            const text = String(resp || "").trim()
-            if (text === "1") {
-                ssoWebView.url = portalOrigin + "/sess/Service/VirtualClassRequest.aspx"
-            } else {
-                root.resetHiddenDownloader()
-                root.webSession.recordingQueue.notifyBrowserDownloadFailed(
-                    text === "" ? qsTr("پاسخ خالی از سس") : text.substring(0, 60),
-                    false
-                )
-            }
-        })
     }
 
     function scanPageForRecordings(scheduleDelayedRetry) {
@@ -398,71 +259,6 @@ Item {
         })
     }
 
-    Connections {
-        target: root.webSession.recordingQueue
-        function onBrowserDownloadRequested(downloadUrl, recordingUrl, portalOrigin, runSsoFirst) {
-            root.startBrowserDownloadOrSso(downloadUrl, recordingUrl, portalOrigin, runSsoFirst)
-        }
-        function onBrowserTransferCancelled() {
-            root.resetHiddenDownloader()
-        }
-    }
-
-    Timer {
-        id: delayedScanTimer
-        interval: 900
-        repeat: false
-        onTriggered: root.scanPageForRecordings(false)
-    }
-
-    Timer {
-        id: ssoCookieFlushTimer
-        interval: 1000
-        repeat: false
-        onTriggered: {
-            if (root.dlMode === "sso" && root.pendingDownloadUrl !== "") {
-                root.triggerDownloadInHiddenBrowser(root.pendingDownloadUrl)
-            }
-        }
-    }
-
-    Timer {
-        id: dlFailGraceTimer
-        interval: 600
-        repeat: false
-        onTriggered: {
-            if (root.dlMode === "download") {
-                const failUrl = root.pendingDlFailUrl || root.pendingDownloadUrl
-                const failErr = root.pendingDlFailError !== ""
-                                ? root.pendingDlFailError
-                                : qsTr("خطا در دریافت پاسخ سرور")
-                root.resetHiddenDownloader()
-                root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
-                    failErr,
-                    false,
-                    failUrl,
-                    ""
-                )
-            }
-        }
-    }
-
-    Timer {
-        id: ssoTimeoutTimer
-        interval: 22000
-        repeat: false
-        onTriggered: {
-            if (root.dlMode !== "idle") {
-                const wasDownload = (root.dlMode === "download")
-                root.resetHiddenDownloader()
-                root.webSession.recordingQueue.notifyBrowserDownloadFailed(
-                    qsTr("اتمام مهلت پاسخ از سرور"),
-                    wasDownload
-                )
-            }
-        }
-    }
-
     function computeActiveRoomUrl() {
         const currentWeb = webView.url.toString()
         if (currentWeb !== "" && currentWeb !== "about:blank") {
@@ -478,200 +274,11 @@ Item {
         if (root.lastNonMeetingHtmlUrl !== "") {
             return root.lastNonMeetingHtmlUrl
         }
-        return String(urlInput.text || "").trim()
-    }
-
-    onTabActiveChanged: root.maybeNavigateInitial()
-    onNativeLiveModeChanged: {
-        if (root.nativeLiveMode) {
-            returnToWebTimer.stop()
-            const active = root.computeActiveRoomUrl()
-            if (active !== "") {
-                root.savedRoomUrl = active
-            }
-        } else {
-            nativeConnectGraceTimer.stop()
-            root.cancelPendingWebBootstrapFetch()
-            root.pendingBootstrapPayload = null
-            nativeLivePanel.disconnectRoom()
-            returnToWebTimer.restart()
-        }
-    }
-
-    function cancelPendingWebBootstrapFetch() {
-        ++root.bootstrapFetchSerial
-        root.pendingWebBootstrapFetch = null
-        bootstrapFetchPollTimer.stop()
-        bootstrapFetchTimeoutTimer.stop()
-        bootstrapWebView.stop()
-        bootstrapWebView.url = "about:blank"
-    }
-
-    function finishPendingWebBootstrapFetch(htmlBody, finalUrl) {
-        const req = root.pendingWebBootstrapFetch
-        if (!req) {
-            return
-        }
-        const roomUrl = req.roomUrl
-        root.cancelPendingWebBootstrapFetch()
-        nativeLivePanel.completeWebViewBootstrapFallback(String(htmlBody || ""), String(finalUrl || ""), roomUrl)
-    }
-
-    function executeBootstrapFetchInView(targetView, fetchUrl, serial) {
-        if (!targetView) {
-            root.finishPendingWebBootstrapFetch("", "")
-            return
-        }
-        const js = `
-            (function() {
-                window.__lcBootstrapFetchRes = null;
-                try {
-                    fetch(${JSON.stringify(fetchUrl)}, { credentials: "include" })
-                        .then(async function(resp) {
-                            var text = await resp.text();
-                            window.__lcBootstrapFetchRes = {
-                                ok: Boolean(resp.ok),
-                                finalUrl: String(resp.url || ""),
-                                html: String(text || "")
-                            };
-                        })
-                        .catch(function(err) {
-                            window.__lcBootstrapFetchRes = {
-                                ok: false,
-                                finalUrl: "",
-                                html: "",
-                                error: String(err || "fetch failed")
-                            };
-                        });
-                    return true;
-                } catch (e) {
-                    window.__lcBootstrapFetchRes = {
-                        ok: false,
-                        finalUrl: "",
-                        html: "",
-                        error: String(e && e.message ? e.message : e)
-                    };
-                    return false;
-                }
-            })();
-        `
-        targetView.runJavaScript(js, function() {
-            if (!root.pendingWebBootstrapFetch || root.pendingWebBootstrapFetch.serial !== serial) {
-                return
-            }
-            bootstrapFetchPollTimer.start()
-        })
-    }
-
-    function fetchFreshBootstrapInWebView(roomUrl) {
-        root.cancelPendingWebBootstrapFetch()
-        const raw = String(roomUrl || "").trim()
-        if (raw === "") {
-            nativeLivePanel.completeWebViewBootstrapFallback("", "", raw)
-            return
-        }
-        let fetchUrl = raw
-        if (/^(?:connectpro|adobeconnect):\/\//i.test(fetchUrl) || !/^https?:\/\//i.test(fetchUrl)) {
-            const prep = root.webSession.resolveAndPrepareUrl(fetchUrl)
-            fetchUrl = (prep && prep.valid && prep.roomUrl) ? String(prep.roomUrl) : ""
-        }
-        if (fetchUrl !== "" && !/[?&]html-view=/i.test(fetchUrl)) {
-            fetchUrl += (fetchUrl.indexOf("?") >= 0 ? "&" : "?") + "html-view=true"
-        }
-        const originUrl = root.extractOrigin(fetchUrl)
-        const targetHost = root.extractHost(fetchUrl)
-        if (fetchUrl === "" || originUrl === "" || targetHost === "") {
-            nativeLivePanel.completeWebViewBootstrapFallback("", "", raw)
-            return
-        }
-
-        const serial = root.bootstrapFetchSerial
-        const useMain = (root.extractHost(webView.url.toString()) === targetHost)
-        root.pendingWebBootstrapFetch = {
-            serial: serial,
-            roomUrl: raw,
-            fetchUrl: fetchUrl,
-            originUrl: originUrl,
-            targetHost: targetHost,
-            useMainWebView: useMain,
-            startedFetch: useMain
-        }
-        bootstrapFetchTimeoutTimer.restart()
-
-        if (useMain) {
-            root.executeBootstrapFetchInView(webView, fetchUrl, serial)
-        } else {
-            bootstrapWebView.url = originUrl + "/favicon.ico"
-        }
-    }
-
-    Timer {
-        id: bootstrapFetchPollTimer
-        interval: 40
-        repeat: true
-        onTriggered: {
-            const req = root.pendingWebBootstrapFetch
-            if (!req) {
-                bootstrapFetchPollTimer.stop()
-                return
-            }
-            const serial = req.serial
-            const view = req.useMainWebView ? webView : bootstrapWebView
-            view.runJavaScript("window.__lcBootstrapFetchRes || null", function(res) {
-                if (!root.pendingWebBootstrapFetch || root.pendingWebBootstrapFetch.serial !== serial) {
-                    return
-                }
-                if (!res) {
-                    return
-                }
-                view.runJavaScript("window.__lcBootstrapFetchRes = null;")
-                root.finishPendingWebBootstrapFetch(res.html || "", res.finalUrl || "")
-            })
-        }
-    }
-
-    Timer {
-        id: bootstrapFetchTimeoutTimer
-        interval: 12000
-        repeat: false
-        onTriggered: root.finishPendingWebBootstrapFetch("", "")
-    }
-
-    Component.onDestruction: root.cancelPendingWebBootstrapFetch()
-
-    Timer {
-        id: nativeConnectGraceTimer
-        interval: 150
-        repeat: false
-        onTriggered: {
-            if (!root.nativeLiveMode) {
-                root.pendingBootstrapPayload = null
-                return
-            }
-            const payload = root.pendingBootstrapPayload
-            root.pendingBootstrapPayload = null
-            nativeLivePanel.connectWithCapturedOrFallback(payload)
-        }
-    }
-
-    Timer {
-        id: returnToWebTimer
-        interval: 220
-        repeat: false
-        onTriggered: {
-            if (!root.nativeLiveMode && root.savedRoomUrl !== "") {
-                const cur = webView.url.toString()
-                if (cur === "" || cur === "about:blank") {
-                    const reloadUrl = root.savedRoomUrl
-                    root.savedRoomUrl = ""
-                    webView.url = reloadUrl
-                }
-            }
-        }
+        return String(toolbar.urlInputText || "").trim()
     }
 
     function queryCapturedLiveBootstrapAndConnect() {
-        root.cancelPendingWebBootstrapFetch()
+        hiddenBridge.cancelPendingWebBootstrapFetch()
         const active = root.computeActiveRoomUrl()
         if (active !== "") {
             root.savedRoomUrl = active
@@ -811,7 +418,7 @@ Item {
                 };
             })();
         `
-        const expectedHost = root.extractHost(pageUrl !== "" && pageUrl !== "about:blank" ? pageUrl : urlInput.text)
+        const expectedHost = root.extractHost(pageUrl !== "" && pageUrl !== "about:blank" ? pageUrl : toolbar.urlInputText)
         webView.runJavaScript(js, function(res) {
             const payload = (res && expectedHost !== "" && res.host && res.host.toLowerCase() !== expectedHost)
                 ? null
@@ -824,103 +431,73 @@ Item {
         })
     }
 
+    onTabActiveChanged: root.maybeNavigateInitial()
+    onNativeLiveModeChanged: {
+        if (root.nativeLiveMode) {
+            returnToWebTimer.stop()
+            const active = root.computeActiveRoomUrl()
+            if (active !== "") {
+                root.savedRoomUrl = active
+            }
+        } else {
+            nativeConnectGraceTimer.stop()
+            hiddenBridge.cancelPendingWebBootstrapFetch()
+            root.pendingBootstrapPayload = null
+            nativeLivePanel.disconnectRoom()
+            returnToWebTimer.restart()
+        }
+    }
+
     Component.onCompleted: {
         root.componentReady = true
         root.maybeNavigateInitial()
     }
 
-    // Hidden muted Chromium view sharing persistent webProfile for native ZIP downloads & SESS SSO
-    WebEngineView {
-        id: ssoWebView
-        visible: false
-        width: 1
-        height: 1
-        audioMuted: true
-        profile: root.webProfile
+    Timer {
+        id: delayedScanTimer
+        interval: 900
+        repeat: false
+        onTriggered: root.scanPageForRecordings(false)
+    }
 
-        onUrlChanged: {
-            if (root.dlMode !== "sso") {
+    Timer {
+        id: nativeConnectGraceTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (!root.nativeLiveMode) {
+                root.pendingBootstrapPayload = null
                 return
             }
-            const h = root.extractHost(url.toString())
-            if (h !== "" && h !== root.ssoPortalHost) {
-                root.ssoReachedTargetHost = true
-                ssoCookieFlushTimer.restart()
-            }
+            const payload = root.pendingBootstrapPayload
+            root.pendingBootstrapPayload = null
+            nativeLivePanel.connectWithCapturedOrFallback(payload)
         }
+    }
 
-        onLoadingChanged: (loadRequest) => {
-            if (root.dlMode === "sso") {
-                if (loadRequest.status === WebEngineView.LoadSucceededStatus && root.ssoReachedTargetHost) {
-                    ssoCookieFlushTimer.restart()
-                } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                    root.resetHiddenDownloader()
-                    root.webSession.recordingQueue.notifyBrowserDownloadFailed(qsTr("خطا در بارگذاری انتقال سس"), false)
-                }
-            } else if (root.dlMode === "download") {
-                // If Chromium loaded an HTML page instead of triggering onDownloadRequested, server didn't send a ZIP
-                if (loadRequest.status === WebEngineView.LoadSucceededStatus && url.toString() !== "about:blank") {
-                    const pageUrlStr = url.toString() !== "" ? url.toString() : loadRequest.url.toString()
-                    ssoWebView.runJavaScript("({ title: document.title || '', body: document.body ? document.body.innerText.slice(0, 600) : '', hasPwd: Boolean(document.querySelector('input[type=\"password\"]')) })", function(res) {
-                        if (root.dlMode !== "download") {
-                            return
-                        }
-                        const titleStr = res && res.title ? String(res.title).trim() : ""
-                        let bodyStr = res && res.body ? String(res.body).trim() : ""
-                        if (res && res.hasPwd) {
-                            bodyStr += " [LC_PWD_INPUT]"
-                        }
-                        root.resetHiddenDownloader()
-                        root.webSession.recordingQueue.notifyBrowserDownloadFailedDetailed(
-                            titleStr !== "" ? titleStr : qsTr("صفحهٔ HTML به‌جای فایل ZIP"),
-                            true,
-                            pageUrlStr,
-                            bodyStr
-                        )
-                    })
-                } else if (loadRequest.status === WebEngineView.LoadFailedStatus) {
-                    // Note: Chromium emits LoadFailedStatus (ERR_ABORTED) right when a navigation turns into a download;
-                    // if onDownloadRequested already claimed it, dlMode is now "idle" so this is safely ignored!
-                    if (root.dlMode === "download") {
-                        root.pendingDlFailUrl = loadRequest.url ? loadRequest.url.toString() : ""
-                        root.pendingDlFailError = loadRequest.errorString ? String(loadRequest.errorString) : ""
-                        dlFailGraceTimer.restart()
-                    }
+    Timer {
+        id: returnToWebTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (!root.nativeLiveMode && root.savedRoomUrl !== "") {
+                const cur = webView.url.toString()
+                if (cur === "" || cur === "about:blank") {
+                    const reloadUrl = root.savedRoomUrl
+                    root.savedRoomUrl = ""
+                    webView.url = reloadUrl
                 }
             }
         }
     }
 
-    // Dedicated hidden Chromium view sharing webProfile for same-origin authenticated bootstrap fetch()
-    WebEngineView {
-        id: bootstrapWebView
-        visible: false
-        width: 1
-        height: 1
-        audioMuted: true
-        profile: root.webProfile
-
-        onLoadingChanged: (loadRequest) => {
-            const req = root.pendingWebBootstrapFetch
-            if (!req || req.useMainWebView || req.startedFetch) {
-                return
-            }
-            if (loadRequest.status !== WebEngineView.LoadSucceededStatus
-                && loadRequest.status !== WebEngineView.LoadFailedStatus) {
-                return
-            }
-            const loadedUrl = bootstrapWebView.url.toString()
-            if (loadedUrl === "" || loadedUrl === "about:blank") {
-                return
-            }
-            if (root.extractHost(loadedUrl) !== req.targetHost) {
-                if (loadRequest.status === WebEngineView.LoadSucceededStatus) {
-                    root.finishPendingWebBootstrapFetch("", "")
-                }
-                return
-            }
-            req.startedFetch = true
-            root.executeBootstrapFetchInView(bootstrapWebView, req.fetchUrl, req.serial)
+    LiveHiddenBridge {
+        id: hiddenBridge
+        webSession: root.webSession
+        webProfile: root.webProfile
+        mainWebView: webView
+        onWebBootstrapFallbackCompleted: (htmlBody, finalUrl, roomUrl) => {
+            nativeLivePanel.completeWebViewBootstrapFallback(htmlBody, finalUrl, roomUrl)
         }
     }
 
@@ -928,284 +505,25 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // Browser navigation toolbar
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 50
-            color: "#111622"
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 8
-
-                AppButton {
-                    compact: true
-                    text: "▶"
-                    enabled: webView.canGoBack
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("صفحهٔ قبلی")
-                    onClicked: webView.goBack()
-                }
-
-                AppButton {
-                    compact: true
-                    text: "◀"
-                    enabled: webView.canGoForward
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("صفحهٔ بعدی")
-                    onClicked: webView.goForward()
-                }
-
-                AppButton {
-                    compact: true
-                    text: webView.loading ? "✕" : "↻"
-                    ToolTip.visible: hovered
-                    ToolTip.text: webView.loading ? qsTr("توقف بارگذاری") : qsTr("بارگذاری مجدد صفحه")
-                    onClicked: webView.loading ? webView.stop() : webView.reload()
-                }
-
-                ComboBox {
-                    id: serverCombo
-                    Layout.preferredWidth: 165
-                    Layout.preferredHeight: 34
-                    visible: root.webSession.serverProfiles.length > 0
-                    model: root.webSession.serverProfiles
-                    textRole: "name"
-                    font.pixelSize: 12
-                    currentIndex: {
-                        const profiles = root.webSession.serverProfiles
-                        const viewUrl = webView.url.toString()
-                        const viewOrigin = (viewUrl !== "" && viewUrl !== "about:blank")
-                                           ? root.extractOrigin(viewUrl)
-                                           : ""
-                        const cur = viewOrigin !== "" ? viewOrigin : String(root.webSession.serverBaseUrl || "").toLowerCase()
-                        for (let i = 0; i < profiles.length; ++i) {
-                            if (String(profiles[i].url || "").toLowerCase() === cur) return i
-                        }
-                        return -1
-                    }
-
-                    background: Rectangle {
-                        radius: 8
-                        color: serverCombo.hovered ? "#1e293b" : "#151c2c"
-                        border.width: 1
-                        border.color: serverCombo.activeFocus ? "#3b82f6" : "#243045"
-                    }
-
-                    contentItem: Label {
-                        leftPadding: 10
-                        rightPadding: 24
-                        verticalAlignment: Text.AlignVCenter
-                        text: serverCombo.currentIndex >= 0 && serverCombo.currentIndex < root.webSession.serverProfiles.length
-                              ? root.webSession.serverProfiles[serverCombo.currentIndex].name
-                              : qsTr("انتخاب سرور")
-                        color: "#e2e8f0"
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                    }
-
-                    popup: Popup {
-                        y: serverCombo.height + 4
-                        width: Math.max(serverCombo.width, 220)
-                        padding: 4
-                        background: Rectangle {
-                            radius: 8
-                            color: "#111622"
-                            border.width: 1
-                            border.color: "#2563eb"
-                        }
-                        contentItem: ListView {
-                            clip: true
-                            implicitHeight: Math.min(contentHeight, 240)
-                            model: serverCombo.popup.visible ? serverCombo.delegateModel : null
-                        }
-                    }
-
-                    delegate: ItemDelegate {
-                        id: serverItemDelegate
-                        required property var modelData
-                        required property int index
-                        width: ListView.view ? ListView.view.width : 200
-                        highlighted: serverCombo.highlightedIndex === serverItemDelegate.index
-                        contentItem: ColumnLayout {
-                            spacing: 1
-                            Label {
-                                text: serverItemDelegate.modelData.name
-                                color: "#f1f5f9"
-                                font.pixelSize: 12
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                            Label {
-                                text: serverItemDelegate.modelData.url
-                                color: "#64748b"
-                                font.family: "monospace"
-                                font.pixelSize: 10
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                        }
-                        background: Rectangle {
-                            radius: 6
-                            color: serverItemDelegate.highlighted ? "#1e293b" : "transparent"
-                        }
-                    }
-
-                    onActivated: (idx) => {
-                        if (idx >= 0 && idx < root.webSession.serverProfiles.length) {
-                            const chosenUrl = root.webSession.serverProfiles[idx].url
-                            root.webSession.selectServerProfile(idx)
-                            root.navigateTo(chosenUrl)
-                        }
-                    }
-                }
-
-                // URL bar (strictly LTR)
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 34
-                    LayoutMirroring.enabled: false
-                    LayoutMirroring.childrenInherit: false
-                    radius: 8
-                    color: "#0b0e14"
-                    border.width: 1
-                    border.color: urlInput.activeFocus ? "#3b82f6" : "#243045"
-
-                    TextInput {
-                        id: urlInput
-                        anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: "#e2e8f0"
-                        selectionColor: "#2563eb"
-                        selectedTextColor: "#ffffff"
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                        clip: true
-                        text: root.webSession.serverBaseUrl
-
-                        onAccepted: {
-                            root.navigateTo(text)
-                            urlInput.focus = false
-                        }
-
-                        Text {
-                            anchors.fill: parent
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("آدرس کلاس، سرور یا لینک connectpro:// ...")
-                            color: "#64748b"
-                            font.pixelSize: 11
-                            visible: !urlInput.text && !urlInput.activeFocus
-                        }
-                    }
-                }
-
-                AppButton {
-                    compact: true
-                    primary: true
-                    text: qsTr("برو")
-                    onClicked: {
-                        root.navigateTo(urlInput.text)
-                        urlInput.focus = false
-                    }
-                }
-
-                // Contextual Single-Recording ZIP Download button (syncs session cookies & supports 404 fallback + error reporting)
-                AppButton {
-                    compact: true
-                    primary: true
-                    visible: root.currentRecordingUrl !== ""
-                    enabled: !root.webSession.downloading
-                    text: qsTr("دانلود ZIP همین جلسه")
-                    onClicked: {
-                        root.webSession.downloadRecordingZip(root.currentRecordingUrl, webView.title)
-                    }
-                }
-
-                // Contextual Batch Recording Downloader button (lights up on SESS #edList or LMS pages)
-                AppButton {
-                    compact: true
-                    primary: true
-                    visible: root.webSession.recordingQueue.totalCount > 0
-                    text: root.webSession.recordingQueue.running
-                          ? qsTr("صف دانلود (%1/%2)")
-                                .arg(root.webSession.recordingQueue.completedCount)
-                                .arg(root.webSession.recordingQueue.totalCount)
-                          : qsTr("دانلود گروهی (%1 جلسه)").arg(root.webSession.recordingQueue.totalCount)
-                    onClicked: root.openBatchDialogRequested()
-                }
-
-                // Dual-Mode switch: Web view | Native Live (Beta)
-                Rectangle {
-                    radius: 8
-                    color: "#0b0e14"
-                    border.width: 1
-                    border.color: "#243045"
-                    implicitWidth: modeSwitchRow.implicitWidth + 6
-                    implicitHeight: 32
-
-                    RowLayout {
-                        id: modeSwitchRow
-                        anchors.centerIn: parent
-                        spacing: 3
-
-                        AppButton {
-                            compact: true
-                            primary: !root.nativeLiveMode
-                            text: qsTr("نمای وب")
-                            onClicked: root.nativeLiveMode = false
-                        }
-
-                        AppButton {
-                            compact: true
-                            primary: root.nativeLiveMode
-                            text: qsTr("نمای نیتیو (بتا)")
-                            onClicked: root.nativeLiveMode = true
-                        }
-                    }
-                }
-
-                // Session status pill
-                Rectangle {
-                    radius: 6
-                    color: root.webSession.cookieCount > 0 ? "#052e16" : "#1e293b"
-                    border.width: 1
-                    border.color: root.webSession.cookieCount > 0 ? "#15803d" : "#334155"
-                    implicitWidth: sessionLabel.implicitWidth + 16
-                    implicitHeight: 28
-
-                    Label {
-                        id: sessionLabel
-                        anchors.centerIn: parent
-                        text: root.webSession.cookieCount > 0
-                              ? qsTr("نشست فعال")
-                              : qsTr("وارد نشده")
-                        color: root.webSession.cookieCount > 0 ? "#4ade80" : "#94a3b8"
-                        font.pixelSize: 11
-                    }
-                }
+        LiveClassToolbar {
+            id: toolbar
+            webSession: root.webSession
+            canGoBack: webView.canGoBack
+            canGoForward: webView.canGoForward
+            loading: webView.loading
+            loadProgress: webView.loadProgress
+            currentWebUrl: webView.url.toString()
+            currentRecordingUrl: root.currentRecordingUrl
+            nativeLiveMode: root.nativeLiveMode
+            onGoBackRequested: webView.goBack()
+            onGoForwardRequested: webView.goForward()
+            onReloadOrStopRequested: webView.loading ? webView.stop() : webView.reload()
+            onNavigateRequested: (url) => root.navigateTo(url)
+            onDownloadCurrentRecordingRequested: {
+                root.webSession.downloadRecordingZip(root.currentRecordingUrl, webView.title)
             }
-
-            // Slim web page load progress bar
-            Rectangle {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                height: 3
-                width: webView.loading ? parent.width * (webView.loadProgress / 100.0) : 0
-                color: "#3b82f6"
-                visible: webView.loading
-            }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 1
-                color: "#1e2636"
-            }
+            onOpenBatchDialogRequested: root.openBatchDialogRequested()
+            onNativeLiveModeRequested: (enabled) => root.nativeLiveMode = enabled
         }
 
         // Dual-Mode viewport: WebEngineView + NativeLivePanel side-by-side (never replacing Web mode)
@@ -1237,9 +555,7 @@ Item {
                     if (urlStr.indexOf("/common/meetinghtml/") === -1) {
                         root.lastNonMeetingHtmlUrl = urlStr
                     }
-                    if (!urlInput.activeFocus) {
-                        urlInput.text = urlStr
-                    }
+                    toolbar.setUrlTextIfUnfocused(urlStr)
                     const candidateRecUrl = root.computeActiveRoomUrl()
                     root.currentRecordingUrl = root.isAdobeConnectRecordingUrl(candidateRecUrl) ? candidateRecUrl : ""
                     root.webSession.noteVisitedUrl(url)
@@ -1267,16 +583,12 @@ Item {
                         webView.grantFeaturePermission(securityOrigin, feature, true)
                         return
                     }
-                    if (root.pendingFeatureRequest) {
-                        root.resolvePendingMediaPermission(false)
-                    }
-                    root.pendingFeatureRequest = {
-                        origin: securityOrigin,
-                        feature: feature,
-                        host: root.extractHost(securityOrigin.toString()),
-                        label: root.featurePermissionLabel(feature)
-                    }
-                    mediaPermissionDialog.open()
+                    webDialogs.openMediaPermission(
+                        securityOrigin,
+                        feature,
+                        root.extractHost(securityOrigin.toString()),
+                        root.featurePermissionLabel(feature)
+                    )
                 }
 
                 onJavaScriptDialogRequested: (request) => {
@@ -1285,28 +597,22 @@ Item {
                         request.dialogAccept()
                         return
                     }
-                    if (root.pendingJsDialogRequest) {
-                        root.resolvePendingJsDialog(false)
-                    }
-                    root.pendingJsDialogRequest = request
-                    jsDialogInput.text = request.defaultText || ""
-                    jsDialog.open()
+                    webDialogs.openJsDialog(
+                        request,
+                        request.type === JavaScriptDialogRequest.DialogTypePrompt,
+                        request.type === JavaScriptDialogRequest.DialogTypeAlert
+                    )
                 }
 
                 onFileDialogRequested: (request) => {
                     request.accepted = true
-                    if (root.pendingFileDialogRequest) {
-                        root.pendingFileDialogRequest.dialogReject()
-                    }
-                    root.pendingFileDialogRequest = request
+                    let mode = "open"
                     if (request.mode === FileDialogRequest.FileModeOpenMultiple) {
-                        webFileDialog.fileMode = QtDialogs.FileDialog.OpenFiles
+                        mode = "openMultiple"
                     } else if (request.mode === FileDialogRequest.FileModeSave) {
-                        webFileDialog.fileMode = QtDialogs.FileDialog.SaveFile
-                    } else {
-                        webFileDialog.fileMode = QtDialogs.FileDialog.OpenFile
+                        mode = "save"
                     }
-                    webFileDialog.open()
+                    webDialogs.openFileDialog(request, mode)
                 }
 
                 onNavigationRequested: (request) => {
@@ -1343,7 +649,7 @@ Item {
                                 : root.computeActiveRoomUrl()
                 onSwitchToWebModeRequested: root.nativeLiveMode = false
                 onConnectRequested: root.queryCapturedLiveBootstrapAndConnect()
-                onFreshBootstrapFromWebViewRequested: (roomUrl) => root.fetchFreshBootstrapInWebView(roomUrl)
+                onFreshBootstrapFromWebViewRequested: (roomUrl) => hiddenBridge.fetchFreshBootstrapInWebView(roomUrl)
                 onToastRequested: (message, isError) => root.toastRequested(message, isError)
                 onRecordingSaved: (zipPath) => root.recordingSaved(zipPath)
                 onOpenRecordedZipRequested: (zipPath) => root.openRecordedZipRequested(zipPath)
@@ -1351,207 +657,16 @@ Item {
         }
     }
 
-    Dialog {
-        id: mediaPermissionDialog
-        parent: root
-        anchors.centerIn: parent
-        width: Math.min(parent ? parent.width - 48 : 420, 420)
-        modal: true
-        closePolicy: Popup.CloseOnEscape
-        padding: 18
-
-        background: Rectangle {
-            radius: 12
-            color: "#111622"
-            border.width: 1
-            border.color: "#243045"
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 12
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("درخواست دسترسی %1").arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
-                color: "#f1f5f9"
-                font.pixelSize: 14
-                font.bold: true
-                wrapMode: Text.WordWrap
+    LiveWebDialogs {
+        id: webDialogs
+        anchors.fill: parent
+        onMediaPermissionResolved: (origin, feature, allow) => {
+            if (allow) {
+                const next = Object.assign({}, root.grantedMediaOrigins || {})
+                next[String(origin)] = true
+                root.grantedMediaOrigins = next
             }
-
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("سایت «%1» درخواست دسترسی به %2 دارد. آیا اجازه می‌دهید؟")
-                      .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.host : "")
-                      .arg(root.pendingFeatureRequest ? root.pendingFeatureRequest.label : "")
-                color: "#cbd5e1"
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                Item { Layout.fillWidth: true }
-
-                AppButton {
-                    compact: true
-                    text: qsTr("رد")
-                    onClicked: {
-                        root.resolvePendingMediaPermission(false)
-                        mediaPermissionDialog.close()
-                    }
-                }
-
-                AppButton {
-                    compact: true
-                    primary: true
-                    text: qsTr("اجازه")
-                    onClicked: {
-                        root.resolvePendingMediaPermission(true)
-                        mediaPermissionDialog.close()
-                    }
-                }
-            }
-        }
-
-        onClosed: {
-            if (root.pendingFeatureRequest) {
-                root.resolvePendingMediaPermission(false)
-            }
-        }
-    }
-
-    Dialog {
-        id: jsDialog
-        parent: root
-        anchors.centerIn: parent
-        width: Math.min(parent ? parent.width - 48 : 440, 440)
-        modal: true
-        closePolicy: Popup.CloseOnEscape
-        padding: 18
-
-        background: Rectangle {
-            radius: 12
-            color: "#111622"
-            border.width: 1
-            border.color: "#243045"
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 12
-
-            Label {
-                Layout.fillWidth: true
-                text: (root.pendingJsDialogRequest && String(root.pendingJsDialogRequest.title || "") !== "")
-                      ? String(root.pendingJsDialogRequest.title)
-                      : qsTr("پیام صفحهٔ کلاس")
-                color: "#f1f5f9"
-                font.pixelSize: 14
-                font.bold: true
-                wrapMode: Text.WordWrap
-            }
-
-            Label {
-                Layout.fillWidth: true
-                text: root.pendingJsDialogRequest ? String(root.pendingJsDialogRequest.message || "") : ""
-                color: "#cbd5e1"
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 34
-                visible: root.pendingJsDialogRequest
-                         && root.pendingJsDialogRequest.type === JavaScriptDialogRequest.DialogTypePrompt
-                radius: 8
-                color: "#0b0e14"
-                border.width: 1
-                border.color: jsDialogInput.activeFocus ? "#3b82f6" : "#243045"
-
-                TextInput {
-                    id: jsDialogInput
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: "#e2e8f0"
-                    font.pixelSize: 12
-                    clip: true
-                    onAccepted: {
-                        root.resolvePendingJsDialog(true)
-                        jsDialog.close()
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-
-                Item { Layout.fillWidth: true }
-
-                AppButton {
-                    compact: true
-                    visible: root.pendingJsDialogRequest
-                             && root.pendingJsDialogRequest.type !== JavaScriptDialogRequest.DialogTypeAlert
-                    text: qsTr("انصراف")
-                    onClicked: {
-                        root.resolvePendingJsDialog(false)
-                        jsDialog.close()
-                    }
-                }
-
-                AppButton {
-                    compact: true
-                    primary: true
-                    text: qsTr("تأیید")
-                    onClicked: {
-                        root.resolvePendingJsDialog(true)
-                        jsDialog.close()
-                    }
-                }
-            }
-        }
-
-        onClosed: {
-            if (root.pendingJsDialogRequest) {
-                root.resolvePendingJsDialog(false)
-            }
-        }
-    }
-
-    QtDialogs.FileDialog {
-        id: webFileDialog
-        title: qsTr("انتخاب فایل")
-        onAccepted: {
-            const req = root.pendingFileDialogRequest
-            root.pendingFileDialogRequest = null
-            if (!req) {
-                return
-            }
-            const paths = []
-            if (webFileDialog.fileMode === QtDialogs.FileDialog.OpenFiles && webFileDialog.selectedFiles) {
-                for (let i = 0; i < webFileDialog.selectedFiles.length; ++i) {
-                    paths.push(root.urlToLocalPath(webFileDialog.selectedFiles[i]))
-                }
-            } else if (webFileDialog.selectedFile) {
-                paths.push(root.urlToLocalPath(webFileDialog.selectedFile))
-            }
-            if (paths.length > 0) {
-                req.dialogAccept(paths)
-            } else {
-                req.dialogReject()
-            }
-        }
-        onRejected: {
-            const req = root.pendingFileDialogRequest
-            root.pendingFileDialogRequest = null
-            if (req) {
-                req.dialogReject()
-            }
+            webView.grantFeaturePermission(origin, feature, Boolean(allow))
         }
     }
 }
