@@ -273,22 +273,25 @@ install_desktop_entry() {
     cp -f "$icon_src" "$icons_dir/libreconnect.png"
   else
     # Fetch icon directly from repo as fallback
-    download_file "https://raw.githubusercontent.com/${REPO}/${VERSION}/resources/icons/libreconnect-512.png" \
+    download_file "https://raw.githubusercontent.com/${REPO}/${VERSION}/resources/icons/libreconnect.png" \
       "$icons_dir/libreconnect.png" 2>/dev/null || true
   fi
 
   cat > "$apps_dir/libreconnect.desktop" << EOF
 [Desktop Entry]
+Version=1.0
 Type=Application
 Name=LibreConnect
 GenericName=Adobe Connect Client & Offline Player
-Comment=Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter
+Comment=Universal desktop client, offline ZIP recording player, batch downloader, and video exporter for Adobe Connect
 Exec=${exec_path} %u
 Icon=libreconnect
 Terminal=false
-Categories=Education;AudioVideo;Network;
-MimeType=x-scheme-handler/connectpro;application/zip;
+Categories=Education;AudioVideo;Player;Video;
+MimeType=x-scheme-handler/connectpro;x-scheme-handler/adobeconnect;
+StartupNotify=true
 StartupWMClass=libreconnect
+Keywords=Adobe Connect;Online Class;Lecture;Player;Offline;Video;Meeting;
 EOF
 
   if command -v update-desktop-database >/dev/null 2>&1; then
@@ -296,6 +299,7 @@ EOF
   fi
   if command -v xdg-mime >/dev/null 2>&1; then
     xdg-mime default libreconnect.desktop x-scheme-handler/connectpro 2>/dev/null || true
+    xdg-mime default libreconnect.desktop x-scheme-handler/adobeconnect 2>/dev/null || true
   fi
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
@@ -378,7 +382,8 @@ case "$METHOD" in
     [ -x "$RUNNER" ] || RUNNER="$INSTALL_DIR/AppRun"
     [ -x "$RUNNER" ] || err "Could not find launcher script inside portable archive."
     ln -sf "$RUNNER" "$HOME/.local/bin/$BIN_NAME"
-    ICON_FILE="$(find "$INSTALL_DIR" -name 'libreconnect.png' -type f 2>/dev/null | head -n 1 || true)"
+    ICON_FILE="$INSTALL_DIR/usr/share/icons/hicolor/512x512/apps/libreconnect.png"
+    [ -f "$ICON_FILE" ] || ICON_FILE="$(find "$INSTALL_DIR" -name 'libreconnect.png' -type f 2>/dev/null | head -n 1 || true)"
     install_desktop_entry "$HOME/.local/bin/$BIN_NAME" "$ICON_FILE"
     ok "$APP_NAME ${VERSION} (Portable) installed to $INSTALL_DIR"
     ensure_local_bin_hint

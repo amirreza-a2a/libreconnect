@@ -283,7 +283,7 @@ void DeepFilterManager::startNextArtifact(int serial, int index)
 #ifdef LIBRECONNECT_VERSION
     const QString appVer = QStringLiteral(LIBRECONNECT_VERSION);
 #else
-    const QString appVer = QStringLiteral("0.8.1");
+    const QString appVer = QStringLiteral("0.9.0");
 #endif
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LibreConnect/%1").arg(appVer));
 

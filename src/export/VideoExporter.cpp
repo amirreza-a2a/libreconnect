@@ -425,7 +425,16 @@ void VideoExporter::startExport(TimelineEngine *engine,
         m_ffmpegExecutable = findFfmpegExecutable();
     }
     if (m_ffmpegExecutable.isEmpty()) {
-        m_errorMessage = tr("FFmpeg was not found on your system. On Ubuntu, install it with: sudo apt install ffmpeg.");
+#ifdef Q_OS_WIN
+        constexpr bool kIsWindows = true;
+#else
+        constexpr bool kIsWindows = false;
+#endif
+        if constexpr (kIsWindows) {
+            m_errorMessage = tr("FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.");
+        } else {
+            m_errorMessage = tr("FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).");
+        }
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;

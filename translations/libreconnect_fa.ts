@@ -436,162 +436,167 @@
         <translation>بستن</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="334"/>
-        <source>FFmpeg was not found on your system. To enable video export on Ubuntu, run: sudo apt install ffmpeg</source>
-        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. برای فعال‌سازی خروجی ویدیو در اوبونتو اجرا کنید: ⁦sudo apt install ffmpeg⁩</translation>
+        <location filename="../qml/ExportDialog.qml" line="335"/>
+        <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
+        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را با دستور ⁦winget install Gyan.FFmpeg⁩ نصب کنید، یا فایل ⁦ffmpeg.exe⁩ را در مسیر ⁦PATH⁩ یا کنار ⁦libreconnect.exe⁩ قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="364"/>
+        <location filename="../qml/ExportDialog.qml" line="336"/>
+        <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
+        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً ⁦sudo apt install ffmpeg⁩، ⁦sudo dnf install ffmpeg⁩ یا ⁦sudo pacman -S ffmpeg⁩).</translation>
+    </message>
+    <message>
+        <location filename="../qml/ExportDialog.qml" line="366"/>
         <source>Choose output format and quality:</source>
         <translation>قالب و کیفیت خروجی را انتخاب کنید:</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="376"/>
+        <location filename="../qml/ExportDialog.qml" line="378"/>
         <source>Optimized for Telegram &amp; sharing (recommended)</source>
         <translation>بهینه برای تلگرام و اشتراک‌گذاری (پیشنهادی)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="378"/>
+        <location filename="../qml/ExportDialog.qml" line="380"/>
         <source>Compact size (~35 to 55 MB for 90 min), crisp text, instant playback on Telegram, phones, and browsers</source>
         <translation>حجم کم (حدود ۳۵ تا ۵۵ مگابایت برای ۹۰ دقیقه)، متن خوانا و پخش آنی در تلگرام، موبایل و مرورگر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="383"/>
+        <location filename="../qml/ExportDialog.qml" line="385"/>
         <source>High quality for archiving &amp; large displays</source>
         <translation>کیفیت بالا برای آرشیو و نمایشگر بزرگ</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="385"/>
+        <location filename="../qml/ExportDialog.qml" line="387"/>
         <source>Full HD resolution with 96 kbps stereo audio, suited for slides and fine diagrams</source>
         <translation>وضوح ⁦Full HD⁩ با صدای استریوی ۹۶ کیلوبیت بر ثانیه، مناسب برای اسلاید و نمودارهای ریز</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="390"/>
+        <location filename="../qml/ExportDialog.qml" line="392"/>
         <source>Audio only (class podcast)</source>
         <translation>فقط صدا (پادکست کلاس)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="392"/>
+        <location filename="../qml/ExportDialog.qml" line="394"/>
         <source>Very fast conversion (under 5 s); mixes all audio tracks for listening on the go</source>
         <translation>تبدیل بسیار سریع (زیر ۵ ثانیه)؛ ترکیب همهٔ ترک‌های صوتی برای گوش دادن در مسیر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="427"/>
+        <location filename="../qml/ExportDialog.qml" line="429"/>
         <source>Process &amp; enhance instructor voice in export</source>
         <translation>پردازش و بهبود صدای استاد در خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="437"/>
+        <location filename="../qml/ExportDialog.qml" line="439"/>
         <source>DeepFilterNet3 studio denoising + EQ + loudness normalization (-16 LUFS)</source>
         <translation>حذف نویز استودیویی ⁦DeepFilterNet3⁩ + اکولایزر + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="438"/>
+        <location filename="../qml/ExportDialog.qml" line="440"/>
         <source>Neural denoising + clarity EQ + standard loudness normalization (-16 LUFS)</source>
         <translation>حذف نویز عصبی + اکولایزر وضوح گفتار + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="440"/>
+        <location filename="../qml/ExportDialog.qml" line="442"/>
         <source>Low-cut filter + clarity EQ + standard loudness normalization (-16 LUFS)</source>
         <translation>فیلتر حذف بم + اکولایزر وضوح گفتار + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="441"/>
+        <location filename="../qml/ExportDialog.qml" line="443"/>
         <source>Export raw class audio without filtering or loudness changes</source>
         <translation>خروجی خام صدای کلاس بدون فیلتر یا تغییر بلندی صدا</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="454"/>
+        <location filename="../qml/ExportDialog.qml" line="456"/>
         <source>Off</source>
         <translation>خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="455"/>
+        <location filename="../qml/ExportDialog.qml" line="457"/>
         <source>Clear</source>
         <translation>شفاف</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="456"/>
+        <location filename="../qml/ExportDialog.qml" line="458"/>
         <source>Studio</source>
         <translation>استودیو</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="473"/>
+        <location filename="../qml/ExportDialog.qml" line="475"/>
         <source>Include class chat as soft subtitles (%1 messages)</source>
         <translation>افزودن چت کلاس به‌عنوان زیرنویس اختیاری (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="474"/>
+        <location filename="../qml/ExportDialog.qml" line="476"/>
         <source>Viewers can toggle class chat on or off in Telegram or VLC</source>
         <translation>بیننده می‌تواند چت کلاس را در تلگرام یا ⁦VLC⁩ روشن یا خاموش کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="482"/>
+        <location filename="../qml/ExportDialog.qml" line="484"/>
         <source>Follow instructor&apos;s PDF zoom and pan</source>
         <translation>پیروی از زوم و جابه‌جایی ⁦PDF⁩ استاد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="483"/>
+        <location filename="../qml/ExportDialog.qml" line="485"/>
         <source>Shows the exact region of the slides the instructor zoomed into</source>
         <translation>دقیقاً همان بخش از اسلاید را نمایش می‌دهد که استاد روی آن زوم کرده است</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="491"/>
+        <location filename="../qml/ExportDialog.qml" line="493"/>
         <source>Dark whiteboard theme (chalkboard)</source>
         <translation>پوستهٔ تیرهٔ وایت‌برد (تخته سیاه)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="492"/>
+        <location filename="../qml/ExportDialog.qml" line="494"/>
         <source>Easier on the eyes in low light; whiteboard strokes stay readable</source>
         <translation>مناسب برای محیط کم‌نور؛ خط‌های وایت‌برد خوانا باقی می‌مانند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="506"/>
+        <location filename="../qml/ExportDialog.qml" line="508"/>
         <source>Output file path:</source>
         <translation>مسیر فایل خروجی:</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="541"/>
+        <location filename="../qml/ExportDialog.qml" line="543"/>
         <source>Change Path</source>
         <translation>تغییر مسیر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="580"/>
+        <location filename="../qml/ExportDialog.qml" line="582"/>
         <source>Speed: %1</source>
         <translation>سرعت: %1</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="587"/>
+        <location filename="../qml/ExportDialog.qml" line="589"/>
         <source>Remaining: %1</source>
         <translation>زمان باقی‌مانده: %1</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="640"/>
+        <location filename="../qml/ExportDialog.qml" line="642"/>
         <source>Export completed (size: %1)</source>
         <translation>خروجی با موفقیت ساخته شد (حجم: %1)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="653"/>
+        <location filename="../qml/ExportDialog.qml" line="655"/>
         <source>Open Output Folder</source>
         <translation>باز کردن پوشهٔ خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="659"/>
+        <location filename="../qml/ExportDialog.qml" line="661"/>
         <source>Play Exported File</source>
         <translation>پخش فایل خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="700"/>
+        <location filename="../qml/ExportDialog.qml" line="702"/>
         <source>Cancel Export</source>
         <translation>لغو خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="710"/>
+        <location filename="../qml/ExportDialog.qml" line="712"/>
         <source>Export Again</source>
         <translation>ساخت مجدد خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="710"/>
+        <location filename="../qml/ExportDialog.qml" line="712"/>
         <source>Start Export</source>
         <translation>شروع خروجی</translation>
     </message>
@@ -599,42 +604,42 @@
 <context>
     <name>FormatUtils</name>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="252"/>
+        <location filename="../src/core/FormatUtils.cpp" line="323"/>
         <source>Name cannot be empty.</source>
         <translation>نام نمی‌تواند خالی باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="255"/>
+        <location filename="../src/core/FormatUtils.cpp" line="326"/>
         <source>The entered name is invalid.</source>
         <translation>نام واردشده معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="258"/>
+        <location filename="../src/core/FormatUtils.cpp" line="329"/>
         <source>Name must not contain path separators (/ or \).</source>
         <translation>نام نباید شامل جداکنندهٔ مسیر (⁦/⁩ یا ⁦\⁩) باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="264"/>
+        <location filename="../src/core/FormatUtils.cpp" line="335"/>
         <source>Name contains invalid control characters.</source>
         <translation>نام شامل کاراکترهای کنترلی نامعتبر است.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="270"/>
+        <location filename="../src/core/FormatUtils.cpp" line="341"/>
         <source>Name must not contain illegal characters (&lt; &gt; : &quot; | ? *).</source>
         <translation>نام نباید شامل کاراکترهای غیرمجاز (⁦&lt; &gt; : &quot; | ? *⁩) باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="274"/>
+        <location filename="../src/core/FormatUtils.cpp" line="345"/>
         <source>Name must not end with a period.</source>
         <translation>نام نباید به نقطه ختم شود.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="281"/>
+        <location filename="../src/core/FormatUtils.cpp" line="352"/>
         <source>This name is reserved by the operating system.</source>
         <translation>این نام جزو نام‌های رزروشدهٔ سیستم‌عامل است.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="285"/>
+        <location filename="../src/core/FormatUtils.cpp" line="356"/>
         <source>Name cannot exceed 120 characters.</source>
         <translation>طول نام بیش از ۱۲۰ کاراکتر است.</translation>
     </message>
@@ -1024,82 +1029,82 @@
         <translation>باز کردن پوشهٔ کتابخانه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="311"/>
+        <location filename="../qml/LibraryPanel.qml" line="312"/>
         <source>Refresh sessions list</source>
         <translation>به‌روزرسانی فهرست جلسات</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="321"/>
+        <location filename="../qml/LibraryPanel.qml" line="323"/>
         <source>Close library (K)</source>
         <translation>بستن کتابخانه (K)</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="408"/>
+        <location filename="../qml/LibraryPanel.qml" line="410"/>
         <source>Search sessions and courses...</source>
         <translation>جست‌وجو در جلسات و دروس...</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="439"/>
+        <location filename="../qml/LibraryPanel.qml" line="441"/>
         <source>Sort sessions</source>
         <translation>مرتب‌سازی جلسات</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="483"/>
+        <location filename="../qml/LibraryPanel.qml" line="485"/>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="484"/>
+        <location filename="../qml/LibraryPanel.qml" line="486"/>
         <source>All</source>
         <translation>همه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="487"/>
+        <location filename="../qml/LibraryPanel.qml" line="489"/>
         <source>Right-click to rename or delete folder</source>
         <translation>راست‌کلیک برای تغییر نام یا حذف پوشه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="507"/>
+        <location filename="../qml/LibraryPanel.qml" line="509"/>
         <source>+ New Folder</source>
         <translation>+ پوشهٔ جدید</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="509"/>
+        <location filename="../qml/LibraryPanel.qml" line="511"/>
         <source>Create new course folder</source>
         <translation>ساخت پوشهٔ درس جدید</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="617"/>
+        <location filename="../qml/LibraryPanel.qml" line="619"/>
         <source>Watched</source>
         <translation>دیده‌شده</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="634"/>
+        <location filename="../qml/LibraryPanel.qml" line="636"/>
         <source>Playing</source>
         <translation>در حال پخش</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="650"/>
+        <location filename="../qml/LibraryPanel.qml" line="652"/>
         <source>Session options</source>
         <translation>گزینه‌های جلسه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="705"/>
+        <location filename="../qml/LibraryPanel.qml" line="707"/>
         <source>Play</source>
         <translation>پخش</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="749"/>
+        <location filename="../qml/LibraryPanel.qml" line="751"/>
         <source>No sessions saved in the downloads folder yet</source>
         <translation>هنوز جلسه‌ای در پوشهٔ دانلودها ذخیره نشده است</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="750"/>
+        <location filename="../qml/LibraryPanel.qml" line="752"/>
         <source>No sessions match this filter</source>
         <translation>هیچ جلسه‌ای با این فیلتر پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="759"/>
+        <location filename="../qml/LibraryPanel.qml" line="761"/>
         <source>Open Downloads Folder</source>
         <translation>باز کردن پوشهٔ دانلودها</translation>
     </message>
@@ -1351,48 +1356,48 @@
 <context>
     <name>LiveClassView</name>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="33"/>
+        <location filename="../qml/LiveClassView.qml" line="35"/>
         <source>Microphone</source>
         <translation>میکروفون</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="36"/>
+        <location filename="../qml/LiveClassView.qml" line="38"/>
         <source>Webcam</source>
         <translation>وب‌کم</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="39"/>
+        <location filename="../qml/LiveClassView.qml" line="41"/>
         <source>Microphone and webcam</source>
         <translation>میکروفون و وب‌کم</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="42"/>
+        <location filename="../qml/LiveClassView.qml" line="44"/>
         <source>Screen sharing</source>
         <translation>اشتراک‌گذاری صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="44"/>
+        <location filename="../qml/LiveClassView.qml" line="46"/>
         <source>Media access</source>
         <translation>دسترسی رسانه</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="150"/>
+        <location filename="../qml/LiveClassView.qml" line="235"/>
         <source>The entered URL is invalid.</source>
         <translation>آدرس واردشده معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="154"/>
+        <location filename="../qml/LiveClassView.qml" line="239"/>
         <source>Injected %1 session from connectpro:// link.</source>
         <translation>نشست %1 از لینک ⁦connectpro://⁩ ثبت شد.</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="160"/>
+        <location filename="../qml/LiveClassView.qml" line="246"/>
         <source>Session</source>
         <translation>جلسه</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="552"/>
-        <location filename="../qml/LiveClassView.qml" line="631"/>
+        <location filename="../qml/LiveClassView.qml" line="756"/>
+        <location filename="../qml/LiveClassView.qml" line="842"/>
         <source>Flash page detected. Switching to HTML5 automatically...</source>
         <translation>صفحهٔ ⁦Flash⁩ شناسایی شد؛ انتقال خودکار به ⁦HTML5⁩...</translation>
     </message>
@@ -1731,62 +1736,62 @@
 <context>
     <name>Main</name>
     <message>
-        <location filename="../qml/Main.qml" line="90"/>
+        <location filename="../qml/Main.qml" line="91"/>
         <source>The class link URL is invalid.</source>
         <translation>آدرس لینک کلاس معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="103"/>
+        <location filename="../qml/Main.qml" line="107"/>
         <source>Injected %1 session; opening class...</source>
         <translation>نشست %1 ثبت شد؛ در حال باز کردن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="105"/>
+        <location filename="../qml/Main.qml" line="109"/>
         <source>Opening class on %1...</source>
         <translation>در حال باز کردن کلاس در %1...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="211"/>
+        <location filename="../qml/Main.qml" line="215"/>
         <source>LibreConnect — %1</source>
         <translation>LibreConnect — %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="212"/>
+        <location filename="../qml/Main.qml" line="216"/>
         <source>LibreConnect — Native Client &amp; Offline Player</source>
         <translation>LibreConnect — کلاینت نیتیو و پخش‌کنندهٔ آفلاین</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="292"/>
+        <location filename="../qml/Main.qml" line="296"/>
         <source>Select Adobe Connect Class ZIP</source>
         <translation>انتخاب فایل ⁦ZIP⁩ کلاس ادوبی کانکت</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="293"/>
+        <location filename="../qml/Main.qml" line="297"/>
         <source>ZIP files (*.zip)</source>
         <translation>فایل‌های ⁦ZIP (*.zip)⁩</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="300"/>
+        <location filename="../qml/Main.qml" line="304"/>
         <source>Select Instructor PDF (%1)</source>
         <translation>انتخاب فایل ⁦PDF⁩ استاد (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="301"/>
+        <location filename="../qml/Main.qml" line="305"/>
         <source>Select Instructor PDF</source>
         <translation>انتخاب فایل ⁦PDF⁩ استاد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="302"/>
+        <location filename="../qml/Main.qml" line="306"/>
         <source>PDF files (*.pdf)</source>
         <translation>فایل‌های ⁦PDF (*.pdf)⁩</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="451"/>
+        <location filename="../qml/Main.qml" line="459"/>
         <source>Class recording saved to library.</source>
         <translation>ضبط کلاس در کتابخانه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="620"/>
+        <location filename="../qml/Main.qml" line="628"/>
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
     </message>
@@ -3278,104 +3283,109 @@
         <translation>در حال لغو خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="428"/>
-        <source>FFmpeg was not found on your system. On Ubuntu, install it with: sudo apt install ffmpeg.</source>
-        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. در اوبونتو با این دستور نصب کنید: ⁦sudo apt install ffmpeg⁩.</translation>
+        <location filename="../src/export/VideoExporter.cpp" line="434"/>
+        <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
+        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را با دستور ⁦winget install Gyan.FFmpeg⁩ نصب کنید، یا فایل ⁦ffmpeg.exe⁩ را در مسیر ⁦PATH⁩ یا کنار ⁦libreconnect.exe⁩ قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="435"/>
+        <location filename="../src/export/VideoExporter.cpp" line="436"/>
+        <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
+        <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً ⁦sudo apt install ffmpeg⁩، ⁦sudo dnf install ffmpeg⁩ یا ⁦sudo pacman -S ffmpeg⁩).</translation>
+    </message>
+    <message>
+        <location filename="../src/export/VideoExporter.cpp" line="444"/>
         <source>Open a session ZIP file in the player first.</source>
         <translation>ابتدا فایل ⁦ZIP⁩ جلسه را در پخش‌کننده باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="443"/>
+        <location filename="../src/export/VideoExporter.cpp" line="452"/>
         <source>Output file path is not set.</source>
         <translation>مسیر فایل خروجی مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="458"/>
+        <location filename="../src/export/VideoExporter.cpp" line="467"/>
         <source>Failed to create output directory: %1</source>
         <translation>ساخت پوشهٔ خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="496"/>
+        <location filename="../src/export/VideoExporter.cpp" line="505"/>
         <source>Preparing export...</source>
         <translation>در حال آماده‌سازی خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="610"/>
+        <location filename="../src/export/VideoExporter.cpp" line="619"/>
         <source>Mixing and building audio file...</source>
         <translation>در حال ترکیب و ساخت فایل صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="611"/>
+        <location filename="../src/export/VideoExporter.cpp" line="620"/>
         <source>Rendering screen-share video with FFmpeg...</source>
         <translation>در حال رندر ویدیوی اسکرین‌شیر با ⁦FFmpeg⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="621"/>
-        <location filename="../src/export/VideoExporter.cpp" line="699"/>
+        <location filename="../src/export/VideoExporter.cpp" line="630"/>
+        <location filename="../src/export/VideoExporter.cpp" line="708"/>
         <source>Failed to start FFmpeg: %1</source>
         <translation>اجرای ⁦FFmpeg⁩ ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="649"/>
+        <location filename="../src/export/VideoExporter.cpp" line="658"/>
         <source>Exporting audio...</source>
         <translation>در حال ساخت خروجی صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="650"/>
+        <location filename="../src/export/VideoExporter.cpp" line="659"/>
         <source>Rendering video...</source>
         <translation>در حال رندر ویدیو...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="665"/>
+        <location filename="../src/export/VideoExporter.cpp" line="674"/>
         <source>FFmpeg export stopped with exit code %1.</source>
         <translation>خروجی ⁦FFmpeg⁩ با کد خروج %1 متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="666"/>
-        <location filename="../src/export/VideoExporter.cpp" line="824"/>
+        <location filename="../src/export/VideoExporter.cpp" line="675"/>
+        <location filename="../src/export/VideoExporter.cpp" line="833"/>
         <source>FFmpeg error: %1</source>
         <translation>خطای ⁦FFmpeg⁩: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="691"/>
+        <location filename="../src/export/VideoExporter.cpp" line="700"/>
         <source>Starting whiteboard and PDF renderer...</source>
         <translation>در حال راه‌اندازی موتور رندر وایت‌برد و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="795"/>
+        <location filename="../src/export/VideoExporter.cpp" line="804"/>
         <source>Rendering whiteboard and PDF frames...</source>
         <translation>در حال رندر فریم‌های تخته و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="803"/>
+        <location filename="../src/export/VideoExporter.cpp" line="812"/>
         <source>Finalizing MP4 file (FastStart)...</source>
         <translation>در حال نهایی‌سازی فایل ⁦MP4 (FastStart)⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="823"/>
+        <location filename="../src/export/VideoExporter.cpp" line="832"/>
         <source>Video render stopped with FFmpeg error (code %1).</source>
         <translation>رندر ویدیو با خطای ⁦FFmpeg⁩ (کد %1) متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="840"/>
+        <location filename="../src/export/VideoExporter.cpp" line="849"/>
         <source>Failed to move final export file: %1</source>
         <translation>انتقال فایل نهایی خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="844"/>
+        <location filename="../src/export/VideoExporter.cpp" line="853"/>
         <source>The output file was not created or its size is invalid.</source>
         <translation>فایل خروجی ساخته نشد یا حجم آن معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="864"/>
+        <location filename="../src/export/VideoExporter.cpp" line="873"/>
         <source>Export completed successfully.</source>
         <translation>خروجی با موفقیت ساخته شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="875"/>
+        <location filename="../src/export/VideoExporter.cpp" line="884"/>
         <source>Export canceled.</source>
         <translation>خروجی لغو شد.</translation>
     </message>
@@ -3505,90 +3515,90 @@
         <translation>پورتال سس شیراز (⁦SESS⁩)</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="336"/>
-        <location filename="../src/web/WebSessionManager.cpp" line="483"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="381"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="529"/>
         <source>Downloading %1...</source>
         <translation>در حال دانلود %1...</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="367"/>
-        <location filename="../src/web/WebSessionManager.cpp" line="593"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="412"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="639"/>
         <source>Downloaded %1</source>
         <translation>دانلود %1 کامل شد</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="387"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="432"/>
         <source>Download of %1 was interrupted.</source>
         <translation>دانلود %1 متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="402"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="447"/>
         <source>This link is an LMS/Moodle wrapper page, not a direct Adobe Connect recording URL. Open it in Web View first.</source>
         <translation>این لینک صفحهٔ واسط ⁦LMS/Moodle⁩ است، نه آدرس مستقیم ضبط ⁦Adobe Connect⁩. ابتدا آن را در نمای وب باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="419"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="464"/>
         <source>This page or URL is not a supported Adobe Connect recording (no recording path or ZIP file detected).</source>
         <translation>این صفحه یا آدرس، ضبط پشتیبانی‌شدهٔ ⁦Adobe Connect⁩ نیست (مسیر ضبط یا فایل ⁦ZIP⁩ شناسایی نشد).</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="420"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="465"/>
         <source>The current URL is not a valid Adobe Connect recording.</source>
         <translation>آدرس فعلی یک ضبط معتبر ⁦Adobe Connect⁩ نیست.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="441"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="486"/>
         <source>Syncing session and downloading %1...</source>
         <translation>در حال همگام‌سازی نشست و دانلود %1...</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="475"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="521"/>
         <source>Failed to create file in %1.</source>
         <translation>ساخت فایل در %1 ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="587"/>
-        <location filename="../src/web/WebSessionManager.cpp" line="655"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="633"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="701"/>
         <source>Failed to save ZIP file to %1.</source>
         <translation>ذخیرهٔ فایل ⁦ZIP⁩ در %1 ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="765"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="811"/>
         <source>PDF save path is invalid.</source>
         <translation>مسیر ذخیرهٔ فایل ⁦PDF⁩ معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="776"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="822"/>
         <source>Failed to save PDF file to %1.</source>
         <translation>ذخیرهٔ فایل ⁦PDF⁩ در %1 ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="791"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="837"/>
         <source>Received %1 successfully</source>
         <translation>فایل %1 با موفقیت دریافت شد</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="810"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="856"/>
         <source>Receiving %1 with browser session...</source>
         <translation>در حال دریافت %1 با نشست مرورگر...</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="824"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="871"/>
         <source>Timed out waiting for browser response</source>
         <translation>زمان انتظار برای پاسخ مرورگر به پایان رسید</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="845"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="892"/>
         <source>Receiving %1...</source>
         <translation>در حال دریافت %1...</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="966"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="1016"/>
         <source>Browser error</source>
         <translation>خطای مرورگر</translation>
     </message>
     <message>
-        <location filename="../src/web/WebSessionManager.cpp" line="999"/>
+        <location filename="../src/web/WebSessionManager.cpp" line="1049"/>
         <source>Receiving %1 from university server...</source>
         <translation>در حال دریافت %1 از سرور دانشگاه...</translation>
     </message>

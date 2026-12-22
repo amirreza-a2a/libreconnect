@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/amirreza-a2a/libreconnect/main/inst
 
 ### Missing `FFmpeg` during export
 
-The in-app warning inside `ExportDialog.qml` currently prints `sudo apt install ffmpeg` across all platforms, but the exact install command depends on your OS:
+The in-app warning inside `ExportDialog.qml` (and `VideoExporter.cpp`) shows an OS-aware install hint (`winget install Gyan.FFmpeg` or placing `ffmpeg.exe` on `PATH` / next to `libreconnect.exe` on Windows, and package-manager examples on Linux). Here are the exact commands by platform:
 
 - **Ubuntu / Debian:**
 

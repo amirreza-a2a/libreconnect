@@ -331,7 +331,9 @@ Rectangle {
                             id: ffWarn
                             anchors.fill: parent
                             anchors.margins: 8
-                            text: qsTr("FFmpeg was not found on your system. To enable video export on Ubuntu, run: sudo apt install ffmpeg")
+                            text: Qt.platform.os === "windows"
+                                ? qsTr("FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.")
+                                : qsTr("FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).")
                             color: "#fca5a5"
                             font.pixelSize: 12
                             wrapMode: Text.Wrap

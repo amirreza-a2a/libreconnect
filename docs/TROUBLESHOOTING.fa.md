@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/amirreza-a2a/libreconnect/main/inst
 
 ### نبود ابزار `FFmpeg` هنگام خروجی گرفتن
 
-هشدار داخل پنجرهٔ خروجی (`ExportDialog.qml`) فعلاً روی همهٔ سیستم‌عامل‌ها متن `sudo apt install ffmpeg` را نشان می‌دهد، اما دستور نصب بسته به سیستم‌عامل شما فرق دارد:
+هشدار داخل پنجرهٔ خروجی (`ExportDialog.qml` و `VideoExporter.cpp`) بسته به سیستم‌عامل شما راهنمای نصب مناسب را نمایش می‌دهد (در ویندوز `winget install Gyan.FFmpeg` یا قرار دادن `ffmpeg.exe` در `PATH` یا کنار `libreconnect.exe` و در لینوکس مثال‌های مدیر بسته). دستور دقیق برای هر سیستم‌عامل:
 
 - در اوبونتو و دبیان:
 

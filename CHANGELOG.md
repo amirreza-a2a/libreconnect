@@ -6,22 +6,32 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 
-- Architecture reference ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)) with Mermaid diagrams and post-Phase 2A/2B invariants, contributor guide ([`CONTRIBUTING.md`](CONTRIBUTING.md)), Persian end-user troubleshooting guide ([`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md)), this changelog, and GitHub issue/PR templates (`.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`).
+- Bilingual English and Persian UI (`TranslationManager`, Qt Linguist pipeline, first-run language picker, live language switcher, dynamic RTL/LTR layout, and complete Persian translation in `translations/libreconnect_fa.ts`).
+- Bilingual documentation: [`README.fa.md`](README.fa.md), [`docs/TROUBLESHOOTING.fa.md`](docs/TROUBLESHOOTING.fa.md), English [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md), architecture reference ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)) with Mermaid diagrams and post-Phase 2A/2B invariants, contributor guide ([`CONTRIBUTING.md`](CONTRIBUTING.md)), this changelog, and GitHub issue/PR templates (`.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`).
+- SBU Moodle `mod/onlineclass` handling and session-preserved authentication for ZIP recording downloads (`10006bc`, refs `#1`).
 - Modular CTest layout splitting tests into 6 parallel suites (`CoreTests`, `PlayerTests`, `LiveTests`, `ExportTests`, `WebTests`, `QmlSmokeTests`) with expanded coverage.
 - CI hardening with an Ubuntu 24.04 ASan/UBSan sanitizer job (`-DLIBRECONNECT_ENABLE_SANITIZERS=ON`), `qmllint -I build qml/*.qml`, and Windows QTest failure log capture.
 - Repository engineering workflow documentation (`AGENTS.md` and `docs/AGENT_SKILLS_WORKFLOW.md`).
 
 ### Changed
 
+- Migrated all `qsTr()` / `tr()` / `QCoreApplication::translate()` source strings to English with proper Persian RTL typography and BiDi isolates in `translations/libreconnect_fa.ts`.
 - Decomposed `LiveRoomClient` and `WebSessionManager` into cohesive C++20 modules (`LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `ServerProfileStore`, `HostCookieStore`, `DownloadPayloadUtils`).
 - Modularized `NativeLivePanel`, `LiveClassView`, and `SettingsDialog` into reusable Qt 6.4-safe QML components (`NativeLiveHeaderBar`, `NativeLiveSidebar`, `NativeLiveDevicePopup`, `LiveClassToolbar`, `LiveHiddenBridge`, `LiveWebDialogs`, `SettingsSectionCard`, `SettingsToggleRow`, `SettingsPlaybackSection`, `SettingsServerSection`, `SettingsPrivacySection`).
+- Replaced hardcoded Ubuntu-only `sudo apt install ffmpeg` warnings in `qml/ExportDialog.qml` and `src/export/VideoExporter.cpp` with OS-aware install hints for Windows (`winget install Gyan.FFmpeg` / `PATH`) and Linux package managers.
+- Aligned version strings to `0.9.0` across `CMakeLists.txt`, `packaging/arch/PKGBUILD`, `src/main.cpp`, `src/core/DeepFilterManager.cpp`, `packaging/windows/installer.iss`, `.github/workflows/release.yml`, `.github/ISSUE_TEMPLATE/bug_report.yml`, and `packaging/linux/io.github.amirreza_a2a.LibreConnect.metainfo.xml` (also aligned `<project_license>` to `GPL-3.0-only` and backfilled `0.8.2`–`0.9.0` release entries).
 - Updated `README.md` with the latest features, fixed screenshot gallery and repository links, and linked developer/user documentation.
+- Updated `docs/TROUBLESHOOTING.md` and `docs/TROUBLESHOOTING.fa.md` to reflect OS-aware FFmpeg hints.
 - Updated `AGENTS.md` and `docs/AGENT_SKILLS_WORKFLOW.md` test-routing guidance to reference all 6 CTest suites.
 
 ### Fixed
 
+- Fixed `install.sh` fallback icon URL (`resources/icons/libreconnect.png`), preferred the installed `512x512` icon for portable installs, synced generated `.desktop` metadata (`Categories`, `MimeType`, `Version`, `StartupNotify`, `Comment`, `Keywords`) with `packaging/linux/libreconnect.desktop`, and registered `x-scheme-handler/adobeconnect` via `xdg-mime`.
+- Loaded bundled Vazirmatn fonts in `QmlSmokeTests::initTestCase` and tightened `LibraryPanel` header spacing so the English title fits the 260 px sidebar.
 - Grouped burst chat messages and prevented overlapping cue timestamps in `SrtSubtitleWriter` (`1.5 s` burst window, max `4` lines per cue, `100 ms` cue gap, minimum readable duration).
 - Windows named pipe IPC in `SingleInstanceGuard`: switched client connect to `QIODevice::ReadWrite`, added graceful `waitForDisconnected()`, and drained initial buffered bytes immediately on connection.
 - Multi-university slug matching, SSO error classification, download cookie handling, batch download fallback, and redacted diagnostics in web/live modules.
@@ -31,12 +41,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
+- Native Live Mode zero-reencode recording (`LiveSessionRecorder`): raw FLV capture, `creationTime` XML, sanitized `ftchat_live.xml`, crash-safe staging, and async streaming ZIP STORE writing.
 - Offline library UI upgrade with course folder management, sorting, search, rename/move metadata migration, and automatic live recording folder routing.
 - Cross-platform CTest execution, clean-PATH release bundle verification, and expanded core/export unit tests.
 - Native C++ FLV duration probe fallback (`probeFlvNative()`) alongside bundled `ffprobe`.
 
 ### Fixed
 
+- Hardened live recording XML sanitization, reconnect auto-record, and toolbar layout.
+- Prevented `pipefail` `SIGPIPE` in `install.sh` when resolving the latest release.
 - Bundled `ffprobe` on Windows releases so recording duration probing works without external tools.
 - Replaced PowerShell `Expand-Archive` with .NET `ZipFile` (with zip-slip validation) for reliable Unicode/Persian `.zip` extraction on Windows.
 - Marked `*.rnnn binary` in `.gitattributes` to prevent CRLF corruption of `bd.rnnn` on Windows checkouts.
@@ -48,7 +61,6 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 
-- Native Live Mode zero-reencode recording (`LiveSessionRecorder`): raw FLV capture, `creationTime` XML, sanitized `ftchat_live.xml`, crash-safe staging, and async streaming ZIP STORE writing.
 - Three-mode voice enhancement (`Off` / `Clear` / `Studio`) with shared `AudioFilterChain`, bundled `bd.rnnn` (`arnndn`) model, 200% volume boost slider, and `-16 LUFS` `loudnorm` export mastering.
 - `DeepFilterManager` with SHA-256-verified on-demand DeepFilterNet3 installation (CLI export pre-pass on Linux/Windows x86_64 and LADSPA real-time playback on Linux x86_64) plus Settings UI.
 - Linux one-line auto-installer (`install.sh`).
@@ -66,11 +78,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Fixed
 
 - Added WebView-authenticated fresh bootstrap fallback and hardened cookie sync for live room authentication.
-- Hardened live recording XML sanitization, reconnect auto-record, and toolbar layout.
 - Fixed `BatchDownloadDialog` Play flow and prevented generic university portals from overwriting `web/serverBaseUrl`.
 - Parsed `onResponder` chat history, fixed QML `TypeError` / binding loop issues, guarded live `mpv` seeks, auto-accepted WebEngine `beforeunload` dialogs silently, and hardened trusted Adobe host media permissions and JS dialog coercion.
 - Hardened publish rights parsing, self-echo suppression, async `QProcess` cleanup, and audio bar wrapping.
-- Prevented `pipefail` `SIGPIPE` in `install.sh` when resolving the latest release.
 
 ## [0.8.1] - 2026-12-14
 
@@ -86,7 +96,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.5.1...v0.8.1
