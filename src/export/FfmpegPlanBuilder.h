@@ -5,6 +5,8 @@
 #include <QStringView>
 #include <QVector>
 
+#include <optional>
+
 #include "AudioFilterChain.h"
 #include "TimelineModels.h"
 
@@ -22,12 +24,20 @@ enum class ExportPipelineKind {
     WhiteboardPipe
 };
 
+enum class VideoEncoderKind {
+    Libx264,
+    Libopenh264,
+    Mpeg4
+};
+
 struct PresetSpec {
     int width = 1280;
     int height = 720;
     int screenshareFps = 15;
     int wbFps = 10;
     int crf = 27;
+    QString openh264Bitrate;
+    int mpeg4Qscale = 6;
     QString audioBitrate;
     int audioChannels = 1;
     QString extension;
@@ -36,6 +46,7 @@ struct PresetSpec {
 
 struct ExportPlanInput {
     ExportPreset preset = ExportPreset::Telegram;
+    VideoEncoderKind videoEncoder = VideoEncoderKind::Libx264;
     bool hasScreenshare = false;
     VoiceEnhanceMode voiceEnhanceMode = VoiceEnhanceMode::Off;
     QString rnnModelPath;
@@ -50,6 +61,7 @@ struct ExportPlanInput {
 
 struct FfmpegPlan {
     ExportPipelineKind pipeline = ExportPipelineKind::AudioOnly;
+    VideoEncoderKind videoEncoder = VideoEncoderKind::Libx264;
     PresetSpec spec;
     int fps = 0;
     QStringList arguments;
@@ -57,6 +69,11 @@ struct FfmpegPlan {
 
 ExportPreset parseExportPreset(QStringView id);
 PresetSpec presetSpec(ExportPreset preset);
+
+VideoEncoderKind selectVideoEncoderFromOutput(const QString &encodersOutput);
+std::optional<VideoEncoderKind> nextFallbackVideoEncoder(VideoEncoderKind current,
+                                                         const QString &encodersOutput);
+bool isVideoEncoderError(const QString &stderrText);
 
 QString buildAudioFilterGraph(int firstAudioInputIdx,
                               const QVector<MediaSegment> &audioSegments,

@@ -21,6 +21,11 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.9.1" date="2026-12-23">
+      <description>
+        <p>Hotfix release: automatic FFmpeg video encoder fallback (libx264, libopenh264, mpeg4) for Fedora ffmpeg-free and minimal FFmpeg builds, native FileDialog filter fix removing BiDi control characters and adding All files (*), and millisecond-accurate mainstream.xml A/V timeline synchronization with closed-loop playback drift correction.</p>
+      </description>
+    </release>
     <release version="0.9.0" date="2026-12-22">
       <description>
         <p>Modular C++20/QML architecture, 6 parallel CTest suites with ASan/UBSan CI, full bilingual English/Persian UI with dynamic RTL/LTR switching and first-run language picker, bilingual docs, SBU Moodle mod/onlineclass and session-preserved ZIP downloads, OS-aware FFmpeg install hints, and Linux install.sh desktop/icon fixes.</p>

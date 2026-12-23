@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LibreConnect
-    VERSION 0.9.0
+    VERSION 0.9.1
     DESCRIPTION "Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
     LANGUAGES CXX
 )

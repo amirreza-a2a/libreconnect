@@ -20,6 +20,28 @@
 #include "TimelineEngine.h"
 #include "TimelineModels.h"
 
+namespace LibreConnect {
+
+enum class AvSyncAction {
+    None,
+    SpeedNudge,
+    RestoreSpeed,
+    HardSeek
+};
+
+struct AvSyncDecision {
+    AvSyncAction action = AvSyncAction::None;
+    double targetSpeed = 1.0;
+};
+
+AvSyncDecision evaluateAvSyncDrift(double driftSec,
+                                   double baseSpeed,
+                                   bool isVideo,
+                                   bool isHeavyAudioFilter,
+                                   bool currentlyNudged) noexcept;
+
+} // namespace LibreConnect
+
 class MpvRenderer;
 
 class MpvItem : public QQuickFramebufferObject
@@ -129,6 +151,8 @@ private:
         bool paused = true;
         qint64 lastSeekMs = 0;
         qint64 filterPrimeUntilMs = 0;
+        double appliedSpeed = 1.0;
+        bool speedNudged = false;
         LibreConnect::VoiceEnhanceMode appliedEnhanceMode = LibreConnect::VoiceEnhanceMode::Off;
         int appliedEnhanceBackend = 0;
         bool filterApplied = false;
@@ -146,10 +170,13 @@ private:
     void syncSingleHandle(mpv_handle *h,
                           double targetLocal,
                           bool forceSeek,
+                          bool isVideo,
                           qint64 nowMs,
                           bool &pausedState,
                           qint64 &lastSeekMs,
                           qint64 &filterPrimeUntilMs,
+                          double &appliedSpeed,
+                          bool &speedNudged,
                           int appliedEnhanceBackend = 0,
                           const QString &debugTrackName = QString());
     void setHandlePause(mpv_handle *h, bool paused);
@@ -179,6 +206,8 @@ private:
     int m_activeVideoIndex = -1;
     bool m_videoPaused = true;
     qint64 m_lastVideoSeekMs = 0;
+    double m_videoAppliedSpeed = 1.0;
+    bool m_videoSpeedNudged = false;
 
     bool m_playing = false;
     bool m_videoActive = false;

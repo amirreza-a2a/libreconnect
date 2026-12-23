@@ -294,7 +294,7 @@ ApplicationWindow {
     FileDialog {
         id: zipDialog
         title: qsTr("Select Adobe Connect Class ZIP")
-        nameFilters: [qsTr("ZIP files (*.zip)")]
+        nameFilters: [qsTr("ZIP files (*.zip *.ZIP)"), qsTr("All files (*)")]
         onAccepted: root.openArchiveSafely(selectedFile)
     }
 
@@ -303,7 +303,7 @@ ApplicationWindow {
         title: engine.whiteboardEngine.expectedPdfName !== ""
                ? qsTr("Select Instructor PDF (%1)").arg(engine.whiteboardEngine.expectedPdfName)
                : qsTr("Select Instructor PDF")
-        nameFilters: [qsTr("PDF files (*.pdf)")]
+        nameFilters: [qsTr("PDF files (*.pdf *.PDF)"), qsTr("All files (*)")]
         onAccepted: {
             const targetId = root.pendingManualPdfCtId > 0
                              ? root.pendingManualPdfCtId

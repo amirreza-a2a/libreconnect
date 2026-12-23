@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QTemporaryDir>
@@ -68,6 +69,7 @@ public:
 
     static bool extractZip(const QString &zipPath, const QString &destDir, QString &errorOut);
     static QDateTime parseStartTimeFromXml(const QString &xmlPath);
+    static QHash<QString, double> parseMainstreamOffsets(const QString &xmlPath);
     static double probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
     static double probeFlvNative(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
     static QVector<LibreConnect::ChatEntry> parseChatXml(const QString &xmlPath, const QDateTime &t0);

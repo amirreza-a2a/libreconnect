@@ -1,6 +1,6 @@
 # Maintainer: Amirreza <amirreza-a2a@users.noreply.github.com>
 pkgname=libreconnect
-pkgver=0.9.0
+pkgver=0.9.1
 pkgrel=1
 pkgdesc="Native Adobe Connect client, offline ZIP player, batch downloader, and video exporter"
 arch=('x86_64')

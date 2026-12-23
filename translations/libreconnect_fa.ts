@@ -388,12 +388,18 @@
     <message>
         <location filename="../qml/ExportDialog.qml" line="72"/>
         <source>M4A audio (*.m4a)</source>
-        <translation>فایل صوتی ⁦M4A (*.m4a)⁩</translation>
+        <translation>فایل صوتی M4A (*.m4a)</translation>
+    </message>
+    <message>
+        <location filename="../qml/ExportDialog.qml" line="72"/>
+        <location filename="../qml/ExportDialog.qml" line="73"/>
+        <source>All files (*)</source>
+        <translation>همهٔ فایل‌ها (*)</translation>
     </message>
     <message>
         <location filename="../qml/ExportDialog.qml" line="73"/>
         <source>MP4 video (*.mp4)</source>
-        <translation>ویدیو ⁦MP4 (*.mp4)⁩</translation>
+        <translation>ویدیو MP4 (*.mp4)</translation>
     </message>
     <message>
         <location filename="../qml/ExportDialog.qml" line="263"/>
@@ -1767,8 +1773,14 @@
     </message>
     <message>
         <location filename="../qml/Main.qml" line="297"/>
-        <source>ZIP files (*.zip)</source>
-        <translation>فایل‌های ⁦ZIP (*.zip)⁩</translation>
+        <source>ZIP files (*.zip *.ZIP)</source>
+        <translation>فایل‌های ZIP (*.zip *.ZIP)</translation>
+    </message>
+    <message>
+        <location filename="../qml/Main.qml" line="297"/>
+        <location filename="../qml/Main.qml" line="306"/>
+        <source>All files (*)</source>
+        <translation>همهٔ فایل‌ها (*)</translation>
     </message>
     <message>
         <location filename="../qml/Main.qml" line="304"/>
@@ -1782,8 +1794,8 @@
     </message>
     <message>
         <location filename="../qml/Main.qml" line="306"/>
-        <source>PDF files (*.pdf)</source>
-        <translation>فایل‌های ⁦PDF (*.pdf)⁩</translation>
+        <source>PDF files (*.pdf *.PDF)</source>
+        <translation>فایل‌های PDF (*.pdf *.PDF)</translation>
     </message>
     <message>
         <location filename="../qml/Main.qml" line="459"/>

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-23
+
+### Fixed
+
+- **MP4 export on Fedora `ffmpeg-free` (and other builds without `libx264`):** Auto-detect available H.264/MPEG-4 video encoders (`libx264` -> `libopenh264` -> `mpeg4`), emit encoder-appropriate CLI flags, and automatically step down on runtime encoder errors (including Fedora's `noopenh264` stub) in both `Screenshare` and `WhiteboardPipe` export pipelines (`FfmpegPlanBuilder`, `VideoExporter`).
+- **FileDialog `.zip` visibility & `All files (*)` filter:** Stripped Unicode BiDi isolate characters from Persian `FileDialog` `nameFilters` that broke native Linux/portal glob matching, added case-insensitive uppercase globs (`*.zip *.ZIP`, `*.pdf *.PDF`), and added an `All files (*)` / `همهٔ فایل‌ها (*)` option to open and export file dialogs (`qml/Main.qml`, `qml/ExportDialog.qml`, `translations/libreconnect_fa.ts`).
+- **A/V synchronization during playback and MP4 export:** Parsed millisecond-accurate `streamAdded` `<startTime>` offsets from Adobe Connect `mainstream.xml` in `TimelineEngine` (eliminating multi-second `<Date>` header skew while preserving wall-clock alignment for chat/whiteboard and fallback for archives without `mainstream.xml`), and replaced the wide `0.5 s`/`1.0 s` playback drift deadband in `MpvItem` with a closed-loop proportional speed-nudge + exact `hr-seek` drift controller (`evaluateAvSyncDrift()`).
+
 ## [0.9.0] - 2026-12-22
 
 ### Added
@@ -96,7 +104,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.8.1...v0.8.2

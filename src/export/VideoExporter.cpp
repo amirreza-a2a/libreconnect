@@ -591,8 +591,16 @@ void VideoExporter::startExport(TimelineEngine *engine,
                            && !rnnModelPath.isEmpty()
                            && LibreConnect::probeFfmpegFilter(job->ffmpegExe, QStringLiteral("arnndn"));
 
+        const bool isAudioPreset = (job->preset == LibreConnect::ExportPreset::Audio);
+        const QString encodersOut = isAudioPreset
+                                        ? QString()
+                                        : LibreConnect::FfmpegLocator::queryEncodersOutput(job->ffmpegExe, true);
+
         LibreConnect::ExportPlanInput planInput;
         planInput.preset = job->preset;
+        planInput.videoEncoder = isAudioPreset
+                                     ? LibreConnect::VideoEncoderKind::Libx264
+                                     : LibreConnect::selectVideoEncoderFromOutput(encodersOut);
         planInput.hasScreenshare = job->hasScreenshare;
         planInput.voiceEnhanceMode = enhanceMode;
         planInput.rnnModelPath = rnnModelPath;
@@ -610,6 +618,32 @@ void VideoExporter::startExport(TimelineEngine *engine,
         wallClock.start();
 
         QByteArray stderrTail;
+
+        auto tryPrepareFallback = [&]() -> bool {
+            const QString stderrStr = QString::fromUtf8(stderrTail);
+            const QString errLower = stderrStr.toLower();
+            if (planInput.allowArnndn
+                && (errLower.contains(QLatin1String("arnndn"))
+                    || errLower.contains(QLatin1String("no such filter")))) {
+                qWarning() << "[VideoExporter] arnndn failed in FFmpeg, retrying with afftdn fallback";
+                QFile::remove(stagedPath);
+                errMsg.clear();
+                planInput.allowArnndn = false;
+                plan = LibreConnect::buildFfmpegPlan(planInput);
+                return true;
+            }
+            if (!isAudioPreset && LibreConnect::isVideoEncoderError(stderrStr)) {
+                if (const auto nextEnc = LibreConnect::nextFallbackVideoEncoder(planInput.videoEncoder, encodersOut)) {
+                    qWarning() << "[VideoExporter] video encoder failed in FFmpeg, retrying with fallback encoder";
+                    QFile::remove(stagedPath);
+                    errMsg.clear();
+                    planInput.videoEncoder = *nextEnc;
+                    plan = LibreConnect::buildFfmpegPlan(planInput);
+                    return true;
+                }
+            }
+            return false;
+        };
 
         if (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly
             || plan.pipeline == LibreConnect::ExportPipelineKind::Screenshare) {
@@ -677,16 +711,13 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 }
             };
 
-            runFfmpegPass(plan.arguments);
-            if (!ok && !cancelled && planInput.allowArnndn) {
-                const QString errLower = QString::fromUtf8(stderrTail).toLower();
-                if (errLower.contains(QLatin1String("arnndn")) || errLower.contains(QLatin1String("no such filter"))) {
-                    qWarning() << "[VideoExporter] arnndn failed in FFmpeg, retrying with afftdn fallback";
-                    QFile::remove(stagedPath);
-                    errMsg.clear();
-                    planInput.allowArnndn = false;
-                    plan = LibreConnect::buildFfmpegPlan(planInput);
-                    runFfmpegPass(plan.arguments);
+            for (int attempt = 0; attempt < 4 && !ok && !cancelled; ++attempt) {
+                if (attempt > 0) {
+                    wallClock.restart();
+                }
+                runFfmpegPass(plan.arguments);
+                if (!ok && !cancelled && !tryPrepareFallback()) {
+                    break;
                 }
             }
         } else {
@@ -696,17 +727,21 @@ void VideoExporter::startExport(TimelineEngine *engine,
             const int fps = std::max(1, plan.fps);
             const qint64 totalFrames = std::max<qint64>(1, static_cast<qint64>(std::ceil(job->totalDuration * fps)));
 
-            postProgress(0.01,
-                         VideoExporter::tr("Starting whiteboard and PDF renderer..."),
-                         QString(),
-                         QString());
+            auto runWhiteboardPipePass = [&](const QStringList &ffmpegArgs) {
+                stderrTail.clear();
+                postProgress(0.01,
+                             VideoExporter::tr("Starting whiteboard and PDF renderer..."),
+                             QString(),
+                             QString());
 
-            ScopedFfmpegProcess scopedProc;
-            QProcess &proc = scopedProc.process();
-            proc.start(job->ffmpegExe, plan.arguments);
-            if (!proc.waitForStarted(8000)) {
-                errMsg = VideoExporter::tr("Failed to start FFmpeg: %1").arg(proc.errorString());
-            } else {
+                ScopedFfmpegProcess scopedProc;
+                QProcess &proc = scopedProc.process();
+                proc.start(job->ffmpegExe, ffmpegArgs);
+                if (!proc.waitForStarted(8000)) {
+                    errMsg = VideoExporter::tr("Failed to start FFmpeg: %1").arg(proc.errorString());
+                    return;
+                }
+
                 WhiteboardEngine localWb;
                 if (job->hasWhiteboard) {
                     localWb.loadFromExportSnapshot(job->wbSnapshot);
@@ -833,6 +868,16 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                          : VideoExporter::tr("FFmpeg error: %1").arg(stderrStr.right(240));
                         }
                     }
+                }
+            };
+
+            for (int attempt = 0; attempt < 4 && !ok && !cancelled; ++attempt) {
+                if (attempt > 0) {
+                    wallClock.restart();
+                }
+                runWhiteboardPipePass(plan.arguments);
+                if (!ok && !cancelled && !tryPrepareFallback()) {
+                    break;
                 }
             }
         }

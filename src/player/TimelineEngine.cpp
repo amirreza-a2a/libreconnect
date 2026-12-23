@@ -20,6 +20,7 @@
 #include <QXmlStreamReader>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <limits>
 #include <memory>
@@ -150,6 +151,36 @@ double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &h
     hasAudioOut = audioRe.match(errText).hasMatch();
     hasVideoOut = videoRe.match(errText).hasMatch();
     return duration;
+}
+
+QString normalizeMainstreamStreamKey(QString name)
+{
+    name = name.trimmed();
+    const qsizetype slashIdx = name.lastIndexOf(QLatin1Char('/'));
+    if (slashIdx >= 0) {
+        name = name.mid(slashIdx + 1);
+    }
+    const qsizetype backslashIdx = name.lastIndexOf(QLatin1Char('\\'));
+    if (backslashIdx >= 0) {
+        name = name.mid(backslashIdx + 1);
+    }
+    if (name.endsWith(QLatin1String(".flv"), Qt::CaseInsensitive)) {
+        name.chop(4);
+    }
+    return name.trimmed();
+}
+
+double computeMedian(QVector<double> values)
+{
+    std::sort(values.begin(), values.end());
+    const qsizetype n = values.size();
+    if (n == 0) {
+        return 0.0;
+    }
+    if ((n % 2) == 1) {
+        return values.at(n / 2);
+    }
+    return 0.5 * (values.at(n / 2 - 1) + values.at(n / 2));
 }
 
 struct AsyncZipResult {
@@ -313,24 +344,90 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 if (result->audios.isEmpty() && result->videos.isEmpty()) {
                     result->errorMessage = TimelineEngine::tr("No valid audio or video files were found in this ZIP archive.");
                 } else {
-                    auto assignWallClockOffsets = [&globalT0](QVector<LibreConnect::MediaSegment> &segs) {
+                    const QString mainstreamPath = dir.filePath(QStringLiteral("mainstream.xml"));
+                    const QHash<QString, double> mainstreamOffsets = parseMainstreamOffsets(mainstreamPath);
+
+                    double mainstreamOriginSec = 0.0;
+                    if (!mainstreamOffsets.isEmpty()) {
+                        QVector<double> audioImpliedOrigins;
+                        QVector<double> allImpliedOrigins;
+                        double minMatchedMsStart = std::numeric_limits<double>::infinity();
+
+                        auto collectOriginSamples = [&](const QVector<LibreConnect::MediaSegment> &segs, bool isAudioList) {
+                            for (const auto &seg : segs) {
+                                const QString key = QFileInfo(seg.fileName).completeBaseName();
+                                const auto it = mainstreamOffsets.constFind(key);
+                                if (it == mainstreamOffsets.constEnd()) {
+                                    continue;
+                                }
+                                const double msStart = it.value();
+                                minMatchedMsStart = std::min(minMatchedMsStart, msStart);
+                                if (globalT0.isValid() && seg.startDateTime.isValid()) {
+                                    const double wallSec = static_cast<double>(globalT0.msecsTo(seg.startDateTime)) / 1000.0;
+                                    const double implied = wallSec - msStart;
+                                    allImpliedOrigins.push_back(implied);
+                                    if (isAudioList) {
+                                        audioImpliedOrigins.push_back(implied);
+                                    }
+                                }
+                            }
+                        };
+
+                        collectOriginSamples(result->audios, true);
+                        collectOriginSamples(result->videos, false);
+
+                        double rawOrigin = 0.0;
+                        if (!audioImpliedOrigins.isEmpty()) {
+                            rawOrigin = computeMedian(audioImpliedOrigins);
+                        } else if (!allImpliedOrigins.isEmpty()) {
+                            rawOrigin = computeMedian(allImpliedOrigins);
+                        } else if (globalT0.isValid()) {
+                            const QDateTime msDate = parseStartTimeFromXml(mainstreamPath);
+                            if (msDate.isValid()) {
+                                rawOrigin = static_cast<double>(globalT0.msecsTo(msDate)) / 1000.0;
+                            }
+                        }
+
+                        if (std::isfinite(minMatchedMsStart)) {
+                            // Keep every matched stream >= 0.0 without per-stream clamping that would skew A/V sync.
+                            mainstreamOriginSec = std::max(rawOrigin, -minMatchedMsStart);
+                        }
+                    }
+
+                    auto assignTimelineOffsets = [&globalT0, &mainstreamOffsets, mainstreamOriginSec](
+                                                     QVector<LibreConnect::MediaSegment> &segs) {
                         std::stable_sort(segs.begin(), segs.end(), [](const auto &a, const auto &b) {
                             return a.startDateTime < b.startDateTime;
                         });
                         double maxEnd = 0.0;
-                        for (auto &seg : segs) {
-                            if (globalT0.isValid() && seg.startDateTime.isValid()) {
+                        QVector<qsizetype> undatedIndices;
+                        for (qsizetype i = 0; i < segs.size(); ++i) {
+                            auto &seg = segs[i];
+                            const QString key = QFileInfo(seg.fileName).completeBaseName();
+                            const auto it = mainstreamOffsets.constFind(key);
+                            if (it != mainstreamOffsets.constEnd()) {
+                                seg.recordingOffsetSec = std::max(0.0, mainstreamOriginSec + it.value());
+                                maxEnd = std::max(maxEnd, seg.endSec());
+                            } else if (globalT0.isValid() && seg.startDateTime.isValid()) {
                                 seg.recordingOffsetSec = std::max(0.0, static_cast<double>(globalT0.msecsTo(seg.startDateTime)) / 1000.0);
+                                maxEnd = std::max(maxEnd, seg.endSec());
                             } else {
-                                seg.recordingOffsetSec = maxEnd;
+                                undatedIndices.push_back(i);
                             }
+                        }
+                        for (const qsizetype idx : undatedIndices) {
+                            auto &seg = segs[idx];
+                            seg.recordingOffsetSec = maxEnd;
                             maxEnd = std::max(maxEnd, seg.endSec());
                         }
+                        std::stable_sort(segs.begin(), segs.end(), [](const auto &a, const auto &b) {
+                            return a.recordingOffsetSec < b.recordingOffsetSec;
+                        });
                         return maxEnd;
                     };
 
-                    const double maxAudioEnd = assignWallClockOffsets(result->audios);
-                    const double maxVideoEnd = assignWallClockOffsets(result->videos);
+                    const double maxAudioEnd = assignTimelineOffsets(result->audios);
+                    const double maxVideoEnd = assignTimelineOffsets(result->videos);
 
                     if (!alive->load(std::memory_order_acquire)) {
                         return;
@@ -541,6 +638,96 @@ QDateTime TimelineEngine::parseStartTimeFromXml(const QString &xmlPath)
         dt = cLocale.toDateTime(raw, QStringLiteral("ddd MMM dd HH:mm:ss yyyy"));
     }
     return dt;
+}
+
+QHash<QString, double> TimelineEngine::parseMainstreamOffsets(const QString &xmlPath)
+{
+    QHash<QString, double> offsets;
+    QFile file(xmlPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return offsets;
+    }
+
+    QXmlStreamReader xml(&file);
+    double msgTimeMs = 0.0;
+    bool hasMsgTime = false;
+    bool isStreamAdded = false;
+    bool inArray = false;
+    int arrayObjectDepth = 0;
+    QString streamName;
+    double startTimeMs = 0.0;
+    bool hasStartTime = false;
+
+    while (!xml.atEnd()) {
+        const auto token = xml.readNext();
+        if (token == QXmlStreamReader::StartElement) {
+            const auto name = xml.name();
+            if (name == QLatin1String("Message")) {
+                bool ok = false;
+                const double parsed = xml.attributes().value(QLatin1String("time")).toDouble(&ok);
+                hasMsgTime = ok && std::isfinite(parsed) && parsed >= 0.0;
+                msgTimeMs = hasMsgTime ? parsed : 0.0;
+                isStreamAdded = false;
+                inArray = false;
+                arrayObjectDepth = 0;
+            } else if (!inArray && name == QLatin1String("String")) {
+                if (xml.readElementText().trimmed() == QLatin1String("streamAdded")) {
+                    isStreamAdded = true;
+                }
+            } else if (isStreamAdded && !inArray && name == QLatin1String("Array")) {
+                inArray = true;
+                arrayObjectDepth = 0;
+            } else if (inArray && name == QLatin1String("Object")) {
+                ++arrayObjectDepth;
+                if (arrayObjectDepth == 1) {
+                    streamName.clear();
+                    startTimeMs = 0.0;
+                    hasStartTime = false;
+                }
+            } else if (inArray && arrayObjectDepth == 1) {
+                if (name == QLatin1String("streamName")) {
+                    streamName = xml.readElementText();
+                } else if (name == QLatin1String("startTime")) {
+                    bool ok = false;
+                    const double parsed = xml.readElementText().trimmed().toDouble(&ok);
+                    if (ok && std::isfinite(parsed) && parsed >= 0.0) {
+                        startTimeMs = parsed;
+                        hasStartTime = true;
+                    }
+                }
+            }
+        } else if (token == QXmlStreamReader::EndElement) {
+            const auto name = xml.name();
+            if (inArray && name == QLatin1String("Object") && arrayObjectDepth > 0) {
+                if (arrayObjectDepth == 1) {
+                    const QString key = normalizeMainstreamStreamKey(streamName);
+                    if (!key.isEmpty() && (hasStartTime || hasMsgTime)) {
+                        const double startSec = (hasStartTime ? startTimeMs : msgTimeMs) / 1000.0;
+                        const auto existing = offsets.find(key);
+                        if (existing == offsets.end()) {
+                            offsets.insert(key, startSec);
+                        } else if (startSec < existing.value()) {
+                            existing.value() = startSec;
+                        }
+                    }
+                }
+                --arrayObjectDepth;
+            } else if (inArray && name == QLatin1String("Array")) {
+                inArray = false;
+                arrayObjectDepth = 0;
+            } else if (name == QLatin1String("Message")) {
+                isStreamAdded = false;
+                inArray = false;
+                arrayObjectDepth = 0;
+            }
+        }
+    }
+
+    if (xml.hasError()) {
+        qWarning() << "Mainstream XML parse error in" << xmlPath << ":" << xml.errorString();
+    }
+
+    return offsets;
 }
 
 double TimelineEngine::probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut)

@@ -1793,6 +1793,26 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
         QCOMPARE(QCoreApplication::translate("FormatUtils", "Name must not contain path separators (/ or \\)."),
                  QStringLiteral("نام نباید شامل جداکنندهٔ مسیر (\u2066/\u2069 یا \u2066\\\u2069) باشد."));
 
+        // FileDialog nameFilters must never contain Unicode BiDi control characters (breaks xdg-desktop-portal glob parsing)
+        const QStringList faFileFilters = {
+            QCoreApplication::translate("Main", "ZIP files (*.zip *.ZIP)"),
+            QCoreApplication::translate("Main", "PDF files (*.pdf *.PDF)"),
+            QCoreApplication::translate("Main", "All files (*)"),
+            QCoreApplication::translate("ExportDialog", "M4A audio (*.m4a)"),
+            QCoreApplication::translate("ExportDialog", "MP4 video (*.mp4)"),
+            QCoreApplication::translate("ExportDialog", "All files (*)")
+        };
+        for (const QString &flt : faFileFilters) {
+            QVERIFY2(flt.endsWith(QLatin1Char(')')), qPrintable(flt));
+            for (const QChar ch : flt) {
+                const ushort u = ch.unicode();
+                const bool isBidiControl = (u == 0x200EU || u == 0x200FU
+                                            || (u >= 0x202AU && u <= 0x202EU)
+                                            || (u >= 0x2066U && u <= 0x2069U));
+                QVERIFY2(!isBidiControl, qPrintable(QStringLiteral("BiDi control char in FileDialog filter: %1").arg(flt)));
+            }
+        }
+
         QVERIFY(translationManager.applyLanguage(QStringLiteral("en")));
         multiWin.reset();
         engine.rootContext()->setContextProperty(QStringLiteral("testI18nWebSession"), nullptr);

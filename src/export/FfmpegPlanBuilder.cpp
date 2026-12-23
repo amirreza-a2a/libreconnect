@@ -1,4 +1,5 @@
 #include "FfmpegPlanBuilder.h"
+#include "FfmpegLocator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,8 @@ PresetSpec presetSpec(ExportPreset preset)
             20,
             15,
             23,
+            QStringLiteral("2500k"),
+            4,
             QStringLiteral("96k"),
             2,
             QStringLiteral(".mp4"),
@@ -39,6 +42,8 @@ PresetSpec presetSpec(ExportPreset preset)
             15,
             10,
             27,
+            QStringLiteral("1200k"),
+            6,
             QStringLiteral("64k"),
             1,
             QStringLiteral(".m4a"),
@@ -53,11 +58,60 @@ PresetSpec presetSpec(ExportPreset preset)
         15,
         10,
         27,
+        QStringLiteral("1200k"),
+        6,
         QStringLiteral("64k"),
         1,
         QStringLiteral(".mp4"),
         QStringLiteral("Telegram 720p")
     };
+}
+
+VideoEncoderKind selectVideoEncoderFromOutput(const QString &encodersOutput)
+{
+    if (encodersOutput.isEmpty()) {
+        return VideoEncoderKind::Libx264;
+    }
+    if (FfmpegLocator::hasEncoderInOutput(encodersOutput, QStringLiteral("libx264"))) {
+        return VideoEncoderKind::Libx264;
+    }
+    if (FfmpegLocator::hasEncoderInOutput(encodersOutput, QStringLiteral("libopenh264"))) {
+        return VideoEncoderKind::Libopenh264;
+    }
+    if (FfmpegLocator::hasEncoderInOutput(encodersOutput, QStringLiteral("mpeg4"))) {
+        return VideoEncoderKind::Mpeg4;
+    }
+    return VideoEncoderKind::Libx264;
+}
+
+std::optional<VideoEncoderKind> nextFallbackVideoEncoder(VideoEncoderKind current,
+                                                         const QString &encodersOutput)
+{
+    switch (current) {
+    case VideoEncoderKind::Libx264:
+        if (FfmpegLocator::hasEncoderInOutput(encodersOutput, QStringLiteral("libopenh264"))) {
+            return VideoEncoderKind::Libopenh264;
+        }
+        return VideoEncoderKind::Mpeg4;
+    case VideoEncoderKind::Libopenh264:
+        return VideoEncoderKind::Mpeg4;
+    case VideoEncoderKind::Mpeg4:
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+bool isVideoEncoderError(const QString &stderrText)
+{
+    const QString lower = stderrText.toLower();
+    return lower.contains(QLatin1String("unknown encoder"))
+        || lower.contains(QLatin1String("encoder not found"))
+        || lower.contains(QLatin1String("error selecting an encoder"))
+        || lower.contains(QLatin1String("error while opening encoder"))
+        || lower.contains(QLatin1String("libx264"))
+        || lower.contains(QLatin1String("libopenh264"))
+        || lower.contains(QLatin1String("openh264"))
+        || lower.contains(QLatin1String("noopenh264"));
 }
 
 QString buildAudioFilterGraph(int firstAudioInputIdx,
@@ -133,6 +187,7 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
 {
     FfmpegPlan plan;
     plan.spec = presetSpec(input.preset);
+    plan.videoEncoder = input.videoEncoder;
 
     const bool isAudioOnly = (input.preset == ExportPreset::Audio);
     if (isAudioOnly) {
@@ -237,12 +292,26 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
     args << QStringLiteral("-filter_complex") << filterParts.join(QLatin1Char(';'));
 
     if (!isAudioOnly) {
-        args << QStringLiteral("-map") << videoMapLabel
-             << QStringLiteral("-c:v") << QStringLiteral("libx264")
-             << QStringLiteral("-preset") << QStringLiteral("veryfast")
-             << QStringLiteral("-tune") << QStringLiteral("stillimage")
-             << QStringLiteral("-crf") << QString::number(plan.spec.crf)
-             << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+        args << QStringLiteral("-map") << videoMapLabel;
+        switch (input.videoEncoder) {
+        case VideoEncoderKind::Libx264:
+            args << QStringLiteral("-c:v") << QStringLiteral("libx264")
+                 << QStringLiteral("-preset") << QStringLiteral("veryfast")
+                 << QStringLiteral("-tune") << QStringLiteral("stillimage")
+                 << QStringLiteral("-crf") << QString::number(plan.spec.crf)
+                 << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+            break;
+        case VideoEncoderKind::Libopenh264:
+            args << QStringLiteral("-c:v") << QStringLiteral("libopenh264")
+                 << QStringLiteral("-b:v") << plan.spec.openh264Bitrate
+                 << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+            break;
+        case VideoEncoderKind::Mpeg4:
+            args << QStringLiteral("-c:v") << QStringLiteral("mpeg4")
+                 << QStringLiteral("-q:v") << QString::number(plan.spec.mpeg4Qscale)
+                 << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+            break;
+        }
     }
 
     args << QStringLiteral("-map") << QStringLiteral("[aout]")

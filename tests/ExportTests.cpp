@@ -125,6 +125,7 @@ private slots:
     void testDeepFilterExportPrepassPlan();
     void testSrtSubtitleWriterAndFfmpegProgressParser();
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
+    void testVideoEncoderSelectionAndFallbackPlans();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -423,6 +424,103 @@ void ExportTests::testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap()
         QVERIFY(valid);
         verifySrtInvariants(cues, 400);
     }
+}
+
+void ExportTests::testVideoEncoderSelectionAndFallbackPlans()
+{
+    using namespace LibreConnect;
+
+    // 1) Encoder selection from `ffmpeg -encoders` output
+    const QString fullEncoders = QStringLiteral(
+        " V....D libx264              libx264 H.264 / AVC\n"
+        " V....D libopenh264          OpenH264 H.264 / AVC\n"
+        " V.S... mpeg4                MPEG-4 part 2\n");
+    const QString fedoraFreeEncoders = QStringLiteral(
+        " V....D libopenh264          OpenH264 H.264 / AVC\n"
+        " V.S... mpeg4                MPEG-4 part 2\n");
+    const QString minimalEncoders = QStringLiteral(
+        " V.S... mpeg4                MPEG-4 part 2\n");
+
+    QCOMPARE(selectVideoEncoderFromOutput(fullEncoders), VideoEncoderKind::Libx264);
+    QCOMPARE(selectVideoEncoderFromOutput(fedoraFreeEncoders), VideoEncoderKind::Libopenh264);
+    QCOMPARE(selectVideoEncoderFromOutput(minimalEncoders), VideoEncoderKind::Mpeg4);
+    QCOMPARE(selectVideoEncoderFromOutput(QString()), VideoEncoderKind::Libx264);
+
+    // 2) Fallback chain step-down
+    {
+        const auto fb1 = nextFallbackVideoEncoder(VideoEncoderKind::Libx264, fedoraFreeEncoders);
+        QVERIFY(fb1.has_value());
+        QCOMPARE(*fb1, VideoEncoderKind::Libopenh264);
+
+        const auto fb2 = nextFallbackVideoEncoder(VideoEncoderKind::Libx264, minimalEncoders);
+        QVERIFY(fb2.has_value());
+        QCOMPARE(*fb2, VideoEncoderKind::Mpeg4);
+
+        const auto fb3 = nextFallbackVideoEncoder(VideoEncoderKind::Libopenh264, fedoraFreeEncoders);
+        QVERIFY(fb3.has_value());
+        QCOMPARE(*fb3, VideoEncoderKind::Mpeg4);
+
+        const auto fb4 = nextFallbackVideoEncoder(VideoEncoderKind::Mpeg4, fedoraFreeEncoders);
+        QVERIFY(!fb4.has_value());
+    }
+
+    // 3) Encoder error detection (including real Fedora 44 ffmpeg-free stderr)
+    QVERIFY(isVideoEncoderError(QStringLiteral(
+        "[vost#0:0 @ 0x5595b9f6b380] Unknown encoder 'libx264'\n"
+        "Error selecting an encoder\n"
+        "Error opening output files: Encoder not found")));
+    QVERIFY(isVideoEncoderError(QStringLiteral("libopenh264: Incorrect library version loaded")));
+    QVERIFY(isVideoEncoderError(QStringLiteral("Error while opening encoder for output stream #0:0")));
+    QVERIFY(!isVideoEncoderError(QStringLiteral("No such filter: 'arnndn'")));
+
+    // 4) Plan arguments per encoder kind
+    MediaSegment seg;
+    seg.filePath = QStringLiteral("/tmp/audio0.flv");
+    seg.recordingOffsetSec = 0.0;
+    seg.durationSec = 30.0;
+
+    ExportPlanInput in;
+    in.preset = ExportPreset::Telegram;
+    in.hasScreenshare = false;
+    in.totalDuration = 30.0;
+    in.audioSegments = {seg};
+    in.outputPath = QStringLiteral("/tmp/out.mp4.libreconnect.part");
+
+    // 4a) libx264 -> keeps preset/tune/crf/pix_fmt
+    in.videoEncoder = VideoEncoderKind::Libx264;
+    const FfmpegPlan x264Plan = buildFfmpegPlan(in);
+    QCOMPARE(x264Plan.videoEncoder, VideoEncoderKind::Libx264);
+    QVERIFY(x264Plan.arguments.contains(QStringLiteral("libx264")));
+    QVERIFY(x264Plan.arguments.contains(QStringLiteral("-preset")));
+    QVERIFY(x264Plan.arguments.contains(QStringLiteral("-tune")));
+    QVERIFY(x264Plan.arguments.contains(QStringLiteral("-crf")));
+    QVERIFY(x264Plan.arguments.contains(QStringLiteral("yuv420p")));
+
+    // 4b) libopenh264 -> uses -b:v + yuv420p, NEVER passes -preset/-tune/-crf
+    in.videoEncoder = VideoEncoderKind::Libopenh264;
+    const FfmpegPlan openH264Plan = buildFfmpegPlan(in);
+    QCOMPARE(openH264Plan.videoEncoder, VideoEncoderKind::Libopenh264);
+    QVERIFY(openH264Plan.arguments.contains(QStringLiteral("libopenh264")));
+    QVERIFY(openH264Plan.arguments.contains(QStringLiteral("-b:v")));
+    QVERIFY(openH264Plan.arguments.contains(QStringLiteral("1200k")));
+    QVERIFY(openH264Plan.arguments.contains(QStringLiteral("yuv420p")));
+    QVERIFY(!openH264Plan.arguments.contains(QStringLiteral("-preset")));
+    QVERIFY(!openH264Plan.arguments.contains(QStringLiteral("-tune")));
+    QVERIFY(!openH264Plan.arguments.contains(QStringLiteral("-crf")));
+
+    // 4c) mpeg4 (HD preset) -> uses -q:v 4 + yuv420p, NEVER passes -preset/-tune/-crf
+    in.preset = ExportPreset::Hd;
+    in.videoEncoder = VideoEncoderKind::Mpeg4;
+    const FfmpegPlan mpeg4Plan = buildFfmpegPlan(in);
+    QCOMPARE(mpeg4Plan.videoEncoder, VideoEncoderKind::Mpeg4);
+    QVERIFY(mpeg4Plan.arguments.contains(QStringLiteral("mpeg4")));
+    const int qIdx = mpeg4Plan.arguments.indexOf(QStringLiteral("-q:v"));
+    QVERIFY(qIdx >= 0 && qIdx + 1 < mpeg4Plan.arguments.size());
+    QCOMPARE(mpeg4Plan.arguments.at(qIdx + 1), QStringLiteral("4"));
+    QVERIFY(mpeg4Plan.arguments.contains(QStringLiteral("yuv420p")));
+    QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-preset")));
+    QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-tune")));
+    QVERIFY(!mpeg4Plan.arguments.contains(QStringLiteral("-crf")));
 }
 
 QTEST_MAIN(ExportTests)

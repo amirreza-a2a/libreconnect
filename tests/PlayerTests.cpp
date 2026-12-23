@@ -11,6 +11,7 @@
 #include "AudioFilterChain.h"
 #include "ChatModel.h"
 #include "LiveFlvMuxer.h"
+#include "MpvItem.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
 #include "WhiteboardEngine.h"
@@ -31,6 +32,8 @@ private slots:
     void testWhiteboardEngineParsing();
     void testChatXmlAndChatModelSync();
     void testUnicodePersianZipPathExtraction();
+    void testAvSyncDriftPolicy();
+    void testMainstreamXmlMillisecondOffsets();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -457,6 +460,188 @@ void PlayerTests::testUnicodePersianZipPathExtraction()
     QCOMPARE(tl.chatModel()->totalCount(), 1);
     QCOMPARE(tl.chatModel()->data(tl.chatModel()->index(0), ChatModel::SenderRole).toString(),
              QStringLiteral("دانشجو"));
+}
+
+void PlayerTests::testAvSyncDriftPolicy()
+{
+    using namespace LibreConnect;
+
+    // 1) Small drift inside deadband -> no action
+    {
+        const auto d = evaluateAvSyncDrift(0.015, 1.0, /*isVideo=*/true, /*isHeavyAudioFilter=*/false, false);
+        QCOMPARE(d.action, AvSyncAction::None);
+        QVERIFY(qAbs(d.targetSpeed - 1.0) < 0.0001);
+    }
+
+    // 2) Moderate video drift (+100ms ahead -> slow down slightly; -120ms behind -> speed up slightly)
+    {
+        const auto ahead = evaluateAvSyncDrift(0.10, 1.0, true, false, false);
+        QCOMPARE(ahead.action, AvSyncAction::SpeedNudge);
+        QVERIFY(ahead.targetSpeed < 1.0 && ahead.targetSpeed >= 0.94);
+
+        const auto behind = evaluateAvSyncDrift(-0.12, 1.0, true, false, false);
+        QCOMPARE(behind.action, AvSyncAction::SpeedNudge);
+        QVERIFY(behind.targetSpeed > 1.0 && behind.targetSpeed <= 1.06);
+    }
+
+    // 3) Hysteresis: while nudged, 30ms stays nudged; 15ms restores nominal speed
+    {
+        const auto hold = evaluateAvSyncDrift(0.030, 1.5, true, false, /*currentlyNudged=*/true);
+        QCOMPARE(hold.action, AvSyncAction::SpeedNudge);
+        QVERIFY(hold.targetSpeed < 1.5);
+
+        const auto release = evaluateAvSyncDrift(0.015, 1.5, true, false, /*currentlyNudged=*/true);
+        QCOMPARE(release.action, AvSyncAction::RestoreSpeed);
+        QVERIFY(qAbs(release.targetSpeed - 1.5) < 0.0001);
+    }
+
+    // 4) Large drift (> 220ms) -> HardSeek with nominal speed
+    {
+        const auto seek = evaluateAvSyncDrift(-0.30, 1.25, true, false, true);
+        QCOMPARE(seek.action, AvSyncAction::HardSeek);
+        QVERIFY(qAbs(seek.targetSpeed - 1.25) < 0.0001);
+    }
+
+    // 5) Audio with heavy neural filter -> never nudges speed; restores if previously nudged; hard-seeks past 450ms
+    {
+        const auto noNudge = evaluateAvSyncDrift(0.12, 1.0, false, /*isHeavyAudioFilter=*/true, false);
+        QCOMPARE(noNudge.action, AvSyncAction::None);
+
+        const auto clearNudge = evaluateAvSyncDrift(0.12, 1.0, false, /*isHeavyAudioFilter=*/true, true);
+        QCOMPARE(clearNudge.action, AvSyncAction::RestoreSpeed);
+
+        const auto heavySeek = evaluateAvSyncDrift(0.50, 1.0, false, /*isHeavyAudioFilter=*/true, false);
+        QCOMPARE(heavySeek.action, AvSyncAction::HardSeek);
+    }
+
+    // 6) Non-finite drift safely returns None / RestoreSpeed
+    {
+        const auto nanIdle = evaluateAvSyncDrift(qQNaN(), 1.0, true, false, false);
+        QCOMPARE(nanIdle.action, AvSyncAction::None);
+        const auto nanNudged = evaluateAvSyncDrift(qQNaN(), 1.0, true, false, true);
+        QCOMPARE(nanNudged.action, AvSyncAction::RestoreSpeed);
+    }
+}
+
+void PlayerTests::testMainstreamXmlMillisecondOffsets()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // 1) Direct parseMainstreamOffsets() verification (CDATA, leading slash, streamRemoved ignored, msg-time fallback)
+    const QString msXmlPath = QDir(tmpDir.path()).filePath(QStringLiteral("mainstream.xml"));
+    const QByteArray msXmlBytes = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root>\n"
+        "  <Message time=\"0\"><Date>Tue Dec 22 10:42:26 2026</Date></Message>\n"
+        "  <Message time=\"0\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[35]]></startTime>\n"
+        "      <streamId><![CDATA[cameraVoip_0]]></streamId>\n"
+        "      <streamName><![CDATA[/cameraVoip_0_3]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"17417\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[17485]]></startTime>\n"
+        "      <streamId><![CDATA[screenshare_2]]></streamId>\n"
+        "      <streamName><![CDATA[/screenshare_2_4]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"1185782\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamRemoved]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[999999]]></startTime>\n"
+        "      <streamName><![CDATA[/cameraVoip_0_3]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"1224226\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[1224231]]></startTime>\n"
+        "      <streamId><![CDATA[cameraVoip_0]]></streamId>\n"
+        "      <streamName><![CDATA[cameraVoip_0_5.flv]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "</root>\n");
+    {
+        QFile f(msXmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QCOMPARE(f.write(msXmlBytes), msXmlBytes.size());
+    }
+
+    const QHash<QString, double> offsets = TimelineEngine::parseMainstreamOffsets(msXmlPath);
+    QCOMPARE(offsets.size(), 3);
+    QVERIFY(offsets.contains(QStringLiteral("cameraVoip_0_3")));
+    QVERIFY(offsets.contains(QStringLiteral("screenshare_2_4")));
+    QVERIFY(offsets.contains(QStringLiteral("cameraVoip_0_5")));
+    QVERIFY(qAbs(offsets.value(QStringLiteral("cameraVoip_0_3")) - 0.035) < 0.0005);
+    QVERIFY(qAbs(offsets.value(QStringLiteral("screenshare_2_4")) - 17.485) < 0.0005);
+    QVERIFY(qAbs(offsets.value(QStringLiteral("cameraVoip_0_5")) - 1224.231) < 0.0005);
+
+    // 2) Full TimelineEngine::openZip() end-to-end: <Date> says screenshare is +14.0s after audio,
+    //    but mainstream.xml proves it is +17.450s after audio (3.45s A/V skew eliminated).
+    QByteArray audioFlv = LibreConnect::LiveFlvMuxer::flvHeader(true, false);
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0, QByteArrayLiteral("\xAF\x00\x12\x10")));
+    audioFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 5000, QByteArrayLiteral("\xAF\x01\xAA\xBB")));
+
+    QByteArray videoFlv = LibreConnect::LiveFlvMuxer::flvHeader(false, true);
+    videoFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 0, QByteArrayLiteral("\x17\x00\x00\x00\x00")));
+    videoFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 5000, QByteArrayLiteral("\x17\x01\x00\x00\x00")));
+
+    const QByteArray chatXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Tue Dec 22 10:42:26 2026</Date></Message></root>\n");
+    const QByteArray cam3Xml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Tue Dec 22 10:42:36 2026</Date></Message></root>\n");
+    const QByteArray screenXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Tue Dec 22 10:42:50 2026</Date></Message></root>\n");
+    const QByteArray cam5Xml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Tue Dec 22 11:03:00 2026</Date></Message></root>\n");
+
+    const QByteArray zipBytes = LibreConnectTest::makeStoredZip({
+        {QByteArrayLiteral("mainstream.xml"), msXmlBytes},
+        {QByteArrayLiteral("ftchat0.xml"), chatXml},
+        {QByteArrayLiteral("cameraVoip_0_3.flv"), audioFlv},
+        {QByteArrayLiteral("cameraVoip_0_3.xml"), cam3Xml},
+        {QByteArrayLiteral("screenshare_2_4.flv"), videoFlv},
+        {QByteArrayLiteral("screenshare_2_4.xml"), screenXml},
+        {QByteArrayLiteral("cameraVoip_0_5.flv"), audioFlv},
+        {QByteArrayLiteral("cameraVoip_0_5.xml"), cam5Xml},
+    });
+    const QString zipPath = QDir(tmpDir.path()).filePath(QStringLiteral("mainstream_sync.zip"));
+    {
+        QFile zf(zipPath);
+        QVERIFY(zf.open(QIODevice::WriteOnly));
+        QCOMPARE(zf.write(zipBytes), zipBytes.size());
+    }
+
+    TimelineEngine tl;
+    QSignalSpy readySpy(&tl, &TimelineEngine::timelineReady);
+    tl.openZip(zipPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 10000);
+    QVERIFY2(tl.loaded(), qPrintable(tl.errorMessage()));
+    QCOMPARE(tl.audioSegments().size(), 2);
+    QCOMPARE(tl.videoSegments().size(), 1);
+
+    const double cam3Offset = tl.audioSegments().at(0).recordingOffsetSec;
+    const double cam5Offset = tl.audioSegments().at(1).recordingOffsetSec;
+    const double screenOffset = tl.videoSegments().at(0).recordingOffsetSec;
+
+    // Exact millisecond relative A/V offsets from mainstream.xml:
+    QVERIFY(qAbs((screenOffset - cam3Offset) - 17.450) < 0.001);
+    QVERIFY(qAbs((cam5Offset - cam3Offset) - 1224.196) < 0.001);
+    // Still anchored close to globalT0 wall-clock (~9.9s) so chat/whiteboard stay aligned:
+    QVERIFY(cam3Offset >= 9.5 && cam3Offset <= 10.5);
 }
 
 QTEST_MAIN(PlayerTests)

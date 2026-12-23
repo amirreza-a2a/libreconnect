@@ -17,9 +17,18 @@
 
 namespace {
 
-constexpr qint64 kSeekCooldownMs = 650;
+constexpr qint64 kSeekCooldownMs = 450;
 constexpr qint64 kFallbackCooldownMs = 300;
 constexpr qint64 kFilterPrimeGraceMs = 2500;
+
+constexpr double kVideoHardSeekThresholdSec = 0.22;
+constexpr double kAudioHardSeekThresholdSec = 0.22;
+constexpr double kHeavyAudioHardSeekThresholdSec = 0.45;
+constexpr double kVideoNudgeEnterSec = 0.045;
+constexpr double kVideoNudgeExitSec = 0.020;
+constexpr double kAudioNudgeEnterSec = 0.055;
+constexpr double kAudioNudgeExitSec = 0.025;
+constexpr double kSpeedEpsilon = 0.002;
 
 bool isMpvLiveDebugEnabled()
 {
@@ -57,6 +66,50 @@ void *getProcAddressMpv(void *ctx, const char *name)
 }
 
 } // namespace
+
+namespace LibreConnect {
+
+AvSyncDecision evaluateAvSyncDrift(double driftSec,
+                                   double baseSpeed,
+                                   bool isVideo,
+                                   bool isHeavyAudioFilter,
+                                   bool currentlyNudged) noexcept
+{
+    const double safeBase = std::isfinite(baseSpeed) ? std::clamp(baseSpeed, 0.5, 3.0) : 1.0;
+    if (!std::isfinite(driftSec)) {
+        return {currentlyNudged ? AvSyncAction::RestoreSpeed : AvSyncAction::None, safeBase};
+    }
+
+    const double absDrift = std::abs(driftSec);
+    const double hardSeekThreshold = isVideo
+                                         ? kVideoHardSeekThresholdSec
+                                         : (isHeavyAudioFilter ? kHeavyAudioHardSeekThresholdSec
+                                                               : kAudioHardSeekThresholdSec);
+    if (absDrift > hardSeekThreshold) {
+        return {AvSyncAction::HardSeek, safeBase};
+    }
+
+    if (isHeavyAudioFilter) {
+        return {currentlyNudged ? AvSyncAction::RestoreSpeed : AvSyncAction::None, safeBase};
+    }
+
+    const double enterThreshold = isVideo ? kVideoNudgeEnterSec : kAudioNudgeEnterSec;
+    const double exitThreshold = isVideo ? kVideoNudgeExitSec : kAudioNudgeExitSec;
+    if (absDrift > enterThreshold || (currentlyNudged && absDrift > exitThreshold)) {
+        const double gain = isVideo ? 0.40 : 0.25;
+        const double minFactor = isVideo ? 0.94 : 0.97;
+        const double maxFactor = isVideo ? 1.06 : 1.03;
+        const double factor = std::clamp(1.0 - (driftSec * gain), minFactor, maxFactor);
+        return {AvSyncAction::SpeedNudge, safeBase * factor};
+    }
+
+    if (currentlyNudged) {
+        return {AvSyncAction::RestoreSpeed, safeBase};
+    }
+    return {AvSyncAction::None, safeBase};
+}
+
+} // namespace LibreConnect
 
 class MpvRenderer : public QQuickFramebufferObject::Renderer
 {
@@ -145,6 +198,7 @@ MpvItem::MpvItem(QQuickItem *parent)
         mpv_set_option_string(videoHandle.get(), "aid", "no");
         mpv_set_option_string(videoHandle.get(), "hwdec", "auto-safe");
         mpv_set_option_string(videoHandle.get(), "keep-open", "yes");
+        mpv_set_option_string(videoHandle.get(), "hr-seek", "yes");
         mpv_set_option_string(videoHandle.get(), "ytdl", "no");
 
         if (mpv_initialize(videoHandle.get()) >= 0) {
@@ -299,6 +353,7 @@ MpvItem::UniqueMpvHandle MpvItem::createHeadlessAudioMpv(bool live) const
         mpv_set_option_string(h.get(), "keep-open", "no");
     } else {
         mpv_set_option_string(h.get(), "keep-open", "yes");
+        mpv_set_option_string(h.get(), "hr-seek", "yes");
     }
 
     if (mpv_initialize(h.get()) < 0) {
@@ -498,6 +553,7 @@ void MpvItem::loadFromTimeline(TimelineEngine *engine)
             mpv_set_property_string(m_videoMpv.get(), "demuxer-lavf-format", "");
             mpv_set_property_string(m_videoMpv.get(), "demuxer-lavf-o", "");
             mpv_set_property_string(m_videoMpv.get(), "keep-open", "yes");
+            mpv_set_property_string(m_videoMpv.get(), "hr-seek", "yes");
             m_liveVideoOptionsApplied = false;
         }
     }
@@ -505,6 +561,8 @@ void MpvItem::loadFromTimeline(TimelineEngine *engine)
     m_activeVideoIndex = -1;
     m_videoPaused = true;
     m_lastVideoSeekMs = 0;
+    m_videoAppliedSpeed = m_speed;
+    m_videoSpeedNudged = false;
 
     m_videoSegments = engine->videoSegments();
     const auto &audios = engine->audioSegments();
@@ -585,10 +643,14 @@ void MpvItem::setSpeed(double rate)
     if (m_videoMpv) {
         setHandleSpeed(m_videoMpv.get(), m_speed);
     }
+    m_videoAppliedSpeed = m_speed;
+    m_videoSpeedNudged = false;
     for (auto &track : m_audioTracks) {
         if (track.handle) {
             setHandleSpeed(track.handle.get(), m_speed);
         }
+        track.appliedSpeed = m_speed;
+        track.speedNudged = false;
     }
     emit speedChanged();
 }
@@ -780,47 +842,76 @@ void MpvItem::clearHandleAudioFilter(AudioTrack &track)
 void MpvItem::syncSingleHandle(mpv_handle *h,
                                double targetLocal,
                                bool forceSeek,
+                               bool isVideo,
                                qint64 nowMs,
                                bool &pausedState,
                                qint64 &lastSeekMs,
                                qint64 &filterPrimeUntilMs,
+                               double &appliedSpeed,
+                               bool &speedNudged,
                                int appliedEnhanceBackend,
                                const QString &debugTrackName)
 {
     const bool hasHeavyFilter =
-        (appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa)
-         || appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn));
-    const double driftThresholdSec =
-        (appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa))
-            ? 1.0
-            : 0.5;
+        (!isVideo
+         && (appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::DeepFilterLadspa)
+             || appliedEnhanceBackend == static_cast<int>(LibreConnect::StudioBackend::NeuralArnndn)));
     const bool primingFilter = (filterPrimeUntilMs > 0 && nowMs < filterPrimeUntilMs);
     const bool cooldownElapsed = (nowMs - lastSeekMs) >= kSeekCooldownMs;
+
+    auto restoreNominalSpeed = [&]() {
+        if (speedNudged || std::abs(appliedSpeed - m_speed) >= kSpeedEpsilon) {
+            setHandleSpeed(h, m_speed);
+            appliedSpeed = m_speed;
+            speedNudged = false;
+        }
+    };
+
     if (forceSeek) {
         seekHandle(h, targetLocal);
+        restoreNominalSpeed();
         lastSeekMs = nowMs;
         if (hasHeavyFilter) {
             filterPrimeUntilMs = nowMs + kFilterPrimeGraceMs;
         }
-    } else if (!primingFilter && cooldownElapsed) {
+    } else if (m_playing && !primingFilter) {
         double curPos = -1.0;
         const bool hasPos = (mpv_get_property(h, "time-pos", MPV_FORMAT_DOUBLE, &curPos) >= 0);
-        const double drift = curPos - targetLocal;
-        if (hasPos && std::abs(drift) > driftThresholdSec) {
-            if (!debugTrackName.isEmpty() && isMpvLiveDebugEnabled()) {
-                qInfo().noquote() << QStringLiteral("[AudioSync] drift-seek track=%1 audioPos=%2 targetPos=%3 drift=%4")
-                                         .arg(debugTrackName)
-                                         .arg(curPos, 0, 'f', 3)
-                                         .arg(targetLocal, 0, 'f', 3)
-                                         .arg(drift, 0, 'f', 3);
-            }
-            seekHandle(h, targetLocal);
-            lastSeekMs = nowMs;
-            if (hasHeavyFilter) {
-                filterPrimeUntilMs = nowMs + kFilterPrimeGraceMs;
+        if (hasPos) {
+            const double drift = curPos - targetLocal;
+            const LibreConnect::AvSyncDecision decision = LibreConnect::evaluateAvSyncDrift(
+                drift, m_speed, isVideo, hasHeavyFilter, speedNudged);
+
+            if (decision.action == LibreConnect::AvSyncAction::HardSeek) {
+                if (cooldownElapsed) {
+                    if (!debugTrackName.isEmpty() && isMpvLiveDebugEnabled()) {
+                        qInfo().noquote() << QStringLiteral("[AvSync] drift-seek track=%1 pos=%2 target=%3 drift=%4")
+                                                 .arg(debugTrackName)
+                                                 .arg(curPos, 0, 'f', 3)
+                                                 .arg(targetLocal, 0, 'f', 3)
+                                                 .arg(drift, 0, 'f', 3);
+                    }
+                    seekHandle(h, targetLocal);
+                    restoreNominalSpeed();
+                    lastSeekMs = nowMs;
+                    if (hasHeavyFilter) {
+                        filterPrimeUntilMs = nowMs + kFilterPrimeGraceMs;
+                    }
+                }
+            } else if (decision.action == LibreConnect::AvSyncAction::SpeedNudge) {
+                speedNudged = true;
+                if (std::abs(decision.targetSpeed - appliedSpeed) >= kSpeedEpsilon) {
+                    setHandleSpeed(h, decision.targetSpeed);
+                    appliedSpeed = decision.targetSpeed;
+                }
+            } else if (decision.action == LibreConnect::AvSyncAction::RestoreSpeed) {
+                restoreNominalSpeed();
             }
         }
+    } else if (!m_playing && speedNudged) {
+        restoreNominalSpeed();
     }
+
     const bool wantPaused = !m_playing;
     if (pausedState != wantPaused) {
         setHandlePause(h, wantPaused);
@@ -851,6 +942,11 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 setHandlePause(track.handle.get(), true);
                 track.paused = true;
             }
+            if (track.handle && track.speedNudged) {
+                setHandleSpeed(track.handle.get(), m_speed);
+                track.appliedSpeed = m_speed;
+                track.speedNudged = false;
+            }
             if (track.filterApplied) {
                 clearHandleAudioFilter(track);
             }
@@ -873,6 +969,8 @@ void MpvItem::syncAllTracks(bool forceSeek)
                 continue;
             }
             setHandleSpeed(track.handle.get(), m_speed);
+            track.appliedSpeed = m_speed;
+            track.speedNudged = false;
             setHandleVolume(track.handle.get(), m_volume);
             setHandleMute(track.handle.get(), m_muted);
             applyEnhanceFilterToTrack(track);
@@ -899,10 +997,13 @@ void MpvItem::syncAllTracks(bool forceSeek)
             syncSingleHandle(track.handle.get(),
                              targetLocal,
                              forceSeek,
+                             /*isVideo=*/false,
                              nowMs,
                              track.paused,
                              track.lastSeekMs,
                              track.filterPrimeUntilMs,
+                             track.appliedSpeed,
+                             track.speedNudged,
                              track.appliedEnhanceBackend,
                              debugLabel);
         }
@@ -925,6 +1026,8 @@ void MpvItem::syncAllTracks(bool forceSeek)
 
         if (targetVideoIdx != m_activeVideoIndex) {
             setHandleSpeed(m_videoMpv.get(), m_speed);
+            m_videoAppliedSpeed = m_speed;
+            m_videoSpeedNudged = false;
             loadHandleAt(m_videoMpv.get(), v.filePath, targetLocal, !m_playing);
             m_activeVideoIndex = targetVideoIdx;
             m_videoPaused = !m_playing;
@@ -934,10 +1037,15 @@ void MpvItem::syncAllTracks(bool forceSeek)
             syncSingleHandle(m_videoMpv.get(),
                              targetLocal,
                              forceSeek,
+                             /*isVideo=*/true,
                              nowMs,
                              m_videoPaused,
                              m_lastVideoSeekMs,
-                             videoPrimeUntilMs);
+                             videoPrimeUntilMs,
+                             m_videoAppliedSpeed,
+                             m_videoSpeedNudged,
+                             0,
+                             v.fileName);
         }
 
         if (!m_videoActive) {
@@ -1175,7 +1283,7 @@ void MpvItem::loadHandleAt(mpv_handle *h, const QString &path, double startSec, 
 void MpvItem::seekHandle(mpv_handle *h, double sec)
 {
     const QByteArray secStr = QByteArray::number(std::max(0.0, sec), 'f', 3);
-    const char *cmd[] = {"seek", secStr.constData(), "absolute", nullptr};
+    const char *cmd[] = {"seek", secStr.constData(), "absolute+exact", nullptr};
     mpv_command_async(h, 0, cmd);
 }
 

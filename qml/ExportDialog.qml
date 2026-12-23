@@ -69,8 +69,8 @@ Rectangle {
         fileMode: FileDialog.SaveFile
         title: qsTr("Choose Export Destination")
         nameFilters: root.isAudioPreset
-                     ? [qsTr("M4A audio (*.m4a)")]
-                     : [qsTr("MP4 video (*.mp4)")]
+                     ? [qsTr("M4A audio (*.m4a)"), qsTr("All files (*)")]
+                     : [qsTr("MP4 video (*.mp4)"), qsTr("All files (*)")]
         onAccepted: {
             const local = root.exporter.urlToLocalPath(String(selectedFile || ""))
             if (local !== "") {
