@@ -48,6 +48,11 @@ jobs:
           QMLLINT_BIN="$(command -v qmllint64 || command -v /usr/lib/qt6/bin/qmllint || command -v qmllint)"
           "$QMLLINT_BIN" -I build qml/*.qml
 
+      - name: Audit QML Accessibility (check_qml_a11y.py)
+        run: |
+          python3 cmake/check_qml_a11y.py --self-test
+          python3 cmake/check_qml_a11y.py qml
+
       - name: Verify install.sh Syntax, Lint & Help
         run: |
           bash -n install.sh

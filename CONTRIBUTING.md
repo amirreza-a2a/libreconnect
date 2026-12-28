@@ -140,7 +140,16 @@ QMLLINT_BIN="$(command -v qmllint64 || command -v /usr/lib/qt6/bin/qmllint || co
 "$QMLLINT_BIN" -I build qml/*.qml
 ```
 
-### 4. Installer script check (when touching `install.sh`)
+### 4. QML accessibility audit (`check_qml_a11y.py`)
+
+```bash
+python3 cmake/check_qml_a11y.py --self-test
+python3 cmake/check_qml_a11y.py qml
+```
+
+Enforced in CI (`Ubuntu 24.04 (Qt 6 + Ninja)`) to prevent unlabeled icon buttons, unfocusable text inputs, unlabeled `ComboBox`es, or dialogs that fail to move focus on open.
+
+### 5. Installer script check (when touching `install.sh`)
 
 ```bash
 bash -n install.sh && shellcheck -S warning install.sh
@@ -148,7 +157,7 @@ bash -n install.sh && shellcheck -S warning install.sh
 
 `shellcheck` is optional locally; CI runs `shellcheck -S warning install.sh` and `./install.sh --help` on every PR.
 
-### 5. Offscreen 3-second smoke launch
+### 6. Offscreen 3-second smoke launch
 
 Quick check:
 
@@ -179,6 +188,7 @@ Verify that no `TypeError`, `ReferenceError`, or `Binding loop` lines appear.
 - Keep Qt 6.4 compatibility for Ubuntu 24.04; guard Qt 6.5+-only APIs with `#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)`.
 - Use Qt 6 CMake APIs (`qt_add_qml_module`, `qt_add_resources`, `qt_add_executable`). Keep all QML imports unversioned (`import QtQuick`, never `import QtQuick 2.15`).
 - Wrap every user-visible QML/C++ string in `qsTr()` / `tr()` / `QCoreApplication::translate()` with English source strings, and keep `translations/libreconnect_fa.ts` updated via `lupdate` with 100% finished natural Persian (proper ZWNJ `U+200C`, Persian `ی`/`ک`, `هٔ`, exact `%N` parity, and BiDi isolates only in `.ts` where needed). Keep RTL/BiDi safety in mind (explicit menu widths with `popupMenuSafely()`, `isRtl`-aware alignment/digits, and `LayoutMirroring.enabled: false` on URL/code inputs and progress bars).
+- Keep every new QML control accessible to screen readers (NVDA/JAWS on Windows, Orca on Linux) and keyboard-only users: provide translated `Accessible.name` on icon buttons, inputs, and `ComboBox`es, ensure `activeFocusOnTab: true` + visible `#93c5fd` focus rings, move focus into newly opened dialogs via `focusPrimaryControl()`, and announce key state changes through `AccessibilityAnnouncer`. To test manually with Orca on Linux, run `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 ./build/libreconnect`.
 - Avoid Linux-only hardcoded paths (`/tmp`, `$HOME`). Use `QStandardPaths`, `QDir`, and `QTemporaryDir`.
 - Never log raw cookies, `BREEZESESSION`, tokens, or passwords under `LIBRECONNECT_LIVE_DEBUG=1`; pass URLs through `LibreConnect::FormatUtils::redactUrlForDebug()`.
 - Never rename `OrganizationName` or `ApplicationName` (`"LibreConnect"`), and keep `*.rnnn binary` in `.gitattributes`.
@@ -190,18 +200,18 @@ Put every bug-fix or feature test in the matching suite rather than appending ev
 
 | Suite | Subsystem & topics |
 | :--- | :--- |
-| `CoreTests` | `AudioFilterChain`, `bd.rnnn`, `AppSettings`, `TranslationManager`, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator` |
+| `CoreTests` | `AudioFilterChain`, `bd.rnnn`, `AppSettings`, `TranslationManager`, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator`, `TinyAsrManager`, `AccessibilityAnnouncer` |
 | `PlayerTests` | `MpvItem` error handling, `TimelineEngine` probing & nested ZIPs, `WhiteboardEngine`, `ChatModel`, Unicode/Persian ZIP extraction |
 | `LiveTests` | `LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `LiveRoomBootstrap`, `LiveRoomClient`, `LiveFlvMuxer`, `LiveFlvTagReader`, `LiveMediaPublisher`, `LiveSessionRecorder`, PDF download interstitials |
 | `ExportTests` | `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser` |
 | `WebTests` | `RecordingQueueModel`, `ServerProfileStore`, `HostCookieStore`, `DownloadPayloadUtils`, `WebSessionManager` |
-| `QmlSmokeTests` | Offscreen loading, RTL menus, layout contracts, and interactive QML component checks |
+| `QmlSmokeTests` | Offscreen loading, RTL menus, layout contracts, keyboard/accessibility navigation, and interactive QML component checks |
 
 ## Pull request checklist
 
 - Change is focused and matches existing module boundaries (no unrelated formatting churn).
 - Compiles cleanly on Qt 6.4+ (Linux) and Qt 6.8+ (Windows MSVC `/W4 /utf-8 /permissive-`).
-- QML files use unversioned imports, `qsTr()`, RTL-safe layout/menu sizing, and pass `qmllint -I build qml/*.qml`.
+- QML files use unversioned imports, `qsTr()`, RTL-safe layout/menu sizing, keyboard/screen-reader accessibility, and pass both `qmllint -I build qml/*.qml` and `python3 cmake/check_qml_a11y.py qml`.
 - Regression tests added to the matching suite among the 6 CTest targets, using isolated `QStandardPaths`/`QSettings`.
 - `QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --parallel -V` passes (and ASan/UBSan passes for C++ memory/concurrency changes).
 - `bash -n install.sh && shellcheck -S warning install.sh` passes if `install.sh` was modified.

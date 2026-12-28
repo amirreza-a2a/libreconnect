@@ -56,6 +56,11 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
   - Keep all `qsTr()` / `tr()` / `QCoreApplication::translate()` source strings in English (zero Persian characters in source strings), regenerate `translations/libreconnect_fa.ts` with `lupdate src qml -no-obsolete -ts translations/libreconnect_fa.ts`, keep 0 `type="unfinished"` entries and exact `%N` parity, and place BiDi isolate marks (`\u2066...\u2069`) only in `.ts` where needed.
 - **RTL QML Menus & Popups (`LibraryPanel.qml`, `LibraryDialogs.qml`):**
   - Always set explicit widths on RTL `Menu` / popup components and clamp placement via `popupMenuSafely()` so menus never collapse to slivers or overflow off-screen in RTL layouts.
+- **Accessibility & Keyboard Navigation (`AccessibilityAnnouncer`, `qml/*.qml`):**
+  - Every interactive control must be keyboard-reachable (`activeFocusOnTab: true`, visible `#93c5fd` 2px focus ring, `focusPolicy: Qt.StrongFocus` on buttons) and expose semantic `Accessible.role` + translated `Accessible.name` (mandatory on icon/symbol-only `AppButton`s, `TextInput`/`TextField`s, and `ComboBox`es).
+  - Use `AccessibilityAnnouncer` (`QAccessibleAnnouncementEvent` on Qt 6.8+, live-region fallback on Qt 6.4–6.7) for status/toast/slide/transcription announcements, and keep single-key player shortcuts guarded via `itemConsumesTextInput()` / `itemConsumesSpaceKey()` / `itemConsumesArrowKeys()`.
+  - Every modal/overlay dialog (`Accessible.Dialog`) MUST implement `focusPrimaryControl()` invoked via `Qt.callLater(root.focusPrimaryControl)` on open (`Component.onCompleted` and `onVisibleChanged`).
+  - Preserve global accessibility navigation shortcuts (`F6`/`Shift+F6` landmark cycling, `Alt+1`/`Alt+2` tab switch, `Alt+S` spoken status summary) and pass `python3 cmake/check_qml_a11y.py qml` on every QML change.
 
 ## 5. Development Workflow & Standard Verification Gate
 
@@ -64,5 +69,6 @@ Single Source of Truth for coding agents (`agy` and collaborators) working on **
 - Run the full verification gate before reporting completion (both locally and matching `.github/workflows/ci.yml` on Ubuntu 24.04 + Windows x64):
   ```bash
   cmake -B build -G Ninja && cmake --build build -j"$(nproc)" && QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --parallel -V
+  python3 cmake/check_qml_a11y.py --self-test && python3 cmake/check_qml_a11y.py qml
   ```
 - For packaging or `install.sh` changes, also run `bash -n install.sh` and verify clean-environment smoke checks match `.github/workflows/release.yml`.

@@ -40,6 +40,8 @@
 
 * **Bilingual Interface (English & Persian):** First-run language picker and instant live switching between **English (LTR)** and **Persian (RTL)** with automatic layout mirroring and Jalali/Gregorian library dates.
 
+* **Screen-Reader & Keyboard Accessibility:** Designed for blind and keyboard-only users with **NVDA / JAWS** (Windows) and **Orca** (Linux) support, spoken live status announcements (`Alt+S`), landmark cycling (`F6` / `Shift+F6`), direct tab switching (`Alt+1` / `Alt+2`), high-visibility focus rings, and full keyboard control across sliders, toggles, lists, and dialogs.
+
 ## Screenshots
 
 | Shareable Export & DeepFilterNet3 Studio Audio | University Portal & Batch Downloader | 
