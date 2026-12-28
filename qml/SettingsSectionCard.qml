@@ -27,6 +27,7 @@ Rectangle {
 
         Label {
             text: card.heading
+            Accessible.role: Accessible.Heading
             color: "#93c5fd"
             font.pixelSize: 13
             font.bold: true

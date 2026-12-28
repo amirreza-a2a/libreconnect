@@ -23,7 +23,15 @@ Rectangle {
 
     color: "#cc05080f"
 
-    Component.onCompleted: root.appSettings.refreshRememberedPdfCount()
+    Accessible.role: Accessible.Dialog
+    Accessible.name: qsTr("LibreConnect Settings")
+
+    function focusPrimaryControl() { closeSettingsBtn.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: {
+        root.appSettings.refreshRememberedPdfCount()
+        if (visible) Qt.callLater(root.focusPrimaryControl)
+    }
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     // Absorb background clicks; clicking dimmed backdrop closes settings
     MouseArea {
@@ -86,6 +94,7 @@ Rectangle {
                     Item { Layout.fillWidth: true }
 
                     AppButton {
+                        id: closeSettingsBtn
                         compact: true
                         text: qsTr("Close")
                         onClicked: root.closed()

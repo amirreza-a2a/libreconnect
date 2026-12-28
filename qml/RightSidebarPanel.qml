@@ -17,6 +17,12 @@ Rectangle {
     signal closeRequested()
 
     color: "#0f131d"
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Class chat and transcript")
+
+    function focusPrimaryControl() {
+        chatTabBtn.forceActiveFocus(Qt.TabFocusReason)
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -33,22 +39,32 @@ Rectangle {
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
                 spacing: 6
+                Accessible.role: Accessible.PageTabList
+                Accessible.name: qsTr("Sidebar tabs")
 
                 AppButton {
+                    id: chatTabBtn
                     compact: true
                     Layout.fillWidth: true
                     primary: root.activeTab === 0
                     text: qsTr("Chat")
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: qsTr("Chat")
+                    Accessible.checked: root.activeTab === 0
                     onClicked: root.activeTab = 0
                 }
 
                 AppButton {
+                    id: transcriptTabBtn
                     compact: true
                     Layout.fillWidth: true
                     primary: root.activeTab === 1
                     text: root.transcriptEngine.transcribing
                           ? qsTr("Transcript (%1%)").arg(Math.round(root.transcriptEngine.progress * 100))
                           : qsTr("Transcript")
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: qsTr("Transcript")
+                    Accessible.checked: root.activeTab === 1
                     onClicked: root.activeTab = 1
                 }
 

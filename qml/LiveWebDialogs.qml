@@ -215,6 +215,9 @@ Item {
 
                 TextInput {
                     id: jsDialogInput
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.EditableText
+                    Accessible.name: qsTr("Dialog input")
                     anchors {
                         fill: parent
                         leftMargin: 10

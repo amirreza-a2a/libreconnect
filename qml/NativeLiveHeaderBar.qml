@@ -363,6 +363,7 @@ ColumnLayout {
             AppButton {
                 compact: true
                 text: "✕"
+                Accessible.name: qsTr("Dismiss recording banner")
                 onClicked: root.dismissRecordingBannerRequested()
             }
         }

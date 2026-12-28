@@ -21,6 +21,12 @@ Rectangle {
     readonly property bool isRtl: root.LayoutMirroring.enabled
 
     color: "#0f141e"
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Course library")
+
+    function focusPrimaryControl() {
+        searchInput.forceActiveFocus(Qt.TabFocusReason)
+    }
 
     function localizeDigits(value) {
         const s = String(value)
@@ -260,6 +266,7 @@ Rectangle {
                     implicitWidth: 26
                     leftPadding: 0
                     rightPadding: 0
+                    Accessible.name: qsTr("Open library folder")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Open library folder")
                     onClicked: root.libraryModel.openDownloadsFolder()
@@ -308,6 +315,7 @@ Rectangle {
                     leftPadding: 0
                     rightPadding: 0
                     text: "↻"
+                    Accessible.name: qsTr("Refresh sessions list")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Refresh sessions list")
                     onClicked: root.libraryModel.refresh()
@@ -319,6 +327,7 @@ Rectangle {
                     leftPadding: 0
                     rightPadding: 0
                     text: "✕"
+                    Accessible.name: qsTr("Close library")
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Close library (K)")
                     onClicked: root.closeRequested()
@@ -366,6 +375,7 @@ Rectangle {
                     leftPadding: 6
                     rightPadding: 6
                     text: "✕"
+                    Accessible.name: qsTr("Dismiss notification")
                     onClicked: root.bannerText = ""
                 }
             }
@@ -397,6 +407,9 @@ Rectangle {
                     TextInput {
                         id: searchInput
                         Layout.fillWidth: true
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Search sessions and courses")
                         color: "#e2e8f0"
                         selectionColor: "#2563eb"
                         selectedTextColor: "#ffffff"
@@ -422,6 +435,7 @@ Rectangle {
                         rightPadding: 6
                         visible: searchInput.text !== ""
                         text: "✕"
+                        Accessible.name: qsTr("Clear search")
                         onClicked: {
                             searchInput.text = ""
                             searchInput.focus = false
@@ -437,6 +451,7 @@ Rectangle {
                 leftPadding: 8
                 rightPadding: 8
                 text: root.sortModeLabel(root.libraryModel.sortMode) + " ▾"
+                Accessible.name: qsTr("Sort sessions: %1").arg(root.sortModeLabel(root.libraryModel.sortMode))
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Sort sessions")
                 onClicked: root.popupMenuSafely(sortMenu, sortButton)
@@ -487,7 +502,16 @@ Rectangle {
                                       .arg(root.localizeDigits(modelData.count))
                             ToolTip.visible: hovered && isCustomCourse
                             ToolTip.text: qsTr("Right-click to rename or delete folder")
+                            Accessible.checkable: true
+                            Accessible.checked: root.libraryModel.selectedCourse === modelData.name
                             onClicked: root.libraryModel.selectedCourse = modelData.name
+                            Keys.onMenuPressed: (event) => {
+                                if (courseChip.isCustomCourse) {
+                                    courseContextMenu.targetCourseName = courseChip.modelData.name
+                                    root.popupMenuSafely(courseContextMenu, courseChip)
+                                    event.accepted = true
+                                }
+                            }
 
                             MouseArea {
                                 anchors.fill: parent
@@ -535,6 +559,8 @@ Rectangle {
                 spacing: 7
                 clip: true
                 model: root.libraryModel
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Recorded sessions")
                 boundsBehavior: Flickable.StopAtBounds
 
                 ScrollBar.vertical: ScrollBar {
@@ -553,16 +579,49 @@ Rectangle {
                     required property bool isWatched
                     required property bool isCurrent
 
+                    readonly property bool consumesSpaceKey: true
+                    activeFocusOnTab: true
                     width: sessionList.width
                     implicitHeight: cardCol.implicitHeight + (card.resumeProgress > 0.02 ? 22 : 16)
                     radius: 10
                     color: card.isCurrent
                            ? "#172554"
                            : (cardArea.containsMouse ? "#161e2e" : "#111622")
-                    border.width: 1
-                    border.color: card.isCurrent
-                                  ? "#3b82f6"
-                                  : (cardArea.containsMouse ? "#334155" : "#1e2636")
+                    border.width: card.activeFocus ? 2 : 1
+                    border.color: card.activeFocus
+                                  ? "#93c5fd"
+                                  : (card.isCurrent
+                                     ? "#3b82f6"
+                                     : (cardArea.containsMouse ? "#334155" : "#1e2636"))
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: {
+                        let s = card.title + ", " + card.courseName
+                        if (card.isCurrent) s += ", " + qsTr("Playing")
+                        else if (card.isWatched) s += ", " + qsTr("Watched")
+                        if (card.resumeProgress > 0.02) s += ", " + Math.round(card.resumeProgress * 100) + "%"
+                        return s
+                    }
+                    Accessible.description: qsTr("Press Enter to play, Menu key for session options")
+                    Accessible.focusable: true
+                    Accessible.focused: card.activeFocus
+
+                    Keys.onReturnPressed: (event) => {
+                        root.openSessionRequested(card.filePath)
+                        event.accepted = true
+                    }
+                    Keys.onEnterPressed: (event) => {
+                        root.openSessionRequested(card.filePath)
+                        event.accepted = true
+                    }
+                    Keys.onSpacePressed: (event) => {
+                        root.openSessionRequested(card.filePath)
+                        event.accepted = true
+                    }
+                    Keys.onMenuPressed: (event) => {
+                        root.openSessionMenu(card, card.filePath, card.title, card.courseName)
+                        event.accepted = true
+                    }
 
                     MouseArea {
                         id: cardArea
@@ -648,6 +707,7 @@ Rectangle {
                                 leftPadding: 0
                                 rightPadding: 0
                                 text: "⋮"
+                                Accessible.name: qsTr("Session options for %1").arg(card.title)
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("Session options")
                                 onClicked: root.openSessionMenu(cardMenuBtn, card.filePath, card.title, card.courseName)

@@ -4,6 +4,9 @@ Item {
     id: root
 
     property bool playerShortcutsEnabled: false
+    property bool spaceShortcutEnabled: playerShortcutsEnabled
+    property bool arrowShortcutsEnabled: playerShortcutsEnabled
+    property bool landmarkShortcutsEnabled: true
     property bool fullscreenMode: false
     property bool modalOpen: false
     property bool overlayDrawerOpen: false
@@ -22,22 +25,25 @@ Item {
     signal toggleLibraryRequested()
     signal openExportRequested()
     signal escapeRequested()
+    signal cycleLandmarkRequested(int direction)
+    signal switchTabRequested(int tabIndex)
+    signal announceStatusRequested()
 
     Shortcut {
         sequence: "Space"
-        enabled: root.playerShortcutsEnabled
+        enabled: root.playerShortcutsEnabled && root.spaceShortcutEnabled
         onActivated: root.togglePlayPauseRequested()
     }
 
     Shortcut {
         sequence: "Left"
-        enabled: root.playerShortcutsEnabled
+        enabled: root.playerShortcutsEnabled && root.arrowShortcutsEnabled
         onActivated: root.seekRelativeRequested(-root.seekStepSeconds)
     }
 
     Shortcut {
         sequence: "Right"
-        enabled: root.playerShortcutsEnabled
+        enabled: root.playerShortcutsEnabled && root.arrowShortcutsEnabled
         onActivated: root.seekRelativeRequested(root.seekStepSeconds)
     }
 
@@ -118,6 +124,37 @@ Item {
     Shortcut { sequence: "7"; enabled: root.playerShortcutsEnabled; onActivated: root.seekToPercentRequested(0.7) }
     Shortcut { sequence: "8"; enabled: root.playerShortcutsEnabled; onActivated: root.seekToPercentRequested(0.8) }
     Shortcut { sequence: "9"; enabled: root.playerShortcutsEnabled; onActivated: root.seekToPercentRequested(0.9) }
+
+    // Screen-reader & keyboard-only navigation landmarks
+    Shortcut {
+        sequence: "F6"
+        enabled: root.landmarkShortcutsEnabled && !root.modalOpen
+        onActivated: root.cycleLandmarkRequested(1)
+    }
+
+    Shortcut {
+        sequence: "Shift+F6"
+        enabled: root.landmarkShortcutsEnabled && !root.modalOpen
+        onActivated: root.cycleLandmarkRequested(-1)
+    }
+
+    Shortcut {
+        sequence: "Alt+1"
+        enabled: root.landmarkShortcutsEnabled && !root.modalOpen
+        onActivated: root.switchTabRequested(0)
+    }
+
+    Shortcut {
+        sequence: "Alt+2"
+        enabled: root.landmarkShortcutsEnabled && !root.modalOpen
+        onActivated: root.switchTabRequested(1)
+    }
+
+    Shortcut {
+        sequence: "Alt+S"
+        enabled: root.landmarkShortcutsEnabled && !root.modalOpen
+        onActivated: root.announceStatusRequested()
+    }
 
     Shortcut {
         sequence: "Escape"

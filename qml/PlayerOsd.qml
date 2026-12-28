@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 // Floating translucent OSD pill inspired by KDE Haruna's Osd.qml.
 // Never steals keyboard focus or mouse events.
+// Screen reader announcements are routed through AccessibilityAnnouncer to avoid duplicate chatter.
 Rectangle {
     id: osd
 
@@ -27,6 +28,7 @@ Rectangle {
     opacity: 0.0
     enabled: false
     z: 35
+    Accessible.ignored: true
 
     implicitWidth: Math.min(parent ? parent.width - 32 : 420, contentRow.implicitWidth + 32)
     implicitHeight: contentRow.implicitHeight + 18
@@ -60,6 +62,7 @@ Rectangle {
             color: "#60a5fa"
             font.pixelSize: 15
             font.bold: true
+            Accessible.ignored: true
         }
 
         Label {
@@ -69,6 +72,7 @@ Rectangle {
             font.bold: true
             elide: Text.ElideRight
             Layout.maximumWidth: 340
+            Accessible.ignored: true
         }
     }
 }

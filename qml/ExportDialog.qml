@@ -67,6 +67,11 @@ Rectangle {
     }
 
     color: "#cc05080f"
+    Accessible.role: Accessible.Dialog
+    Accessible.name: qsTr("Export Video & Audio for Sharing")
+    function focusPrimaryControl() { closeExportBtn.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: if (visible) Qt.callLater(root.focusPrimaryControl)
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     MouseArea {
         anchors.fill: parent
@@ -127,14 +132,46 @@ Rectangle {
         }
 
         Rectangle {
+            id: togSwitch
+            readonly property bool consumesSpaceKey: true
+            activeFocusOnTab: tog.controlEnabled
             Layout.preferredWidth: 42
             Layout.preferredHeight: 22
             radius: 11
             LayoutMirroring.enabled: false
             LayoutMirroring.childrenInherit: false
             color: tog.checked ? "#2563eb" : "#1e293b"
-            border.width: 1
-            border.color: tog.checked ? "#3b82f6" : "#334155"
+            border.width: togSwitch.activeFocus ? 2 : 1
+            border.color: togSwitch.activeFocus
+                          ? "#93c5fd"
+                          : (tog.checked ? "#3b82f6" : "#334155")
+
+            Accessible.role: Accessible.CheckBox
+            Accessible.name: tog.title
+            Accessible.description: tog.subtitle
+            Accessible.checkable: true
+            Accessible.checked: tog.checked
+            Accessible.focusable: tog.controlEnabled
+            Accessible.focused: togSwitch.activeFocus
+
+            Keys.onSpacePressed: (event) => {
+                if (tog.controlEnabled) {
+                    tog.toggled(!tog.checked)
+                    event.accepted = true
+                }
+            }
+            Keys.onReturnPressed: (event) => {
+                if (tog.controlEnabled) {
+                    tog.toggled(!tog.checked)
+                    event.accepted = true
+                }
+            }
+            Keys.onEnterPressed: (event) => {
+                if (tog.controlEnabled) {
+                    tog.toggled(!tog.checked)
+                    event.accepted = true
+                }
+            }
 
             Rectangle {
                 width: 16
@@ -143,6 +180,7 @@ Rectangle {
                 y: 3
                 x: tog.checked ? 23 : 3
                 color: "#ffffff"
+                Accessible.ignored: true
                 Behavior on x { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
             }
 
@@ -150,7 +188,10 @@ Rectangle {
                 anchors.fill: parent
                 enabled: tog.controlEnabled
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: tog.toggled(!tog.checked)
+                onClicked: {
+                    togSwitch.forceActiveFocus(Qt.MouseFocusReason)
+                    tog.toggled(!tog.checked)
+                }
             }
         }
     }
@@ -163,13 +204,42 @@ Rectangle {
         property string desc: ""
         readonly property bool isSelected: root.selectedPreset === presetId
 
+        readonly property bool consumesSpaceKey: true
+        activeFocusOnTab: !root.exporter.exporting
         Layout.fillWidth: true
         implicitHeight: pcol.implicitHeight + 20
         radius: 10
         color: isSelected ? "#172554" : (pArea.containsMouse ? "#151c2b" : "#0d121c")
-        border.width: isSelected ? 1.5 : 1
-        border.color: isSelected ? "#3b82f6" : "#1e293b"
+        border.width: pcard.activeFocus ? 2 : (isSelected ? 1.5 : 1)
+        border.color: pcard.activeFocus ? "#93c5fd" : (isSelected ? "#3b82f6" : "#1e293b")
         opacity: root.exporter.exporting && !isSelected ? 0.5 : 1.0
+
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: pcard.title + ", " + pcard.badge
+        Accessible.description: pcard.desc
+        Accessible.checkable: true
+        Accessible.checked: pcard.isSelected
+        Accessible.focusable: !root.exporter.exporting
+        Accessible.focused: pcard.activeFocus
+
+        Keys.onSpacePressed: (event) => {
+            if (!root.exporter.exporting) {
+                root.selectPreset(pcard.presetId)
+                event.accepted = true
+            }
+        }
+        Keys.onReturnPressed: (event) => {
+            if (!root.exporter.exporting) {
+                root.selectPreset(pcard.presetId)
+                event.accepted = true
+            }
+        }
+        Keys.onEnterPressed: (event) => {
+            if (!root.exporter.exporting) {
+                root.selectPreset(pcard.presetId)
+                event.accepted = true
+            }
+        }
 
         MouseArea {
             id: pArea
@@ -298,6 +368,7 @@ Rectangle {
                     }
 
                     AppButton {
+                        id: closeExportBtn
                         compact: true
                         text: root.exporter.exporting ? qsTr("Hide") : qsTr("Close")
                         onClicked: root.closed()

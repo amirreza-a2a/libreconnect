@@ -144,6 +144,8 @@ qt_add_qml_module(libreconnect_lib
     RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/LibreConnect"
     SOURCES
+        src/core/AccessibilityAnnouncer.h
+        src/core/AccessibilityAnnouncer.cpp
         src/core/AppSettings.h
         src/core/AppSettings.cpp
         src/core/AudioFilterChain.h

@@ -141,6 +141,9 @@ Rectangle {
                     compact: true
                     visible: root.transcriptEngine.hasTranscript
                     text: root.appSettings.showSpeechSubtitles ? qsTr("CC On") : qsTr("CC Off")
+                    Accessible.name: qsTr("Live speech subtitles")
+                    Accessible.checkable: true
+                    Accessible.checked: root.appSettings.showSpeechSubtitles
                     primary: root.appSettings.showSpeechSubtitles
                     onClicked: root.appSettings.showSpeechSubtitles = !root.appSettings.showSpeechSubtitles
                 }
@@ -171,6 +174,7 @@ Rectangle {
                     id: searchField
                     Layout.fillWidth: true
                     placeholderText: qsTr("Search transcript...")
+                    Accessible.name: qsTr("Search transcript")
                     font.pixelSize: 12
                     color: "#f1f5f9"
                     placeholderTextColor: "#64748b"
@@ -356,6 +360,8 @@ Rectangle {
                 clip: true
                 visible: root.transcriptEngine.hasTranscript
                 model: root.transcriptEngine.model
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Transcript segments")
 
                 delegate: Rectangle {
                     id: segCard
@@ -368,12 +374,33 @@ Rectangle {
                     required property bool paragraphStart
                     required property bool isActive
 
+                    readonly property bool consumesSpaceKey: true
+                    activeFocusOnTab: true
                     width: ListView.view ? ListView.view.width : 240
                     implicitHeight: segCol.implicitHeight + (segCard.paragraphStart && segCard.index > 0 ? 22 : 16)
                     radius: 8
                     color: segCard.isActive ? "#1d2d4a" : (segMouse.containsMouse ? "#172033" : "#131926")
-                    border.width: segCard.isActive ? 1 : 0
-                    border.color: "#3b82f6"
+                    border.width: segCard.activeFocus ? 2 : (segCard.isActive ? 1 : 0)
+                    border.color: segCard.activeFocus ? "#93c5fd" : "#3b82f6"
+
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: segCard.timestampText + ", " + segCard.text
+                    Accessible.description: qsTr("Press Enter to jump to this segment")
+                    Accessible.focusable: true
+                    Accessible.focused: segCard.activeFocus
+
+                    Keys.onReturnPressed: (event) => {
+                        root.seekToRecordingTime(segCard.startSec)
+                        event.accepted = true
+                    }
+                    Keys.onEnterPressed: (event) => {
+                        root.seekToRecordingTime(segCard.startSec)
+                        event.accepted = true
+                    }
+                    Keys.onSpacePressed: (event) => {
+                        root.seekToRecordingTime(segCard.startSec)
+                        event.accepted = true
+                    }
 
                     MouseArea {
                         id: segMouse
@@ -605,29 +632,54 @@ Rectangle {
                                 delegate: Rectangle {
                                     id: presetRow
                                     required property var modelData
+                                    readonly property bool consumesSpaceKey: true
+                                    activeFocusOnTab: true
                                     Layout.fillWidth: true
                                     implicitHeight: presetCol.implicitHeight + 10
                                     radius: 6
-                                    color: presetMouse.containsMouse ? "#1e293b" : "transparent"
+                                    color: (presetMouse.containsMouse || presetRow.activeFocus) ? "#1e293b" : "transparent"
+                                    border.width: presetRow.activeFocus ? 2 : 0
+                                    border.color: "#93c5fd"
+
+                                    Accessible.role: Accessible.MenuItem
+                                    Accessible.name: presetRow.modelData.title
+                                    Accessible.description: presetRow.modelData.subtitle
+                                    Accessible.focusable: true
+                                    Accessible.focused: presetRow.activeFocus
+
+                                    function triggerPreset() {
+                                        const ok = root.transcriptEngine.model.copyAiPrompt(
+                                            presetRow.modelData.presetId,
+                                            root.timelineEngine,
+                                            root.includeTimestampsInExport,
+                                            root.includeChatInExport && root.availableChatCount > 0,
+                                            root.appSettings ? root.appSettings.uiLanguage : "fa"
+                                        )
+                                        aiPromptPopup.close()
+                                        if (ok) {
+                                            root.showToast(qsTr("AI prompt + transcript copied."))
+                                        }
+                                    }
+
+                                    Keys.onReturnPressed: (event) => {
+                                        presetRow.triggerPreset()
+                                        event.accepted = true
+                                    }
+                                    Keys.onEnterPressed: (event) => {
+                                        presetRow.triggerPreset()
+                                        event.accepted = true
+                                    }
+                                    Keys.onSpacePressed: (event) => {
+                                        presetRow.triggerPreset()
+                                        event.accepted = true
+                                    }
 
                                     MouseArea {
                                         id: presetMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            const ok = root.transcriptEngine.model.copyAiPrompt(
-                                                presetRow.modelData.presetId,
-                                                root.timelineEngine,
-                                                root.includeTimestampsInExport,
-                                                root.includeChatInExport && root.availableChatCount > 0,
-                                                root.appSettings ? root.appSettings.uiLanguage : "fa"
-                                            )
-                                            aiPromptPopup.close()
-                                            if (ok) {
-                                                root.showToast(qsTr("AI prompt + transcript copied."))
-                                            }
-                                        }
+                                        onClicked: presetRow.triggerPreset()
                                     }
 
                                     ColumnLayout {

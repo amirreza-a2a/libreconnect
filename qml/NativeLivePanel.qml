@@ -356,6 +356,9 @@ Rectangle {
                                                 compact: true
                                                 visible: roomClient.liveVideoUrl !== "" && !root.webcamCollapsed
                                                 text: root.webcamPipMode ? "◧" : "❐"
+                                                Accessible.name: root.webcamPipMode
+                                                                 ? qsTr("Dock to side")
+                                                                 : qsTr("Float window (PiP)")
                                                 ToolTip.visible: hovered
                                                 ToolTip.text: root.webcamPipMode
                                                               ? qsTr("Dock to side")
@@ -366,6 +369,9 @@ Rectangle {
                                             AppButton {
                                                 compact: true
                                                 text: root.webcamCollapsed ? "▾" : "▴"
+                                                Accessible.name: root.webcamCollapsed
+                                                                 ? qsTr("Open instructor video")
+                                                                 : qsTr("Minimize instructor video")
                                                 ToolTip.visible: hovered
                                                 ToolTip.text: root.webcamCollapsed
                                                               ? qsTr("Open instructor video")
@@ -453,6 +459,9 @@ Rectangle {
                                         AppButton {
                                             compact: true
                                             text: liveMpv.muted ? "🔇" : "🔊"
+                                            Accessible.name: liveMpv.muted ? qsTr("Unmute") : qsTr("Mute")
+                                            Accessible.checkable: true
+                                            Accessible.checked: liveMpv.muted
                                             ToolTip.visible: hovered
                                             ToolTip.text: liveMpv.muted ? qsTr("Unmute") : qsTr("Mute")
                                             onClicked: liveMpv.toggleMute()
@@ -547,6 +556,7 @@ Rectangle {
                                         compact: true
                                         visible: roomClient.connected && (roomClient.canPublishAudio || roomClient.canPublishVideo)
                                         text: "⚙"
+                                        Accessible.name: qsTr("Select microphone and webcam")
                                         ToolTip.visible: hovered
                                         ToolTip.text: qsTr("Select microphone and webcam")
                                         onClicked: {

@@ -24,7 +24,13 @@ Item {
     signal requestSwitchTab(int tab)
     signal requestOpenDownloadedZip(string zipPath)
 
+    function focusPrimaryControl() {
+        offlineTabBtn.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     implicitHeight: visible ? headerCol.implicitHeight : 0
+    Accessible.role: Accessible.ToolBar
+    Accessible.name: qsTr("Main navigation toolbar")
 
     ColumnLayout {
         id: headerCol
@@ -56,6 +62,7 @@ Item {
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
+                        Accessible.ignored: true
                     }
 
                     Rectangle {
@@ -65,6 +72,7 @@ Item {
                         color: root.timelineEngine.errorMessage !== ""
                                ? "#ef4444"
                                : (root.timelineEngine.loaded ? "#22c55e" : "#3b82f6")
+                        Accessible.ignored: true
                     }
 
                     Label {
@@ -72,6 +80,7 @@ Item {
                         font.pixelSize: root.compactHeader ? 14 : 16
                         font.bold: true
                         color: "#f8fafc"
+                        Accessible.role: Accessible.Heading
                     }
 
                     Rectangle {
@@ -82,6 +91,7 @@ Item {
                         border.color: "#28354f"
                         implicitWidth: badgeText.implicitWidth + 12
                         implicitHeight: 22
+                        Accessible.ignored: true
 
                         Label {
                             id: badgeText
@@ -90,6 +100,7 @@ Item {
                             font.pixelSize: 11
                             font.family: "monospace"
                             color: "#93c5fd"
+                            Accessible.ignored: true
                         }
                     }
                 }
@@ -97,18 +108,28 @@ Item {
                 // Mode switcher tabs
                 RowLayout {
                     spacing: 4
+                    Accessible.role: Accessible.PageTabList
+                    Accessible.name: qsTr("Application modes")
 
                     AppButton {
+                        id: offlineTabBtn
                         compact: true
                         active: root.currentTab === 0
                         text: root.compactHeader ? qsTr("Offline") : qsTr("Offline Player")
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: qsTr("Offline Player")
+                        Accessible.checked: root.currentTab === 0
                         onClicked: root.requestSwitchTab(0)
                     }
 
                     AppButton {
+                        id: liveTabBtn
                         compact: true
                         active: root.currentTab === 1
                         text: root.compactHeader ? qsTr("Live") : qsTr("Live Class & Portal")
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: qsTr("Live Class & Portal")
+                        Accessible.checked: root.currentTab === 1
                         onClicked: root.requestSwitchTab(1)
                     }
                 }
@@ -124,6 +145,7 @@ Item {
                     color: root.timelineEngine.errorMessage !== "" ? "#f87171" : "#94a3b8"
                     font.pixelSize: 12
                     elide: Text.ElideRight
+                    Accessible.role: Accessible.StatusBar
                 }
 
                 Item {
@@ -137,6 +159,7 @@ Item {
                     primary: true
                     visible: root.hasActiveExport
                     text: qsTr("🎬 Export %1%").arg(Math.round(root.exporter.progress * 100))
+                    Accessible.name: qsTr("Export in progress, %1 percent").arg(Math.round(root.exporter.progress * 100))
                     onClicked: root.requestOpenExport()
                 }
 
@@ -150,6 +173,12 @@ Item {
                              ? qsTr("Courses (%1)").arg(root.libraryModel.totalCount)
                              : qsTr("Library (%1)").arg(root.libraryModel.totalCount))
                           : qsTr("Library")
+                    Accessible.name: root.libraryModel.totalCount > 0
+                                     ? qsTr("Course library, %1 sessions").arg(root.libraryModel.totalCount)
+                                     : qsTr("Course library")
+                    Accessible.description: qsTr("Toggle course library (K)")
+                    Accessible.checkable: true
+                    Accessible.checked: root.appSettings.libraryPanelVisible
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Toggle course library (K)")
                     onClicked: root.requestToggleLibrary()
@@ -163,6 +192,12 @@ Item {
                     text: root.timelineEngine.chatModel.totalCount > 0
                           ? qsTr("Chat (%1)").arg(root.timelineEngine.chatModel.totalCount)
                           : (root.compactHeader ? qsTr("Chat") : qsTr("Class Chat"))
+                    Accessible.name: root.timelineEngine.chatModel.totalCount > 0
+                                     ? qsTr("Class chat and transcript, %1 messages").arg(root.timelineEngine.chatModel.totalCount)
+                                     : qsTr("Class chat and transcript")
+                    Accessible.description: qsTr("Toggle chat panel (C)")
+                    Accessible.checkable: true
+                    Accessible.checked: root.appSettings.chatPanelVisible
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Toggle chat panel (C)")
                     onClicked: root.requestToggleChat()
@@ -172,6 +207,9 @@ Item {
                     compact: true
                     active: root.showSettings
                     text: root.compactHeader ? "⚙" : qsTr("Settings")
+                    Accessible.name: qsTr("Settings")
+                    Accessible.checkable: true
+                    Accessible.checked: root.showSettings
                     ToolTip.visible: hovered && root.compactHeader
                     ToolTip.text: qsTr("Settings")
                     onClicked: root.requestOpenSettings()
@@ -181,6 +219,7 @@ Item {
                     primary: true
                     compact: true
                     text: root.compactHeader ? qsTr("📂 ZIP") : qsTr("Open ZIP")
+                    Accessible.name: qsTr("Open class ZIP file")
                     ToolTip.visible: hovered && root.compactHeader
                     ToolTip.text: qsTr("Open class ZIP file")
                     enabled: !root.timelineEngine.loading
@@ -194,6 +233,7 @@ Item {
                 anchors.bottom: parent.bottom
                 height: 1
                 color: "#1e2636"
+                Accessible.ignored: true
             }
         }
 

@@ -73,6 +73,9 @@ ColumnLayout {
 
                     TextInput {
                         id: serverUrlInput
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Default university server URL")
                         anchors {
                             fill: parent
                             leftMargin: 10
@@ -186,6 +189,9 @@ ColumnLayout {
 
                     TextInput {
                         id: newServerNameInput
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("New server name")
                         anchors {
                             fill: parent
                             leftMargin: 10
@@ -219,6 +225,9 @@ ColumnLayout {
 
                     TextInput {
                         id: newServerUrlInput
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("New server URL")
                         anchors {
                             fill: parent
                             leftMargin: 10

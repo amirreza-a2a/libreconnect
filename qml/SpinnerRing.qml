@@ -8,12 +8,14 @@ Item {
 
     implicitWidth: ringSize
     implicitHeight: ringSize
+    Accessible.ignored: true
 
     onAccentColorChanged: ringCanvas.requestPaint()
 
     Canvas {
         id: ringCanvas
         anchors.fill: parent
+        Accessible.ignored: true
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()

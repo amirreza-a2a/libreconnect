@@ -83,6 +83,8 @@ Rectangle {
             leftMargin: 12
             rightMargin: 12
             model: root.chatModel
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Class chat messages")
 
             Connections {
                 target: root.chatModel
@@ -104,15 +106,36 @@ Rectangle {
                 required property bool isPast
 
                 readonly property bool isActive: index === root.chatModel.activeIndex
+                readonly property bool consumesSpaceKey: true
 
+                activeFocusOnTab: true
                 width: chatList.width - 24
                 implicitHeight: contentCol.implicitHeight + 18
                 radius: 10
                 color: isActive
                        ? "#182842"
                        : (hoverArea.containsMouse ? "#1a2233" : (isPast ? "#151b28" : "#111520"))
-                border.width: 1
-                border.color: isActive ? "#3b82f6" : "#1e2636"
+                border.width: msgCard.activeFocus ? 2 : 1
+                border.color: msgCard.activeFocus ? "#93c5fd" : (isActive ? "#3b82f6" : "#1e2636")
+
+                Accessible.role: Accessible.ListItem
+                Accessible.name: qsTr("%1 at %2: %3").arg(msgCard.sender).arg(msgCard.formattedTime).arg(msgCard.text)
+                Accessible.description: qsTr("Press Enter to jump to this timestamp")
+                Accessible.focusable: true
+                Accessible.focused: msgCard.activeFocus
+
+                Keys.onReturnPressed: (event) => {
+                    root.seekToRecordingTime(msgCard.timeSec)
+                    event.accepted = true
+                }
+                Keys.onEnterPressed: (event) => {
+                    root.seekToRecordingTime(msgCard.timeSec)
+                    event.accepted = true
+                }
+                Keys.onSpacePressed: (event) => {
+                    root.seekToRecordingTime(msgCard.timeSec)
+                    event.accepted = true
+                }
 
                 ColumnLayout {
                     id: contentCol

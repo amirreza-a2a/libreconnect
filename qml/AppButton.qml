@@ -8,6 +8,7 @@ Button {
     property bool active: false
     property bool danger: false
     property bool compact: false
+    readonly property bool consumesSpaceKey: true
 
     implicitHeight: compact ? 30 : 36
     leftPadding: compact ? 10 : 14
@@ -15,6 +16,26 @@ Button {
     topPadding: 0
     bottomPadding: 0
     hoverEnabled: true
+    activeFocusOnTab: true
+    focusPolicy: Qt.StrongFocus
+
+    Accessible.role: Accessible.Button
+    Accessible.name: control.text
+    Accessible.checkable: control.checkable
+    Accessible.checked: control.checkable ? control.checked : control.active
+
+    Keys.onReturnPressed: (event) => {
+        if (control.enabled) {
+            control.clicked()
+            event.accepted = true
+        }
+    }
+    Keys.onEnterPressed: (event) => {
+        if (control.enabled) {
+            control.clicked()
+            event.accepted = true
+        }
+    }
 
     contentItem: Text {
         text: control.text
@@ -51,11 +72,13 @@ Button {
             if (control.hovered) return "#242d3d"
             return "#1b2230"
         }
-        border.width: 1
-        border.color: control.danger
-                      ? "#ef4444"
-                      : ((control.primary || control.active)
-                         ? "#3b82f6"
-                         : (control.hovered && control.enabled ? "#3b475e" : "#283244"))
+        border.width: (control.visualFocus || control.activeFocus) ? 2 : 1
+        border.color: (control.visualFocus || control.activeFocus)
+                      ? "#93c5fd"
+                      : (control.danger
+                         ? "#ef4444"
+                         : ((control.primary || control.active)
+                            ? "#3b82f6"
+                            : (control.hovered && control.enabled ? "#3b475e" : "#283244")))
     }
 }

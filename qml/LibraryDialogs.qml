@@ -138,6 +138,7 @@ Item {
             TextField {
                 id: folderNameInput
                 Layout.fillWidth: true
+                Accessible.name: qsTr("Course folder name")
                 implicitHeight: 38
                 color: "#f1f5f9"
                 placeholderText: qsTr("e.g., Signals and Systems")
@@ -243,6 +244,7 @@ Item {
             TextField {
                 id: sessionNameInput
                 Layout.fillWidth: true
+                Accessible.name: qsTr("Session name")
                 implicitHeight: 38
                 color: "#f1f5f9"
                 placeholderText: qsTr("New session name...")
@@ -376,13 +378,37 @@ Item {
                         // General (root) option always available
                         Rectangle {
                             id: generalRow
+                            readonly property bool consumesSpaceKey: true
                             readonly property bool isCurrentFolder: moveSessionDialog.currentCourse === ""
                                                                     || moveSessionDialog.currentCourse === "General"
                                                                     || moveSessionDialog.currentCourse === qsTr("General")
+                            activeFocusOnTab: !isCurrentFolder
                             Layout.fillWidth: true
                             implicitHeight: 34
                             radius: 7
                             color: isCurrentFolder ? "#172554" : (generalArea.containsMouse ? "#161e2e" : "transparent")
+                            border.width: generalRow.activeFocus ? 2 : 0
+                            border.color: "#93c5fd"
+
+                            Accessible.role: Accessible.ListItem
+                            Accessible.name: generalRow.isCurrentFolder
+                                             ? qsTr("General (root folder), current")
+                                             : qsTr("General (root folder)")
+                            Accessible.focusable: !generalRow.isCurrentFolder
+                            Accessible.focused: generalRow.activeFocus
+
+                            Keys.onReturnPressed: (event) => {
+                                if (!generalRow.isCurrentFolder) {
+                                    moveSessionDialog.moveTo("General")
+                                    event.accepted = true
+                                }
+                            }
+                            Keys.onSpacePressed: (event) => {
+                                if (!generalRow.isCurrentFolder) {
+                                    moveSessionDialog.moveTo("General")
+                                    event.accepted = true
+                                }
+                            }
 
                             RowLayout {
                                 anchors.fill: parent
@@ -424,6 +450,8 @@ Item {
                                 readonly property bool isCustom: !modelData.isAll && !modelData.isGeneral
                                 readonly property bool isCurrentFolder: moveSessionDialog.currentCourse === modelData.name
 
+                                readonly property bool consumesSpaceKey: true
+                                activeFocusOnTab: isCustom && !isCurrentFolder
                                 visible: isCustom
                                 Layout.fillWidth: true
                                 implicitHeight: visible ? 34 : 0
@@ -431,6 +459,28 @@ Item {
                                 color: isCurrentFolder
                                        ? "#172554"
                                        : (courseOptArea.containsMouse ? "#161e2e" : "transparent")
+                                border.width: courseOption.activeFocus ? 2 : 0
+                                border.color: "#93c5fd"
+
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: courseOption.isCurrentFolder
+                                                 ? qsTr("%1, current").arg(courseOption.modelData.name)
+                                                 : courseOption.modelData.name
+                                Accessible.focusable: courseOption.isCustom && !courseOption.isCurrentFolder
+                                Accessible.focused: courseOption.activeFocus
+
+                                Keys.onReturnPressed: (event) => {
+                                    if (courseOption.isCustom && !courseOption.isCurrentFolder) {
+                                        moveSessionDialog.moveTo(courseOption.modelData.name)
+                                        event.accepted = true
+                                    }
+                                }
+                                Keys.onSpacePressed: (event) => {
+                                    if (courseOption.isCustom && !courseOption.isCurrentFolder) {
+                                        moveSessionDialog.moveTo(courseOption.modelData.name)
+                                        event.accepted = true
+                                    }
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -476,6 +526,7 @@ Item {
                 TextField {
                     id: newCourseMoveInput
                     Layout.fillWidth: true
+                    Accessible.name: qsTr("New folder name")
                     implicitHeight: 36
                     color: "#f1f5f9"
                     placeholderText: qsTr("Or new folder name...")

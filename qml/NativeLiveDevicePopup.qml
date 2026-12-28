@@ -46,8 +46,8 @@ Popup {
         background: Rectangle {
             radius: 8
             color: combo.hovered ? "#1e293b" : "#151c2c"
-            border.width: 1
-            border.color: combo.activeFocus ? "#3b82f6" : "#243045"
+            border.width: combo.activeFocus ? 2 : 1
+            border.color: combo.activeFocus ? "#93c5fd" : "#243045"
         }
 
         contentItem: Label {
@@ -125,6 +125,7 @@ Popup {
             AppButton {
                 compact: true
                 text: "↻"
+                Accessible.name: qsTr("Refresh device list")
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Refresh device list")
                 onClicked: root.liveClient.refreshMediaDevices()
@@ -133,6 +134,7 @@ Popup {
             AppButton {
                 compact: true
                 text: "✕"
+                Accessible.name: qsTr("Close device settings")
                 onClicked: root.close()
             }
         }
@@ -148,6 +150,7 @@ Popup {
             }
 
             DeviceCombo {
+                Accessible.name: qsTr("Input Microphone")
                 devices: root.liveClient.audioInputDevices
                 selectedId: root.liveClient.selectedAudioDeviceId
                 emptyText: qsTr("No microphones found")
@@ -168,6 +171,7 @@ Popup {
             }
 
             DeviceCombo {
+                Accessible.name: qsTr("Camera (Webcam)")
                 devices: root.liveClient.videoInputDevices
                 selectedId: root.liveClient.selectedVideoDeviceId
                 emptyText: qsTr("No webcams found")

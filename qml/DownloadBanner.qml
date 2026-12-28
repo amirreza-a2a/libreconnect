@@ -19,6 +19,8 @@ Rectangle {
     visible: hasContent
     implicitHeight: hasContent ? 44 : 0
     color: showingError ? "#261218" : "#111b2e"
+    Accessible.role: showingError ? Accessible.AlertMessage : Accessible.StatusBar
+    Accessible.name: statusLbl.text
 
     Connections {
         target: root.webSession
@@ -34,6 +36,7 @@ Rectangle {
         spacing: 12
 
         Label {
+            id: statusLbl
             text: {
                 if (root.webSession.downloading) {
                     return root.webSession.downloadStatusText
@@ -65,6 +68,11 @@ Rectangle {
             border.width: 1
             border.color: "#1e3a5f"
             clip: true
+            Accessible.role: Accessible.ProgressBar
+            Accessible.name: qsTr("Download progress")
+            Accessible.description: root.webSession.downloadProgress >= 0
+                                    ? qsTr("%1 percent").arg(Math.round(root.webSession.downloadProgress * 100))
+                                    : qsTr("Downloading")
 
             Rectangle {
                 id: indeterminateBar
@@ -75,6 +83,7 @@ Rectangle {
                        ? parent.width * Math.max(0.04, Math.min(1.0, root.webSession.downloadProgress))
                        : parent.width * 0.35
                 x: root.webSession.downloadProgress >= 0 ? 0 : indeterminateOffset
+                Accessible.ignored: true
 
                 property real indeterminateOffset: 0
                 NumberAnimation {
@@ -93,6 +102,7 @@ Rectangle {
             compact: true
             visible: root.webSession.downloading
             text: qsTr("Cancel")
+            Accessible.name: qsTr("Cancel download")
             onClicked: root.webSession.cancelDownload()
         }
 
@@ -111,6 +121,7 @@ Rectangle {
             compact: true
             visible: !root.webSession.downloading
             text: qsTr("Close")
+            Accessible.name: qsTr("Dismiss download banner")
             onClicked: {
                 if (root.showingError) {
                     root.webSession.clearLastError()
@@ -127,5 +138,6 @@ Rectangle {
         anchors.bottom: parent.bottom
         height: 1
         color: root.showingError ? "#7f1d1d" : "#1e3a5f"
+        Accessible.ignored: true
     }
 }

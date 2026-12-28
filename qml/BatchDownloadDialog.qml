@@ -14,6 +14,11 @@ Rectangle {
     property string searchQuery: ""
 
     color: "#cc05080f"
+    Accessible.role: Accessible.Dialog
+    Accessible.name: qsTr("Batch Download Recordings")
+    function focusPrimaryControl() { closeBatchBtn.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: if (visible) Qt.callLater(root.focusPrimaryControl)
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     MouseArea {
         anchors.fill: parent
@@ -101,6 +106,7 @@ Rectangle {
                     }
 
                     AppButton {
+                        id: closeBatchBtn
                         compact: true
                         text: root.queueModel.running ? qsTr("Hide") : qsTr("Close")
                         onClicked: root.closed()
@@ -162,6 +168,9 @@ Rectangle {
                         TextInput {
                             id: filterInput
                             anchors.fill: parent
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Search sessions")
                             anchors.leftMargin: 10
                             anchors.rightMargin: 10
                             verticalAlignment: TextInput.AlignVCenter
@@ -196,6 +205,8 @@ Rectangle {
                 id: sessionList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Course recordings")
                 clip: true
                 spacing: 0
                 topMargin: 10
@@ -261,13 +272,39 @@ Rectangle {
 
                             // Checkbox
                             Rectangle {
+                                id: rowCheckbox
+                                readonly property bool consumesSpaceKey: true
+                                activeFocusOnTab: !root.queueModel.running
                                 Layout.preferredWidth: 20
                                 Layout.preferredHeight: 20
                                 radius: 5
                                 color: rowWrapper.selected ? "#2563eb" : "#0b0e14"
-                                border.width: 1
-                                border.color: rowWrapper.selected ? "#3b82f6" : "#475569"
+                                border.width: rowCheckbox.activeFocus ? 2 : 1
+                                border.color: rowCheckbox.activeFocus
+                                              ? "#93c5fd"
+                                              : (rowWrapper.selected ? "#3b82f6" : "#475569")
                                 opacity: root.queueModel.running ? 0.5 : 1.0
+
+                                Accessible.role: Accessible.CheckBox
+                                Accessible.name: rowWrapper.title
+                                Accessible.description: rowWrapper.date + (rowWrapper.statusText !== "" ? (", " + rowWrapper.statusText) : "")
+                                Accessible.checkable: true
+                                Accessible.checked: rowWrapper.selected
+                                Accessible.focusable: !root.queueModel.running
+                                Accessible.focused: rowCheckbox.activeFocus
+
+                                Keys.onSpacePressed: (event) => {
+                                    if (!root.queueModel.running) {
+                                        root.queueModel.toggleSelected(rowWrapper.index)
+                                        event.accepted = true
+                                    }
+                                }
+                                Keys.onReturnPressed: (event) => {
+                                    if (!root.queueModel.running) {
+                                        root.queueModel.toggleSelected(rowWrapper.index)
+                                        event.accepted = true
+                                    }
+                                }
 
                                 Label {
                                     anchors.centerIn: parent
@@ -276,12 +313,16 @@ Rectangle {
                                     font.pixelSize: 12
                                     font.bold: true
                                     visible: rowWrapper.selected
+                                    Accessible.ignored: true
                                 }
 
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: root.queueModel.running ? Qt.ArrowCursor : Qt.PointingHandCursor
-                                    onClicked: root.queueModel.toggleSelected(rowWrapper.index)
+                                    onClicked: {
+                                        rowCheckbox.forceActiveFocus(Qt.MouseFocusReason)
+                                        root.queueModel.toggleSelected(rowWrapper.index)
+                                    }
                                 }
                             }
 

@@ -50,6 +50,7 @@ Rectangle {
         AppButton {
             compact: true
             text: root.LayoutMirroring.enabled ? "▶" : "◀"
+            Accessible.name: qsTr("Back")
             enabled: root.canGoBack
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Back")
@@ -59,6 +60,7 @@ Rectangle {
         AppButton {
             compact: true
             text: root.LayoutMirroring.enabled ? "◀" : "▶"
+            Accessible.name: qsTr("Forward")
             enabled: root.canGoForward
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Forward")
@@ -68,6 +70,7 @@ Rectangle {
         AppButton {
             compact: true
             text: root.loading ? "✕" : "↻"
+            Accessible.name: root.loading ? qsTr("Stop loading") : qsTr("Reload page")
             ToolTip.visible: hovered
             ToolTip.text: root.loading ? qsTr("Stop loading") : qsTr("Reload page")
             onClicked: root.reloadOrStopRequested()
@@ -75,6 +78,7 @@ Rectangle {
 
         ComboBox {
             id: serverCombo
+            Accessible.name: qsTr("University server")
             Layout.preferredWidth: 165
             Layout.preferredHeight: 34
             visible: root.webSession.serverProfiles.length > 0
@@ -97,8 +101,8 @@ Rectangle {
             background: Rectangle {
                 radius: 8
                 color: serverCombo.hovered ? "#1e293b" : "#151c2c"
-                border.width: 1
-                border.color: serverCombo.activeFocus ? "#3b82f6" : "#243045"
+                border.width: serverCombo.activeFocus ? 2 : 1
+                border.color: serverCombo.activeFocus ? "#93c5fd" : "#243045"
             }
 
             contentItem: Label {
@@ -183,6 +187,9 @@ Rectangle {
 
             TextInput {
                 id: urlInput
+                activeFocusOnTab: true
+                Accessible.role: Accessible.EditableText
+                Accessible.name: qsTr("Class or portal URL")
                 anchors {
                     fill: parent
                     leftMargin: 12

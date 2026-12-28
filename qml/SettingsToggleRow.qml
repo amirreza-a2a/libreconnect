@@ -37,14 +37,41 @@ RowLayout {
     }
 
     Rectangle {
+        id: switchControl
+        readonly property bool consumesSpaceKey: true
+
         Layout.preferredWidth: 44
         Layout.preferredHeight: 24
         LayoutMirroring.enabled: false
         LayoutMirroring.childrenInherit: false
+        activeFocusOnTab: true
         radius: 12
         color: row.checked ? "#2563eb" : "#1e293b"
-        border.width: 1
-        border.color: row.checked ? "#3b82f6" : "#334155"
+        border.width: switchControl.activeFocus ? 2 : 1
+        border.color: switchControl.activeFocus
+                      ? "#93c5fd"
+                      : (row.checked ? "#3b82f6" : "#334155")
+
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: row.title
+        Accessible.description: row.subtitle
+        Accessible.checkable: true
+        Accessible.checked: row.checked
+        Accessible.focusable: true
+        Accessible.focused: switchControl.activeFocus
+
+        Keys.onSpacePressed: (event) => {
+            row.toggled(!row.checked)
+            event.accepted = true
+        }
+        Keys.onReturnPressed: (event) => {
+            row.toggled(!row.checked)
+            event.accepted = true
+        }
+        Keys.onEnterPressed: (event) => {
+            row.toggled(!row.checked)
+            event.accepted = true
+        }
 
         Behavior on color { ColorAnimation { duration: 140 } }
 
@@ -55,6 +82,7 @@ RowLayout {
             x: row.checked ? 23 : 3
             radius: 9
             color: "#ffffff"
+            Accessible.ignored: true
 
             Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
         }
@@ -62,7 +90,10 @@ RowLayout {
         MouseArea {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
-            onClicked: row.toggled(!row.checked)
+            onClicked: {
+                switchControl.forceActiveFocus(Qt.MouseFocusReason)
+                row.toggled(!row.checked)
+            }
         }
     }
 }

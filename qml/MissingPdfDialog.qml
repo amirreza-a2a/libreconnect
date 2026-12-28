@@ -22,6 +22,13 @@ Rectangle {
     }
 
     color: "#cc05080f"
+    Accessible.role: Accessible.Dialog
+    Accessible.name: root.whiteboardEngine.promptTargetIsPowerPoint
+                     ? qsTr("Instructor PowerPoint is missing from this ZIP")
+                     : qsTr("Instructor PDF is missing from this ZIP")
+    function focusPrimaryControl() { serverInput.forceActiveFocus(Qt.TabFocusReason) }
+    Component.onCompleted: if (visible) Qt.callLater(root.focusPrimaryControl)
+    onVisibleChanged: if (visible) Qt.callLater(root.focusPrimaryControl)
 
     // Absorb clicks behind the modal card
     MouseArea {
@@ -101,6 +108,9 @@ Rectangle {
                     TextInput {
                         id: serverInput
                         anchors.fill: parent
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("University server URL")
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
                         verticalAlignment: TextInput.AlignVCenter

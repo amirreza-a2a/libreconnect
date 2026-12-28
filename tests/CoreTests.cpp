@@ -21,6 +21,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "AccessibilityAnnouncer.h"
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
@@ -61,6 +62,7 @@ private slots:
     void testSingleInstanceGuard();
     void testFfmpegLocator();
     void testTinyAsrManagerAndCAbi();
+    void testAccessibilityAnnouncer();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1406,6 +1408,114 @@ void CoreTests::testTinyAsrManagerAndCAbi()
     mgr.uninstall();
     QVERIFY(!mgr.installed());
     QVERIFY(!QFileInfo::exists(installDir));
+}
+
+
+void CoreTests::testAccessibilityAnnouncer()
+{
+    AccessibilityAnnouncer announcer;
+    QCOMPARE(announcer.lastAnnouncement(), QString());
+    QCOMPARE(announcer.announcementCount(), 0);
+    QCOMPARE(announcer.minIntervalMs(), 250);
+    QCOMPARE(announcer.liveRegionTarget(), nullptr);
+
+    QSignalSpy announcedSpy(&announcer, &AccessibilityAnnouncer::announced);
+    QSignalSpy changedSpy(&announcer, &AccessibilityAnnouncer::announcedChanged);
+    QSignalSpy intervalSpy(&announcer, &AccessibilityAnnouncer::minIntervalMsChanged);
+    QSignalSpy targetSpy(&announcer, &AccessibilityAnnouncer::liveRegionTargetChanged);
+
+    // Clamping minIntervalMs
+    announcer.setMinIntervalMs(-50);
+    QCOMPARE(announcer.minIntervalMs(), 0);
+    QCOMPARE(intervalSpy.count(), 1);
+    announcer.setMinIntervalMs(99999);
+    QCOMPARE(announcer.minIntervalMs(), 10000);
+    QCOMPARE(intervalSpy.count(), 2);
+    announcer.setMinIntervalMs(250);
+    QCOMPARE(announcer.minIntervalMs(), 250);
+
+    // Live region target binding
+    QObject dummyTarget;
+    announcer.setLiveRegionTarget(&dummyTarget);
+    QCOMPARE(announcer.liveRegionTarget(), &dummyTarget);
+    QCOMPARE(targetSpy.count(), 1);
+
+    // Empty / whitespace-only messages are ignored
+    announcer.announcePolite(QStringLiteral("   \n\t  "));
+    QCOMPARE(announcedSpy.count(), 0);
+    QCOMPARE(announcer.announcementCount(), 0);
+
+    // Polite announcement normalizes whitespace
+    announcer.announcePolite(QStringLiteral("  Playback   paused  "));
+    QCOMPARE(announcedSpy.count(), 1);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(announcer.lastAnnouncement(), QStringLiteral("Playback paused"));
+    QCOMPARE(announcer.announcementCount(), 1);
+    QCOMPARE(announcedSpy.at(0).at(0).toString(), QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.at(0).at(1).toBool(), false);
+
+    // Duplicate polite announcement within minIntervalMs is suppressed
+    announcer.announcePolite(QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.count(), 1);
+    QCOMPARE(announcer.announcementCount(), 1);
+
+    // Assertive announcement bypasses duplicate suppression
+    announcer.announceAssertive(QStringLiteral("Playback paused"));
+    QCOMPARE(announcedSpy.count(), 2);
+    QCOMPARE(announcer.announcementCount(), 2);
+    QCOMPARE(announcedSpy.at(1).at(1).toBool(), true);
+
+    // Different polite announcement is delivered immediately
+    announcer.announcePolite(QStringLiteral("Volume 80 percent"));
+    QCOMPARE(announcedSpy.count(), 3);
+    QCOMPARE(announcer.lastAnnouncement(), QStringLiteral("Volume 80 percent"));
+
+    // Zero interval allows immediate repeat
+    announcer.setMinIntervalMs(0);
+    announcer.announcePolite(QStringLiteral("Volume 80 percent"));
+    QCOMPARE(announcedSpy.count(), 4);
+
+    // Spoken duration formatting
+    QCOMPARE(announcer.formatDurationSpoken(-10.0), QStringLiteral("0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(0.0), QStringLiteral("0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(45.2), QStringLiteral("45 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(60.0), QStringLiteral("1 minutes, 0 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(125.0), QStringLiteral("2 minutes, 5 seconds"));
+    QCOMPARE(announcer.formatDurationSpoken(3665.0), QStringLiteral("1 hours, 1 minutes, 5 seconds"));
+
+    // Spoken position formatting
+    QCOMPARE(announcer.formatTimePositionSpoken(75.0, 0.0),
+             QStringLiteral("1 minutes, 15 seconds"));
+    QCOMPARE(announcer.formatTimePositionSpoken(75.0, 300.0),
+             QStringLiteral("1 minutes, 15 seconds of 5 minutes, 0 seconds"));
+
+    // Focus introspection helpers
+    QVERIFY(!announcer.itemConsumesTextInput(nullptr));
+    QVERIFY(!announcer.itemConsumesSpaceKey(nullptr));
+    QVERIFY(!announcer.itemConsumesArrowKeys(nullptr));
+
+    QObject plainObj;
+    QVERIFY(!announcer.itemConsumesTextInput(&plainObj));
+    QVERIFY(!announcer.itemConsumesSpaceKey(&plainObj));
+    QVERIFY(!announcer.itemConsumesArrowKeys(&plainObj));
+
+    QObject spaceObj;
+    spaceObj.setProperty("consumesSpaceKey", true);
+    QVERIFY(!announcer.itemConsumesTextInput(&spaceObj));
+    QVERIFY(announcer.itemConsumesSpaceKey(&spaceObj));
+    QVERIFY(!announcer.itemConsumesArrowKeys(&spaceObj));
+
+    QObject arrowObj;
+    arrowObj.setProperty("consumesArrowKeys", true);
+    QVERIFY(!announcer.itemConsumesTextInput(&arrowObj));
+    QVERIFY(!announcer.itemConsumesSpaceKey(&arrowObj));
+    QVERIFY(announcer.itemConsumesArrowKeys(&arrowObj));
+
+    QObject textObj;
+    textObj.setProperty("consumesTextInput", true);
+    QVERIFY(announcer.itemConsumesTextInput(&textObj));
+    QVERIFY(announcer.itemConsumesSpaceKey(&textObj));
+    QVERIFY(announcer.itemConsumesArrowKeys(&textObj));
 }
 
 QTEST_MAIN(CoreTests)

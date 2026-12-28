@@ -48,9 +48,16 @@ ApplicationWindow {
     readonly property bool anyLibrarySearchFocused: libraryPanel.searchFocused
                                                     || (overlayLibraryLoader.item ? overlayLibraryLoader.item.searchFocused : false)
 
+    property int lastLandmarkIndex: 0
+
+    readonly property bool focusedControlConsumesText: a11y.itemConsumesTextInput(root.activeFocusItem)
+    readonly property bool focusedControlConsumesSpace: a11y.itemConsumesSpaceKey(root.activeFocusItem)
+    readonly property bool focusedControlConsumesArrows: a11y.itemConsumesArrowKeys(root.activeFocusItem)
+
     readonly property bool playerShortcutsEnabled: root.currentTab === 0
                                                    && !root.modalOpen
                                                    && !root.anyLibrarySearchFocused
+                                                   && !root.focusedControlConsumesText
 
     function openArchiveSafely(pathOrUrl) {
         const target = String(pathOrUrl || "").trim()
@@ -77,6 +84,41 @@ ApplicationWindow {
         root.toastMessage = msg
         root.toastIsError = Boolean(isError)
         toastHideTimer.restart()
+        if (msg && String(msg).trim() !== "") {
+            a11y.announce(msg, Boolean(isError))
+        }
+    }
+
+    function cycleLandmark(direction) {
+        const targets = []
+        if (!root.fullscreenMode) {
+            targets.push({ name: qsTr("Main navigation toolbar"), focusFn: () => appHeader.focusPrimaryControl() })
+        }
+        if (root.currentTab === 0) {
+            if (libraryPanel.visible) {
+                targets.push({ name: qsTr("Course library"), focusFn: () => libraryPanel.focusPrimaryControl() })
+            }
+            targets.push({ name: qsTr("Class player controls"), focusFn: () => playerView.focusPrimaryControl() })
+            if (chatPanel.visible) {
+                targets.push({ name: qsTr("Class chat and transcript"), focusFn: () => chatPanel.focusPrimaryControl() })
+            }
+        }
+        if (targets.length === 0) {
+            return
+        }
+        const step = direction < 0 ? -1 : 1
+        root.lastLandmarkIndex = (root.lastLandmarkIndex + step + targets.length) % targets.length
+        const chosen = targets[root.lastLandmarkIndex]
+        chosen.focusFn()
+        a11y.announcePolite(chosen.name)
+    }
+
+    function announceCurrentStatus() {
+        if (root.currentTab === 0) {
+            playerView.announceStatus()
+        } else {
+            a11y.announcePolite(qsTr("Live Class and Portal tab"))
+        }
     }
 
     function bringToFront() {
@@ -128,6 +170,7 @@ ApplicationWindow {
             settingsStore.chatPanelVisible = false
         }
         settingsStore.libraryPanelVisible = next
+        a11y.announcePolite(next ? qsTr("Course library opened") : qsTr("Course library closed"))
     }
 
     function toggleChatPanel() {
@@ -136,6 +179,7 @@ ApplicationWindow {
             settingsStore.libraryPanelVisible = false
         }
         settingsStore.chatPanelVisible = next
+        a11y.announcePolite(next ? qsTr("Chat and transcript panel opened") : qsTr("Chat and transcript panel closed"))
     }
 
     function setFullscreen(enabled) {
@@ -197,6 +241,7 @@ ApplicationWindow {
         if (root.currentTab !== 0 && root.fullscreenMode) {
             root.setFullscreen(false)
         }
+        a11y.announcePolite(root.currentTab === 0 ? qsTr("Offline Player tab") : qsTr("Live Class and Portal tab"))
     }
 
     onVisibilityChanged: {
@@ -226,6 +271,21 @@ ApplicationWindow {
     LayoutMirroring.childrenInherit: true
 
     // Distinct IDs (never matching child property names like appSettings / webSession / libraryModel)
+    AccessibilityAnnouncer {
+        id: a11y
+        liveRegionTarget: a11yLiveRegion
+    }
+
+    // Off-screen polite/assertive live region for Qt 6.4-6.7 AT-SPI2 / Orca compatibility
+    Item {
+        id: a11yLiveRegion
+        width: 1
+        height: 1
+        opacity: 0
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: a11y.lastAnnouncement
+    }
+
     DeepFilterManager {
         id: deepFilterStore
     }
@@ -237,6 +297,21 @@ ApplicationWindow {
 
     TranscriptEngine {
         id: transcriptStore
+        property bool _wasTranscribing: false
+        onStateChanged: {
+            if (transcribing && !_wasTranscribing) {
+                a11y.announcePolite(qsTr("Speech transcription started"))
+            }
+            _wasTranscribing = transcribing
+        }
+        onTranscriptionCompleted: {
+            a11y.announcePolite(qsTr("Speech transcription completed"))
+        }
+        onTranscriptionFailed: (message) => {
+            if (message !== "") {
+                a11y.announceAssertive(qsTr("Transcription error: %1").arg(message))
+            }
+        }
     }
 
     TimelineEngine {
@@ -244,6 +319,12 @@ ApplicationWindow {
         onTimelineReady: {
             playerView.loadTimeline()
             transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
+            a11y.announcePolite(qsTr("Class loaded: %1").arg(engine.archiveName))
+        }
+        onErrorMessageChanged: {
+            if (errorMessage !== "") {
+                a11y.announceAssertive(errorMessage)
+            }
         }
     }
 
@@ -348,6 +429,8 @@ ApplicationWindow {
     // Pro Player Keyboard Shortcuts (guarded against modals & text search input)
     AppShortcuts {
         playerShortcutsEnabled: root.playerShortcutsEnabled
+        spaceShortcutEnabled: !root.focusedControlConsumesSpace
+        arrowShortcutsEnabled: !root.focusedControlConsumesArrows
         fullscreenMode: root.fullscreenMode
         modalOpen: root.modalOpen
         overlayDrawerOpen: root.overlayDrawerOpen
@@ -366,9 +449,13 @@ ApplicationWindow {
         onToggleLibraryRequested: root.toggleLibraryPanel()
         onOpenExportRequested: root.openExportDialog()
         onEscapeRequested: root.handleEscape()
+        onCycleLandmarkRequested: (dir) => root.cycleLandmark(dir)
+        onSwitchTabRequested: (tabIndex) => { root.currentTab = tabIndex }
+        onAnnounceStatusRequested: root.announceCurrentStatus()
     }
 
     header: AppHeader {
+        id: appHeader
         visible: !root.fullscreenMode
         enabled: !root.showLanguagePicker
         opacity: root.showLanguagePicker ? 0.25 : 1.0
@@ -436,6 +523,7 @@ ApplicationWindow {
                     deepFilterManager: deepFilterStore
                     transcriptModel: transcriptStore.model
                     libraryModel: libraryStore
+                    announcer: a11y
                     fullscreenMode: root.fullscreenMode
                     onOpenZipRequested: zipDialog.open()
                     onToggleFullscreenRequested: root.toggleFullscreen()
@@ -695,6 +783,7 @@ ApplicationWindow {
 
     Rectangle {
         visible: root.toastMessage !== ""
+        Accessible.ignored: true
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 24

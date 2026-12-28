@@ -12,7 +12,51 @@ Item {
     property var deepFilterManager: null
     property var transcriptModel: null
     required property LibraryModel libraryModel
+    property var announcer: null
     property bool fullscreenMode: false
+    property string lastAnnouncedSlideKey: ""
+
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Class player")
+
+    function focusPrimaryControl() {
+        if (root.mediaReady) {
+            playPauseBtn.forceActiveFocus(Qt.TabFocusReason)
+        } else {
+            seekSlider.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
+
+    function announceStatus() {
+        if (!root.announcer) {
+            return
+        }
+        if (!root.mediaReady) {
+            root.announcer.announcePolite(qsTr("No class loaded. Press Open ZIP to select a recording."))
+            return
+        }
+        const stateStr = mpv.playing ? qsTr("Playing") : qsTr("Paused")
+        const timeStr = root.announcer.formatTimePositionSpoken(mpv.position, root.effectiveDuration)
+        const speedStr = qsTr("Speed %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0"))
+        const volStr = mpv.muted ? qsTr("Muted") : qsTr("Volume %1 percent").arg(Math.round(mpv.volume))
+        const wb = root.timelineEngine.whiteboardEngine
+        let slideStr = ""
+        if (wb.hasContent) {
+            if (wb.currentContentIsPdf) {
+                const label = wb.currentContentIsPowerPoint
+                              ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                              : qsTr("Page %1").arg(wb.currentPdfPage)
+                slideStr = wb.currentSlideTitle !== "" ? (label + ", " + wb.currentSlideTitle) : label
+            } else {
+                slideStr = qsTr("Whiteboard page %1").arg(wb.currentWbPage)
+            }
+        }
+        const parts = [stateStr, timeStr, speedStr, volStr]
+        if (slideStr !== "") {
+            parts.push(slideStr)
+        }
+        root.announcer.announcePolite(parts.join(". "))
+    }
 
     property var currentBookmarks: []
     property bool preScrubPlaying: false
@@ -45,6 +89,9 @@ Item {
 
     function showOsd(icon, message) {
         osdPill.show(icon, message)
+        if (root.announcer && message && String(message).trim() !== "") {
+            root.announcer.announcePolite(message)
+        }
     }
 
     function saveCurrentProgress() {
@@ -250,6 +297,38 @@ Item {
             if (root.fullscreenMode && mpv.playing && !root.hudHovered && !seekSlider.pressed) {
                 root.hudVisible = false
             }
+        }
+    }
+
+    Connections {
+        target: root.timelineEngine.whiteboardEngine
+        function onCurrentPdfPageChanged() {
+            const wb = root.timelineEngine.whiteboardEngine
+            if (!root.mediaReady || !wb.currentContentIsPdf || !root.announcer) {
+                return
+            }
+            const key = "pdf:" + wb.currentCtId + ":" + wb.currentPdfPage
+            if (key === root.lastAnnouncedSlideKey) {
+                return
+            }
+            root.lastAnnouncedSlideKey = key
+            const pageLabel = wb.currentContentIsPowerPoint
+                              ? qsTr("Slide %1").arg(wb.currentPdfPage)
+                              : qsTr("PDF page %1").arg(wb.currentPdfPage)
+            const msg = wb.currentSlideTitle !== "" ? (pageLabel + ": " + wb.currentSlideTitle) : pageLabel
+            root.announcer.announcePolite(msg)
+        }
+        function onCurrentWbPageChanged() {
+            const wb = root.timelineEngine.whiteboardEngine
+            if (!root.mediaReady || wb.currentContentIsPdf || !wb.hasContent || !root.announcer) {
+                return
+            }
+            const key = "wb:" + wb.currentCtId + ":" + wb.currentWbPage
+            if (key === root.lastAnnouncedSlideKey) {
+                return
+            }
+            root.lastAnnouncedSlideKey = key
+            root.announcer.announcePolite(qsTr("Whiteboard page %1").arg(wb.currentWbPage))
         }
     }
 
@@ -564,13 +643,38 @@ Item {
                                     id: bmChip
                                     required property var modelData
                                     required property int index
+                                    readonly property bool consumesSpaceKey: true
                                     anchors.verticalCenter: parent.verticalCenter
+                                    activeFocusOnTab: true
                                     radius: 6
                                     height: 28
                                     width: bmRow.implicitWidth + 14
                                     color: bmArea.containsMouse ? "#451a03" : "#291808"
-                                    border.width: 1
-                                    border.color: "#d97706"
+                                    border.width: bmChip.activeFocus ? 2 : 1
+                                    border.color: bmChip.activeFocus ? "#93c5fd" : "#d97706"
+
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: qsTr("Bookmark: %1 at %2").arg(bmChip.modelData.label).arg(root.formatTime(bmChip.modelData.timeSec))
+                                    Accessible.description: qsTr("Press Enter to jump, Delete to remove")
+                                    Accessible.focusable: true
+                                    Accessible.focused: bmChip.activeFocus
+
+                                    Keys.onReturnPressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onEnterPressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onSpacePressed: (event) => {
+                                        root.seekToSeconds(bmChip.modelData.timeSec)
+                                        event.accepted = true
+                                    }
+                                    Keys.onDeletePressed: (event) => {
+                                        root.removeBookmarkAt(bmChip.index)
+                                        event.accepted = true
+                                    }
 
                                     Row {
                                         id: bmRow
@@ -583,14 +687,32 @@ Item {
                                             color: "#fcd34d"
                                             font.pixelSize: 11
                                             font.bold: true
+                                            Accessible.ignored: true
                                         }
 
                                         Text {
+                                            id: bmDelBtn
+                                            readonly property bool consumesSpaceKey: true
                                             anchors.verticalCenter: parent.verticalCenter
+                                            activeFocusOnTab: true
                                             text: "✕"
-                                            color: bmDelArea.containsMouse ? "#f87171" : "#b45309"
+                                            color: (bmDelArea.containsMouse || bmDelBtn.activeFocus) ? "#f87171" : "#b45309"
                                             font.pixelSize: 11
                                             font.bold: true
+
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: qsTr("Remove bookmark %1").arg(bmChip.modelData.label)
+                                            Accessible.focusable: true
+                                            Accessible.focused: bmDelBtn.activeFocus
+
+                                            Keys.onReturnPressed: (event) => {
+                                                root.removeBookmarkAt(bmChip.index)
+                                                event.accepted = true
+                                            }
+                                            Keys.onSpacePressed: (event) => {
+                                                root.removeBookmarkAt(bmChip.index)
+                                                event.accepted = true
+                                            }
 
                                             MouseArea {
                                                 id: bmDelArea
@@ -766,6 +888,7 @@ Item {
                     LayoutMirroring.enabled: false
                     LayoutMirroring.childrenInherit: false
                     visible: root.timelineEngine.loaded
+                    Accessible.ignored: true
 
                     Rectangle {
                         anchors.fill: parent
@@ -825,6 +948,7 @@ Item {
                         from: 0
                         to: root.effectiveDuration
                         enabled: root.mediaReady
+                        keyboardStepSeconds: root.appSettings.seekStepSeconds
                         sectionMarkers: root.timelineEngine.whiteboardEngine.contentSections
                         bookmarkMarkers: root.currentBookmarks
 
@@ -857,12 +981,32 @@ Item {
 
                     // Clickable duration / remaining time label (inspired by KDE Haruna Footer.qml)
                     Label {
+                        id: durationToggleLbl
+                        readonly property bool consumesSpaceKey: true
+                        activeFocusOnTab: true
                         text: root.showRemainingTime
                               ? ("-" + root.formatTime(Math.max(0, seekSlider.to - root.positionSec)))
                               : root.formatTime(seekSlider.to)
-                        color: "#94a3b8"
+                        color: durationToggleLbl.activeFocus ? "#93c5fd" : "#94a3b8"
                         font.family: "monospace"
                         font.pixelSize: 12
+
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.showRemainingTime
+                                         ? qsTr("Remaining time: %1").arg(root.formatTime(Math.max(0, seekSlider.to - root.positionSec)))
+                                         : qsTr("Total duration: %1").arg(root.formatTime(seekSlider.to))
+                        Accessible.description: qsTr("Toggle between remaining time and total duration")
+                        Accessible.focusable: true
+                        Accessible.focused: durationToggleLbl.activeFocus
+
+                        Keys.onSpacePressed: (event) => {
+                            root.showRemainingTime = !root.showRemainingTime
+                            event.accepted = true
+                        }
+                        Keys.onReturnPressed: (event) => {
+                            root.showRemainingTime = !root.showRemainingTime
+                            event.accepted = true
+                        }
 
                         MouseArea {
                             anchors.fill: parent
@@ -881,6 +1025,7 @@ Item {
                         compact: true
                         visible: root.width >= 480
                         text: "⏮"
+                        Accessible.name: qsTr("Previous session in library")
                         enabled: root.libraryModel.hasPreviousSession
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Previous session in library")
@@ -888,11 +1033,14 @@ Item {
                     }
 
                     AppButton {
+                        id: playPauseBtn
                         primary: true
                         compact: true
                         text: root.ultraCompactControls
                               ? (mpv.playing ? "⏸" : "▶")
                               : (mpv.playing ? qsTr("⏸ Pause") : qsTr("▶ Play"))
+                        Accessible.name: mpv.playing ? qsTr("Pause") : qsTr("Play")
+                        Accessible.description: mpv.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                         ToolTip.visible: hovered && root.ultraCompactControls
                         ToolTip.text: mpv.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
                         enabled: root.mediaReady
@@ -903,6 +1051,7 @@ Item {
                         compact: true
                         visible: root.width >= 480
                         text: "⏭"
+                        Accessible.name: qsTr("Next session in library")
                         enabled: root.libraryModel.hasNextSession
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Next session in library")
@@ -912,6 +1061,7 @@ Item {
                     AppButton {
                         compact: true
                         text: "\u2066-" + root.appSettings.seekStepSeconds + "s\u2069"
+                        Accessible.name: qsTr("Back %1 seconds").arg(root.appSettings.seekStepSeconds)
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Back %1s").arg(root.appSettings.seekStepSeconds)
@@ -921,6 +1071,7 @@ Item {
                     AppButton {
                         compact: true
                         text: "\u2066+" + root.appSettings.seekStepSeconds + "s\u2069"
+                        Accessible.name: qsTr("Forward %1 seconds").arg(root.appSettings.seekStepSeconds)
                         enabled: root.mediaReady
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Forward %1s").arg(root.appSettings.seekStepSeconds)
@@ -936,6 +1087,12 @@ Item {
                         AppButton {
                             compact: true
                             text: (mpv.muted || mpv.volume <= 0) ? "🔇" : (mpv.volume < 55 ? "🔉" : "🔊")
+                            Accessible.name: mpv.muted ? qsTr("Unmute") : qsTr("Mute")
+                            Accessible.description: mpv.muted
+                                                    ? qsTr("Unmute (M)")
+                                                    : qsTr("Volume: %1 percent").arg(Math.round(mpv.volume))
+                            Accessible.checkable: true
+                            Accessible.checked: mpv.muted
                             ToolTip.visible: hovered
                             ToolTip.text: mpv.muted
                                           ? qsTr("Unmute (M)")
@@ -995,6 +1152,9 @@ Item {
                               : (mpv.voiceEnhanceMode === 0
                                  ? qsTr("🎙 Voice Boost")
                                  : (mpv.voiceEnhanceMode === 1 ? qsTr("🎙 Clear") : qsTr("🎙 Studio")))
+                        Accessible.name: qsTr("Voice enhancement: %1").arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
+                        Accessible.description: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
+                                                    .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
                                           .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
@@ -1006,6 +1166,8 @@ Item {
                         compact: true
                         enabled: root.mediaReady
                         text: root.compactControls ? "★" : qsTr("★ Bookmark")
+                        Accessible.name: qsTr("Add bookmark")
+                        Accessible.description: qsTr("Add bookmark at current time (B)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Add bookmark at current time (B)")
                         onClicked: root.addQuickBookmark()
@@ -1017,6 +1179,8 @@ Item {
                         visible: root.width >= 420
                         enabled: root.mediaReady
                         text: root.compactControls ? "🎬" : qsTr("🎬 Export")
+                        Accessible.name: qsTr("Export video or audio")
+                        Accessible.description: qsTr("Export shareable MP4 video or audio (Ctrl+E)")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Export shareable MP4 video or audio (Ctrl+E)")
                         onClicked: root.exportRequested()
@@ -1030,6 +1194,7 @@ Item {
                         visible: !root.ultraCompactControls
                         enabled: root.mediaReady && mpv.speed > 0.51
                         text: "−"
+                        Accessible.name: qsTr("Decrease playback speed")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Decrease speed ([)")
                         onClicked: root.stepSpeed(-0.25)
@@ -1041,6 +1206,7 @@ Item {
                         active: Math.abs(mpv.speed - 1.0) > 0.05
                         enabled: root.mediaReady
                         text: "\u2066" + mpv.speed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
+                        Accessible.name: qsTr("Playback speed %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0"))
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Change playback speed")
                         onClicked: root.cycleSpeed()
@@ -1053,6 +1219,9 @@ Item {
                             required property double modelData
                             compact: true
                             text: modelData + "x"
+                            Accessible.name: qsTr("Playback speed %1x").arg(modelData)
+                            Accessible.checkable: true
+                            Accessible.checked: Math.abs(mpv.speed - modelData) < 0.05
                             active: Math.abs(mpv.speed - modelData) < 0.05
                             enabled: root.mediaReady
                             onClicked: root.setSpeed(modelData)
@@ -1064,6 +1233,7 @@ Item {
                         visible: !root.ultraCompactControls
                         enabled: root.mediaReady && mpv.speed < 2.99
                         text: "+"
+                        Accessible.name: qsTr("Increase playback speed")
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Increase speed (])")
                         onClicked: root.stepSpeed(0.25)
@@ -1074,6 +1244,9 @@ Item {
                         compact: true
                         active: root.fullscreenMode
                         text: root.fullscreenMode ? "⤡" : "⛶"
+                        Accessible.name: root.fullscreenMode ? qsTr("Exit fullscreen") : qsTr("Enter fullscreen")
+                        Accessible.checkable: true
+                        Accessible.checked: root.fullscreenMode
                         ToolTip.visible: hovered
                         ToolTip.text: root.fullscreenMode ? qsTr("Exit fullscreen (F / Esc)") : qsTr("Cinema fullscreen mode (F)")
                         onClicked: root.toggleFullscreenRequested()

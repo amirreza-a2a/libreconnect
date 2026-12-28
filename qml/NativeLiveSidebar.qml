@@ -46,6 +46,8 @@ Rectangle {
                 compact: true
                 primary: root.sidebarTab === 0
                 text: qsTr("Chat (%1)").arg(root.liveClient.liveChatMessages.length)
+                Accessible.role: Accessible.PageTab
+                Accessible.checked: root.sidebarTab === 0
                 onClicked: root.sidebarTab = 0
             }
 
@@ -54,6 +56,8 @@ Rectangle {
                 compact: true
                 primary: root.sidebarTab === 1
                 text: qsTr("Attendees (%1)").arg(root.liveClient.attendees.length)
+                Accessible.role: Accessible.PageTab
+                Accessible.checked: root.sidebarTab === 1
                 onClicked: root.sidebarTab = 1
             }
         }
@@ -145,6 +149,9 @@ Rectangle {
 
                     TextInput {
                         id: chatInput
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Live chat message")
                         anchors {
                             fill: parent
                             leftMargin: 10

@@ -5,7 +5,7 @@ import QtQuick.Controls.Basic
 // - Strictly LTR regardless of RTL Persian app layout
 // - Floating hover timestamp + section/bookmark title preview clamped to bounds
 // - Visual section ticks (blue) & bookmark markers (amber)
-// - Mouse wheel fine seeking & scrubStarted/scrubFinished signals
+// - Mouse wheel fine seeking, keyboard seeking & scrubStarted/scrubFinished signals
 Slider {
     id: control
 
@@ -13,6 +13,8 @@ Slider {
     property var bookmarkMarkers: []
     property bool hoveredTrack: false
     property real hoverRatio: 0.0
+    property int keyboardStepSeconds: 5
+    readonly property bool consumesArrowKeys: true
 
     signal scrubStarted()
     signal scrubFinished(double targetValue)
@@ -24,6 +26,57 @@ Slider {
 
     implicitHeight: 26
     hoverEnabled: true
+    activeFocusOnTab: true
+
+    Accessible.role: Accessible.Slider
+    Accessible.name: qsTr("Playback timeline")
+    Accessible.description: {
+        const cur = control.formatPreviewTime(control.value)
+        const total = control.formatPreviewTime(control.to)
+        const title = control.previewTitleForTime(Math.floor(control.value))
+        return title !== ""
+               ? qsTr("%1 of %2, %3").arg(cur).arg(total).arg(title)
+               : qsTr("%1 of %2").arg(cur).arg(total)
+    }
+
+    Keys.onLeftPressed: (event) => {
+        if (!control.enabled) return
+        const step = (event.modifiers & Qt.ShiftModifier) ? 30 : control.keyboardStepSeconds
+        const target = Math.max(control.from, control.value - step)
+        control.value = target
+        control.scrubFinished(target)
+        event.accepted = true
+    }
+    Keys.onRightPressed: (event) => {
+        if (!control.enabled) return
+        const step = (event.modifiers & Qt.ShiftModifier) ? 30 : control.keyboardStepSeconds
+        const target = Math.min(control.to, control.value + step)
+        control.value = target
+        control.scrubFinished(target)
+        event.accepted = true
+    }
+    Keys.onPressed: (event) => {
+        if (!control.enabled) return
+        if (event.key === Qt.Key_PageUp) {
+            const target = Math.min(control.to, control.value + 60)
+            control.value = target
+            control.scrubFinished(target)
+            event.accepted = true
+        } else if (event.key === Qt.Key_PageDown) {
+            const target = Math.max(control.from, control.value - 60)
+            control.value = target
+            control.scrubFinished(target)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Home) {
+            control.value = control.from
+            control.scrubFinished(control.from)
+            event.accepted = true
+        } else if (event.key === Qt.Key_End) {
+            control.value = control.to
+            control.scrubFinished(control.to)
+            event.accepted = true
+        }
+    }
 
     function formatPreviewTime(sec) {
         const total = Math.max(0, Math.floor(sec))
@@ -113,6 +166,7 @@ Slider {
     Rectangle {
         id: hoverPill
         visible: control.enabled && (control.hoveredTrack || control.pressed)
+        Accessible.ignored: true
         z: 40
         readonly property real activeRatio: control.pressed ? control.visualPosition : control.hoverRatio
         readonly property double previewSec: control.from + activeRatio * Math.max(0, control.to - control.from)
@@ -164,9 +218,11 @@ Slider {
         x: control.leftPadding
         y: control.topPadding + control.availableHeight / 2 - height / 2
         width: control.availableWidth
-        height: (control.hoveredTrack || control.pressed) ? 8 : 6
+        height: (control.hoveredTrack || control.pressed || control.activeFocus) ? 8 : 6
         radius: height / 2
         color: "#222a38"
+        border.width: (control.visualFocus || control.activeFocus) ? 1 : 0
+        border.color: "#93c5fd"
 
         Behavior on height {
             NumberAnimation { duration: 100 }
@@ -204,6 +260,7 @@ Slider {
                 color: "#93c5fd"
                 opacity: 0.85
                 visible: control.enabled && modelData.timeSec > 0.5
+                Accessible.ignored: true
             }
         }
 
@@ -223,6 +280,7 @@ Slider {
                 border.width: 1
                 border.color: "#0f172a"
                 visible: control.enabled
+                Accessible.ignored: true
             }
         }
     }
@@ -230,12 +288,12 @@ Slider {
     handle: Rectangle {
         x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
         y: control.topPadding + control.availableHeight / 2 - height / 2
-        width: (control.pressed || control.hoveredTrack) ? 16 : 13
+        width: (control.pressed || control.hoveredTrack || control.activeFocus) ? 16 : 13
         height: width
         radius: width / 2
-        color: control.pressed ? "#93c5fd" : "#f8fafc"
+        color: (control.pressed || control.activeFocus) ? "#93c5fd" : "#f8fafc"
         border.width: 2
-        border.color: "#3b82f6"
+        border.color: (control.visualFocus || control.activeFocus) ? "#ffffff" : "#3b82f6"
         visible: control.enabled
 
         Behavior on width {
