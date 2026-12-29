@@ -131,7 +131,7 @@ Classes:
 
 - `FfmpegProgressParser` (inside `namespace LibreConnect`): Incremental parser for FFmpeg `-progress pipe:1` output plus `computeProgress()` rate/ETA estimation.
 - `VideoExporter` (`QML_ELEMENT`): Worker-thread export orchestrator handling temporary `chat.srt` generation, optional `DeepFilterNet3` CLI pre-pass, screenshare/audio-only FFmpeg runs, offscreen `QImage` whiteboard/PDF frame piping, and atomic `.libreconnect.part` replacement.
-- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter and async screenshare slide scanner using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards), `ScreenshareSlideDetector` with preview thumbnails and per-slide selection (Type A screenshare auto-detect), and FFmpeg frame extraction (bookmarks), with atomic `.libreconnect.part` replacement.
+- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter and async screenshare slide scanner using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards), `ScreenshareSlideDetector` with preview thumbnails and per-slide selection (Type A screenshare auto-detect), `SlidePostProcessor` (enhancement, bidirectional scroll stitching, shifted dedup, non-content filter), FFmpeg frame extraction (bookmarks), atomic `.libreconnect.part` replacement, and optional 1-to-1 slide-aligned companion `*_study.md` Study Pack generation (`TranscriptStudyExport`). Exposes `slidesForStudyAlignment()` so `TranscriptModel` aligns Copy-for-AI prompts and Markdown exports with the exact exported PDF pages or selected scanned slides.
 
 Free-function namespaces:
 
@@ -162,7 +162,7 @@ Following the Phase 2B modularization, `NativeLivePanel`, `LiveClassView`, and `
 All suites run with `QStandardPaths::setTestModeEnabled(true)` and isolated temporary `QSettings` via [`tests/TestHelpers.h`](../tests/TestHelpers.h):
 
 - `CoreTests`: `AudioFilterChain`, bundled `bd.rnnn`, `AppSettings` migrations, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator`.
-- `PlayerTests`: `MpvItem` filter error detection, native FLV probe, nested ZIP handling, `WhiteboardEngine`, `ChatModel`, Unicode/Persian ZIP extraction.
+- `PlayerTests`: `MpvItem` filter error detection, native FLV probe, nested ZIP handling, `WhiteboardEngine`, `ChatModel`, `TranscriptModel`, `TranscriptStudyExport` (slide-aligned Study Pack & AI prompts), and Unicode/Persian ZIP extraction.
 - `LiveTests`: `LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `LiveRoomBootstrap`, `LiveRoomClient`, `LiveFlvMuxer`, `LiveFlvTagReader`, `LiveMediaPublisher`, `LiveSessionRecorder`, PDF download interstitials.
 - `ExportTests`: `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser`, `DeckSlideExtractor`, `ScreenshareSlideDetector`, `SlidePostProcessor`, and `DeckPdfExporter`.
 - `WebTests`: `RecordingQueueModel`, `ServerProfileStore`, `HostCookieStore`, `DownloadPayloadUtils`, `WebSessionManager` portal/cookie/fallback rules.

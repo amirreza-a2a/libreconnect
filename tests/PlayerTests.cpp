@@ -17,6 +17,7 @@
 #include "WhiteboardEngine.h"
 #include "TranscriptEngine.h"
 #include "TranscriptModel.h"
+#include "DeckPdfExporter.h"
 #include "TranscriptStudyExport.h"
 
 class PlayerTests : public QObject
@@ -39,6 +40,7 @@ private slots:
     void testAvSyncDriftPolicy();
     void testMainstreamXmlMillisecondOffsets();
     void testTranscriptModelAndEngineCache();
+    void testSlideAlignedStudyPack();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -934,6 +936,247 @@ void PlayerTests::testTranscriptModelAndEngineCache()
     QVERIFY(!mdClean.contains(QStringLiteral("## چت کلاس")));
 }
 
+
+
+void PlayerTests::testSlideAlignedStudyPack()
+{
+    using namespace LibreConnect;
+
+    StudyExportInput in;
+    in.classTitle = QStringLiteral("Communication Systems - Lecture 8");
+    in.totalDurationSec = 300.0;
+    in.includeTimestamps = true;
+    in.includeChat = true;
+    in.groupBySlides = true;
+    in.companionPdfFileName = QStringLiteral("CommSys_slides.pdf");
+
+    // Slides:
+    // 1) Starts at 30s (so 0..29s goes to Introduction)
+    // 2) Generic auto title "Slide 2" (should not duplicate "Slide 2 — Slide 2")
+    // 3) Bookmark at 90s with custom title
+    // 4) Empty slide at 105..120s (no speech or chat)
+    // 5-6) Two re-paginated stitched pages sharing identical [120, 240] range -> proportional split [120,180] and [180,240]
+    DeckSlide s1;
+    s1.startSec = 30.0;
+    s1.endSec = 60.0;
+    s1.title = QStringLiteral("FM Threshold Effect");
+    s1.sourceKind = DeckSourceKind::NativeSlide;
+    s1.hasCustomTitle = true;
+
+    DeckSlide s2;
+    s2.startSec = 60.0;
+    s2.endSec = 90.0;
+    s2.title = QStringLiteral("Slide 2");
+    s2.sourceKind = DeckSourceKind::ScreenshareAuto;
+    s2.hasCustomTitle = false;
+
+    DeckSlide s3;
+    s3.startSec = 90.0;
+    s3.endSec = 105.0;
+    s3.title = QStringLiteral("Key SNR Derivation");
+    s3.sourceKind = DeckSourceKind::Bookmark;
+    s3.hasCustomTitle = true;
+
+    DeckSlide s4;
+    s4.startSec = 105.0;
+    s4.endSec = 120.0;
+    s4.title = QStringLiteral("Diagram Overview");
+    s4.sourceKind = DeckSourceKind::NativeSlide;
+    s4.hasCustomTitle = true;
+
+    DeckSlide s5;
+    s5.startSec = 120.0;
+    s5.endSec = 240.0;
+    s5.title = QStringLiteral("Worked Example Part 1");
+    s5.sourceKind = DeckSourceKind::ScreenshareAuto;
+    s5.hasCustomTitle = true;
+
+    DeckSlide s6;
+    s6.startSec = 120.0;
+    s6.endSec = 240.0;
+    s6.title = QStringLiteral("Worked Example Part 2");
+    s6.sourceKind = DeckSourceKind::ScreenshareAuto;
+    s6.hasCustomTitle = true;
+
+    in.slides = {s1, s2, s3, s4, s5, s6};
+
+    in.segments = {
+        {5.0, 12.0, QStringLiteral("Welcome everyone, let us begin."), true},
+        {35.0, 48.0, QStringLiteral("Above threshold, FM improves SNR."), true},
+        {65.0, 75.0, QStringLiteral("Here is the discriminator block."), true},
+        {92.0, 100.0, QStringLiteral("Remember this exact threshold equation."), true},
+        {135.0, 150.0, QStringLiteral("First half of the worked example."), true},
+        {200.0, 220.0, QStringLiteral("Second half of the worked example."), true},
+        {260.0, 275.0, QStringLiteral("Final wrap-up remarks."), false}
+    };
+
+    in.chatMessages = {
+        {10.0, QStringLiteral("Ali"), QStringLiteral("Audio is clear!"), QString()},
+        {95.0, QStringLiteral("Sara"), QStringLiteral("Is this on the midterm?"), QString()},
+        {210.0, QStringLiteral("Reza"), QStringLiteral("Thanks for the example."), QString()}
+    };
+
+    // 1) Pure bucketing verification: zero dropped segments and zero dropped chat messages.
+    const AlignedStudySections aligned = alignStudyContentToSlides(in);
+    QCOMPARE(aligned.slides.size(), 6);
+    QCOMPARE(aligned.introSegments.size(), 1);
+    QCOMPARE(aligned.introChat.size(), 1);
+    QCOMPARE(aligned.slides.at(0).segments.size(), 1); // Slide 1 (35..48s)
+    QCOMPARE(aligned.slides.at(1).segments.size(), 1); // Slide 2 (65..75s)
+    QCOMPARE(aligned.slides.at(2).segments.size(), 1); // Slide 3 bookmark (92..100s)
+    QCOMPARE(aligned.slides.at(2).chatMessages.size(), 1);
+    QCOMPARE(aligned.slides.at(3).segments.size(), 0); // Slide 4 empty
+    QCOMPARE(aligned.slides.at(3).chatMessages.size(), 0);
+    QCOMPARE(aligned.slides.at(4).segments.size(), 1); // Split stitched page 1 (135..150s in [120,180])
+    QCOMPARE(aligned.slides.at(5).segments.size(), 2); // Split stitched page 2 (200..220s + 260..275s)
+    QCOMPARE(aligned.slides.at(5).chatMessages.size(), 1);
+
+    int totalSegments = aligned.introSegments.size();
+    int totalChat = aligned.introChat.size();
+    for (const AlignedStudySlide &sl : aligned.slides) {
+        totalSegments += sl.segments.size();
+        totalChat += sl.chatMessages.size();
+    }
+    QCOMPARE(totalSegments, in.segments.size());
+    QCOMPARE(totalChat, in.chatMessages.size());
+
+    // 2) English Markdown formatting & generic title deduplication
+    in.language = QStringLiteral("en");
+    const QString mdEn = formatStudyMarkdown(in);
+    QVERIFY(mdEn.contains(QStringLiteral("## Slide Index")));
+    QVERIFY(mdEn.contains(QStringLiteral("`CommSys_slides.pdf`")));
+    QVERIFY(mdEn.contains(QStringLiteral("## Introduction (Before Slide 1)")));
+    QVERIFY(mdEn.contains(QStringLiteral("## Slide 1 — FM Threshold Effect (00:30 – 01:00)")));
+    QVERIFY(mdEn.contains(QStringLiteral("## Slide 2 (01:00 – 01:30)")));
+    QVERIFY(!mdEn.contains(QStringLiteral("Slide 2 — Slide 2")));
+    QVERIFY(mdEn.contains(QStringLiteral("## Slide 3 — Key SNR Derivation [Bookmark]")));
+    QVERIFY(mdEn.contains(QStringLiteral("### Class Chat on This Slide")));
+    QVERIFY(mdEn.contains(QStringLiteral("No speech or chat recorded for this slide.")));
+
+    // 3) Persian Markdown formatting + all 5 AI presets in FA and EN
+    for (const QString &preset : {QStringLiteral("notes"), QStringLiteral("summary"),
+                                  QStringLiteral("exam"), QStringLiteral("formulas"),
+                                  QStringLiteral("anki")}) {
+        in.language = QStringLiteral("fa");
+        const QString pFa = buildAiStudyPrompt(preset, in);
+        QVERIFY(pFa.contains(QStringLiteral("CommSys_slides.pdf")));
+        QVERIFY(pFa.contains(QStringLiteral("## فهرست اسلایدها")));
+        QVERIFY(pFa.contains(QStringLiteral("## اسلاید 1 — FM Threshold Effect")));
+        QVERIFY(pFa.contains(QStringLiteral("[نشانک]")));
+
+        in.language = QStringLiteral("en");
+        const QString pEn = buildAiStudyPrompt(preset, in);
+        QVERIFY(pEn.contains(QStringLiteral("CommSys_slides.pdf")));
+        QVERIFY(pEn.contains(QStringLiteral("## Slide Index")));
+    }
+
+    // 4) Disabling groupBySlides falls back cleanly to flat transcript + chat layout
+    in.groupBySlides = false;
+    in.language = QStringLiteral("en");
+    const QString mdFlat = formatStudyMarkdown(in);
+    QVERIFY(!mdFlat.contains(QStringLiteral("## Slide Index")));
+    QVERIFY(mdFlat.contains(QStringLiteral("## Transcript")));
+    QVERIFY(mdFlat.contains(QStringLiteral("## Class Chat")));
+
+    // 5) Companion study pack path derivation
+    DeckPdfExporter exporter;
+    QCOMPARE(QFileInfo(exporter.studyPackPathForPdf(QStringLiteral("/tmp/Lecture01_slides.pdf"))).fileName(),
+             QStringLiteral("Lecture01_study.md"));
+    QCOMPARE(QFileInfo(exporter.studyPackPathForPdf(QStringLiteral("/tmp/Lecture01.pdf"))).fileName(),
+             QStringLiteral("Lecture01_study.md"));
+
+    // 6) Strip .zip from class title and avoid redundant untitled bookmark label ("نشانک" / "Bookmark")
+    StudyExportInput polishIn;
+    polishIn.classTitle = QStringLiteral("CommSys_Session01.zip");
+    polishIn.totalDurationSec = 120.0;
+    polishIn.includeTimestamps = true;
+    polishIn.groupBySlides = true;
+    polishIn.language = QStringLiteral("fa");
+    polishIn.segments.append({5.0, 15.0, QStringLiteral("مقدمه"), true});
+    polishIn.segments.append({45.0, 60.0, QStringLiteral("محتوای نشانک"), true});
+    DeckSlide untitledBm;
+    untitledBm.sourceKind = DeckSourceKind::Bookmark;
+    untitledBm.startSec = 40.0;
+    untitledBm.endSec = 120.0;
+    untitledBm.title = QStringLiteral("نشانک");
+    untitledBm.hasCustomTitle = true;
+    polishIn.slides.append(untitledBm);
+
+    const QString mdPolishFa = formatStudyMarkdown(polishIn);
+    QVERIFY(mdPolishFa.startsWith(QStringLiteral("# CommSys_Session01\n")));
+    QVERIFY(!mdPolishFa.contains(QStringLiteral("# CommSys_Session01.zip")));
+    QVERIFY(mdPolishFa.contains(QStringLiteral("## مقدمه (پیش از اسلاید 1)")));
+    QVERIFY(mdPolishFa.contains(QStringLiteral("## اسلاید 1 [نشانک] (00:40 تا 02:00)")));
+    QVERIFY(!mdPolishFa.contains(QStringLiteral("اسلاید 1 — نشانک")));
+
+    // 6b) Deduplicate auto-detected screenshare titles ("Detected Slide N" / "اسلاید شناسایی‌شدهٔ N")
+    // and close inter-slide timestamp gaps so headings always match assigned speech.
+    StudyExportInput detectedIn;
+    detectedIn.classTitle = QStringLiteral("CommSys.zip");
+    detectedIn.totalDurationSec = 600.0;
+    detectedIn.includeTimestamps = true;
+    detectedIn.groupBySlides = true;
+    detectedIn.language = QStringLiteral("fa");
+    detectedIn.segments.append({10.0, 20.0, QStringLiteral("بخش اول"), true});
+    detectedIn.segments.append({250.0, 270.0, QStringLiteral("ادامه توضیح روی اسلاید اول"), true});
+    detectedIn.segments.append({410.0, 430.0, QStringLiteral("اسلاید بعدی"), true});
+
+    DeckSlide det1;
+    det1.sourceKind = DeckSourceKind::ScreenshareAuto;
+    det1.startSec = 0.0;
+    det1.endSec = 120.0; // Gap before det2 at 400s
+    det1.title = QStringLiteral("اسلاید شناسایی‌شدهٔ 21");
+    det1.hasCustomTitle = false;
+
+    DeckSlide det2;
+    det2.sourceKind = DeckSourceKind::ScreenshareAuto;
+    det2.startSec = 400.0;
+    det2.endSec = 500.0; // Gap before totalDurationSec at 600s
+    det2.title = QStringLiteral("Detected Slide 36");
+    det2.hasCustomTitle = false;
+    detectedIn.slides = {det1, det2};
+
+    const QString mdDetFa = formatStudyMarkdown(detectedIn);
+    QVERIFY(mdDetFa.contains(QStringLiteral("## اسلاید 1 (00:00 تا 06:40)")));
+    QVERIFY(mdDetFa.contains(QStringLiteral("## اسلاید 2 (06:40 تا 10:00)")));
+    QVERIFY(!mdDetFa.contains(QStringLiteral("اسلاید شناسایی‌شدهٔ 21")));
+    QVERIFY(!mdDetFa.contains(QStringLiteral("Detected Slide 36")));
+
+    // 7) Automatic extension enforcement (.md, .srt, .txt) and default filename suggestions
+    QTemporaryDir exportDir;
+    QVERIFY(exportDir.isValid());
+    TranscriptModel exportModel;
+    exportModel.setWords({
+        {QStringLiteral("Hello"), 1.0, 1.5, true},
+        {QStringLiteral("world"), 1.6, 2.2, false},
+    });
+
+    const QString bareMd = exportDir.filePath(QStringLiteral("session.1"));
+    QVERIFY(exportModel.exportMarkdown(bareMd, nullptr, true, false, QStringLiteral("en")));
+    QVERIFY(!QFileInfo::exists(bareMd));
+    QVERIFY(QFileInfo::exists(bareMd + QStringLiteral(".md")));
+
+    const QString upperMd = exportDir.filePath(QStringLiteral("notes.MD"));
+    QVERIFY(exportModel.exportMarkdown(upperMd, nullptr, true, false, QStringLiteral("en")));
+    QVERIFY(QFileInfo::exists(upperMd));
+    QVERIFY(!QFileInfo::exists(upperMd + QStringLiteral(".md")));
+
+    const QString bareSrt = exportDir.filePath(QStringLiteral("subs_no_ext"));
+    QVERIFY(exportModel.exportSrt(bareSrt, 10.0));
+    QVERIFY(QFileInfo::exists(bareSrt + QStringLiteral(".srt")));
+
+    const QString bareTxt = exportDir.filePath(QStringLiteral("plain_no_ext"));
+    QVERIFY(exportModel.exportPlainText(bareTxt));
+    QVERIFY(QFileInfo::exists(bareTxt + QStringLiteral(".txt")));
+
+    const QUrl suggestedFolder = exportModel.suggestExportFolderUrl(nullptr);
+    QVERIFY(suggestedFolder.isLocalFile());
+    QVERIFY(!suggestedFolder.toLocalFile().isEmpty());
+
+    const QUrl suggestedMd = exportModel.suggestExportFileUrl(nullptr, QStringLiteral(".md"), QStringLiteral("_study"));
+    QVERIFY(suggestedMd.isLocalFile());
+    QCOMPARE(QFileInfo(suggestedMd.toLocalFile()).fileName(), QStringLiteral("libreconnect_transcript_study.md"));
+}
 
 void PlayerTests::testTranscriptEngineRealNativeAudio()
 {

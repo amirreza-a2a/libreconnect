@@ -2,12 +2,18 @@
 
 #include <QAbstractListModel>
 #include <QString>
+#include <QUrl>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
 #include "SrtSubtitleWriter.h"
 
+class AppSettings;
+class DeckPdfExporter;
 class TimelineEngine;
+Q_MOC_INCLUDE("AppSettings.h")
+Q_MOC_INCLUDE("DeckPdfExporter.h")
+Q_MOC_INCLUDE("TimelineEngine.h")
 
 class TranscriptModel : public QAbstractListModel
 {
@@ -55,27 +61,46 @@ public:
 
     Q_INVOKABLE void updatePosition(double positionSec);
     Q_INVOKABLE QString fullPlainText() const;
+    Q_INVOKABLE QUrl suggestExportFolderUrl(TimelineEngine *timeline) const;
+    Q_INVOKABLE QUrl suggestExportFileUrl(TimelineEngine *timeline,
+                                          const QString &extensionWithDot,
+                                          const QString &nameTag = QString()) const;
     Q_INVOKABLE bool exportSrt(const QString &pathOrUrl, double totalDuration = 0.0) const;
     Q_INVOKABLE bool exportPlainText(const QString &pathOrUrl) const;
+    Q_INVOKABLE int countAlignmentSlides(TimelineEngine *timeline,
+                                         AppSettings *appSettings = nullptr,
+                                         DeckPdfExporter *deckExporter = nullptr) const;
     Q_INVOKABLE QString formatStudyMarkdown(TimelineEngine *timeline,
                                             bool includeTimestamps = true,
                                             bool includeChat = true,
-                                            const QString &language = QStringLiteral("fa")) const;
+                                            const QString &language = QStringLiteral("fa"),
+                                            AppSettings *appSettings = nullptr,
+                                            DeckPdfExporter *deckExporter = nullptr,
+                                            bool groupBySlides = true) const;
     Q_INVOKABLE bool exportMarkdown(const QString &pathOrUrl,
                                     TimelineEngine *timeline,
                                     bool includeTimestamps = true,
                                     bool includeChat = true,
-                                    const QString &language = QStringLiteral("fa")) const;
+                                    const QString &language = QStringLiteral("fa"),
+                                    AppSettings *appSettings = nullptr,
+                                    DeckPdfExporter *deckExporter = nullptr,
+                                    bool groupBySlides = true) const;
     Q_INVOKABLE QString buildAiPrompt(const QString &presetId,
                                       TimelineEngine *timeline,
                                       bool includeTimestamps = true,
                                       bool includeChat = true,
-                                      const QString &language = QStringLiteral("fa")) const;
+                                      const QString &language = QStringLiteral("fa"),
+                                      AppSettings *appSettings = nullptr,
+                                      DeckPdfExporter *deckExporter = nullptr,
+                                      bool groupBySlides = true) const;
     Q_INVOKABLE bool copyAiPrompt(const QString &presetId,
                                   TimelineEngine *timeline,
                                   bool includeTimestamps = true,
                                   bool includeChat = true,
-                                  const QString &language = QStringLiteral("fa")) const;
+                                  const QString &language = QStringLiteral("fa"),
+                                  AppSettings *appSettings = nullptr,
+                                  DeckPdfExporter *deckExporter = nullptr,
+                                  bool groupBySlides = true) const;
     Q_INVOKABLE bool copyToClipboard(const QString &text) const;
 
 signals:
@@ -96,6 +121,7 @@ private:
     void recomputeActiveState();
     static QString formatTimestamp(double sec);
     static QString toLocalFilePath(const QString &pathOrUrl);
+    static QString ensureFileExtension(const QString &localPath, const QString &extensionWithDot);
 
     QVector<LibreConnect::TranscriptWord> m_words;
     QVector<LibreConnect::TranscriptSegment> m_segments;

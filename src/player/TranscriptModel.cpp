@@ -1,8 +1,15 @@
 #include "TranscriptModel.h"
+#include "AppSettings.h"
+#include "DeckPdfExporter.h"
+#include "DeckSlideExtractor.h"
 #include "TimelineEngine.h"
 #include "TranscriptStudyExport.h"
+#include "WhiteboardEngine.h"
 
 #include <QClipboard>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <QGuiApplication>
 #include <QSaveFile>
 #include <QStringConverter>
@@ -406,9 +413,44 @@ QString TranscriptModel::fullPlainText() const
     return out;
 }
 
+QUrl TranscriptModel::suggestExportFolderUrl(TimelineEngine *timeline) const
+{
+    QString dirPath;
+    if (timeline && timeline->loaded()) {
+        const QFileInfo zipInfo(timeline->archivePath());
+        if (zipInfo.exists() && !zipInfo.absolutePath().isEmpty()) {
+            dirPath = zipInfo.absolutePath();
+        }
+    }
+    if (dirPath.isEmpty()) {
+        dirPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        if (dirPath.isEmpty()) {
+            dirPath = QDir::homePath();
+        }
+    }
+    return QUrl::fromLocalFile(QDir::cleanPath(dirPath));
+}
+
+QUrl TranscriptModel::suggestExportFileUrl(TimelineEngine *timeline,
+                                           const QString &extensionWithDot,
+                                           const QString &nameTag) const
+{
+    const QString dirPath = suggestExportFolderUrl(timeline).toLocalFile();
+    QString baseName = QStringLiteral("libreconnect_transcript");
+    if (timeline && timeline->loaded()) {
+        const QFileInfo zipInfo(timeline->archivePath());
+        const QString stem = zipInfo.completeBaseName().trimmed();
+        if (!stem.isEmpty()) {
+            baseName = stem;
+        }
+    }
+    const QString fileName = ensureFileExtension(baseName + nameTag, extensionWithDot);
+    return QUrl::fromLocalFile(QDir::cleanPath(QDir(dirPath).filePath(fileName)));
+}
+
 bool TranscriptModel::exportSrt(const QString &pathOrUrl, double totalDuration) const
 {
-    const QString localPath = toLocalFilePath(pathOrUrl);
+    const QString localPath = ensureFileExtension(toLocalFilePath(pathOrUrl), QStringLiteral(".srt"));
     if (localPath.isEmpty() || m_words.isEmpty()) {
         return false;
     }
@@ -417,7 +459,7 @@ bool TranscriptModel::exportSrt(const QString &pathOrUrl, double totalDuration) 
 
 bool TranscriptModel::exportPlainText(const QString &pathOrUrl) const
 {
-    const QString localPath = toLocalFilePath(pathOrUrl);
+    const QString localPath = ensureFileExtension(toLocalFilePath(pathOrUrl), QStringLiteral(".txt"));
     const QString text = fullPlainText();
     if (localPath.isEmpty() || text.isEmpty()) {
         return false;
@@ -467,6 +509,25 @@ QString TranscriptModel::toLocalFilePath(const QString &pathOrUrl)
     return trimmed;
 }
 
+QString TranscriptModel::ensureFileExtension(const QString &localPath, const QString &extensionWithDot)
+{
+    const QString trimmed = localPath.trimmed();
+    if (trimmed.isEmpty()) {
+        return {};
+    }
+    QString ext = extensionWithDot.trimmed();
+    if (ext.isEmpty()) {
+        return trimmed;
+    }
+    if (!ext.startsWith(QLatin1Char('.'))) {
+        ext.prepend(QLatin1Char('.'));
+    }
+    if (trimmed.endsWith(ext, Qt::CaseInsensitive)) {
+        return trimmed;
+    }
+    return trimmed + ext;
+}
+
 bool TranscriptModel::copyToClipboard(const QString &text) const
 {
     if (text.isEmpty()) {
@@ -480,15 +541,61 @@ bool TranscriptModel::copyToClipboard(const QString &text) const
     return true;
 }
 
-QString TranscriptModel::formatStudyMarkdown(TimelineEngine *timeline,
-                                             bool includeTimestamps,
-                                             bool includeChat,
-                                             const QString &language) const
+namespace {
+
+QVector<LibreConnect::DeckSlide> resolveStudyAlignmentSlides(TimelineEngine *timeline,
+                                                             AppSettings *appSettings,
+                                                             DeckPdfExporter *deckExporter)
+{
+    if (!timeline) {
+        return {};
+    }
+    const QString archivePath = timeline->archivePath();
+    if (deckExporter && !archivePath.isEmpty()) {
+        QVector<LibreConnect::DeckSlide> exportedOrScanned = deckExporter->slidesForStudyAlignment(archivePath);
+        if (!exportedOrScanned.isEmpty()) {
+            return exportedOrScanned;
+        }
+    }
+
+    const bool hasNativeWhiteboard = timeline->whiteboardEngine() && timeline->whiteboardEngine()->hasContent();
+    const QVariantList bookmarks = (appSettings && !archivePath.isEmpty())
+                                       ? appSettings->loadBookmarks(archivePath)
+                                       : QVariantList{};
+    if (!hasNativeWhiteboard && bookmarks.isEmpty()) {
+        return {};
+    }
+
+    LibreConnect::WhiteboardExportSnapshot snap;
+    if (hasNativeWhiteboard) {
+        snap = timeline->whiteboardEngine()->createExportSnapshot();
+    }
+    const auto mode = hasNativeWhiteboard
+                          ? (bookmarks.isEmpty() ? LibreConnect::DeckExportSourceMode::NativeSlides
+                                                 : LibreConnect::DeckExportSourceMode::Combined)
+                          : LibreConnect::DeckExportSourceMode::Bookmarks;
+    return LibreConnect::collectDeckSlides(
+        snap,
+        bookmarks,
+        timeline->totalDuration(),
+        timeline->hasScreenshare(),
+        mode);
+}
+
+LibreConnect::StudyExportInput buildStudyExportInput(const QVector<LibreConnect::TranscriptSegment> &segments,
+                                                     TimelineEngine *timeline,
+                                                     bool includeTimestamps,
+                                                     bool includeChat,
+                                                     const QString &language,
+                                                     AppSettings *appSettings,
+                                                     DeckPdfExporter *deckExporter,
+                                                     bool groupBySlides)
 {
     LibreConnect::StudyExportInput input;
-    input.segments = m_segments;
+    input.segments = segments;
     input.includeTimestamps = includeTimestamps;
     input.includeChat = includeChat;
+    input.groupBySlides = groupBySlides;
     input.language = language;
     if (timeline) {
         input.classTitle = timeline->archiveName();
@@ -496,7 +603,40 @@ QString TranscriptModel::formatStudyMarkdown(TimelineEngine *timeline,
         if (includeChat && timeline->chatModel()) {
             input.chatMessages = timeline->chatModel()->messages();
         }
+        if (groupBySlides) {
+            input.slides = resolveStudyAlignmentSlides(timeline, appSettings, deckExporter);
+            if (!input.slides.isEmpty()
+                && deckExporter
+                && deckExporter->completed()
+                && deckExporter->lastExportedArchivePath() == timeline->archivePath()
+                && !deckExporter->outputFilePath().isEmpty()
+                && QFileInfo::exists(deckExporter->outputFilePath())) {
+                input.companionPdfFileName = QFileInfo(deckExporter->outputFilePath()).fileName();
+            }
+        }
     }
+    return input;
+}
+
+} // namespace
+
+int TranscriptModel::countAlignmentSlides(TimelineEngine *timeline,
+                                          AppSettings *appSettings,
+                                          DeckPdfExporter *deckExporter) const
+{
+    return static_cast<int>(resolveStudyAlignmentSlides(timeline, appSettings, deckExporter).size());
+}
+
+QString TranscriptModel::formatStudyMarkdown(TimelineEngine *timeline,
+                                             bool includeTimestamps,
+                                             bool includeChat,
+                                             const QString &language,
+                                             AppSettings *appSettings,
+                                             DeckPdfExporter *deckExporter,
+                                             bool groupBySlides) const
+{
+    const LibreConnect::StudyExportInput input = buildStudyExportInput(
+        m_segments, timeline, includeTimestamps, includeChat, language, appSettings, deckExporter, groupBySlides);
     return LibreConnect::formatStudyMarkdown(input);
 }
 
@@ -504,13 +644,17 @@ bool TranscriptModel::exportMarkdown(const QString &pathOrUrl,
                                      TimelineEngine *timeline,
                                      bool includeTimestamps,
                                      bool includeChat,
-                                     const QString &language) const
+                                     const QString &language,
+                                     AppSettings *appSettings,
+                                     DeckPdfExporter *deckExporter,
+                                     bool groupBySlides) const
 {
-    const QString localPath = toLocalFilePath(pathOrUrl);
+    const QString localPath = ensureFileExtension(toLocalFilePath(pathOrUrl), QStringLiteral(".md"));
     if (localPath.isEmpty()) {
         return false;
     }
-    const QString content = formatStudyMarkdown(timeline, includeTimestamps, includeChat, language);
+    const QString content = formatStudyMarkdown(
+        timeline, includeTimestamps, includeChat, language, appSettings, deckExporter, groupBySlides);
     if (content.isEmpty()) {
         return false;
     }
@@ -533,20 +677,13 @@ QString TranscriptModel::buildAiPrompt(const QString &presetId,
                                        TimelineEngine *timeline,
                                        bool includeTimestamps,
                                        bool includeChat,
-                                       const QString &language) const
+                                       const QString &language,
+                                       AppSettings *appSettings,
+                                       DeckPdfExporter *deckExporter,
+                                       bool groupBySlides) const
 {
-    LibreConnect::StudyExportInput input;
-    input.segments = m_segments;
-    input.includeTimestamps = includeTimestamps;
-    input.includeChat = includeChat;
-    input.language = language;
-    if (timeline) {
-        input.classTitle = timeline->archiveName();
-        input.totalDurationSec = timeline->totalDuration();
-        if (includeChat && timeline->chatModel()) {
-            input.chatMessages = timeline->chatModel()->messages();
-        }
-    }
+    const LibreConnect::StudyExportInput input = buildStudyExportInput(
+        m_segments, timeline, includeTimestamps, includeChat, language, appSettings, deckExporter, groupBySlides);
     return LibreConnect::buildAiStudyPrompt(presetId, input);
 }
 
@@ -554,8 +691,12 @@ bool TranscriptModel::copyAiPrompt(const QString &presetId,
                                    TimelineEngine *timeline,
                                    bool includeTimestamps,
                                    bool includeChat,
-                                   const QString &language) const
+                                   const QString &language,
+                                   AppSettings *appSettings,
+                                   DeckPdfExporter *deckExporter,
+                                   bool groupBySlides) const
 {
-    const QString prompt = buildAiPrompt(presetId, timeline, includeTimestamps, includeChat, language);
+    const QString prompt = buildAiPrompt(
+        presetId, timeline, includeTimestamps, includeChat, language, appSettings, deckExporter, groupBySlides);
     return copyToClipboard(prompt);
 }

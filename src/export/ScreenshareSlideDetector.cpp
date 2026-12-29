@@ -519,7 +519,11 @@ QVector<DetectedSlideCandidate> detectSlidesFromGrayFrames(const QVector<GrayFra
             finalSlides.push_back(cand);
             anchorFrames.push_back(cand.representativeFrame);
         } else if (cand.edgeDensity > finalSlides.at(dupIndex).edgeDensity * 1.08) {
-            // Professor revisited this slide and wrote noticeably more annotations: upgrade the kept capture!
+            // Professor revisited this slide and wrote noticeably more annotations: upgrade the kept capture
+            // together with its [startSec, endSec] span so startSec <= captureSec <= endSec stays consistent
+            // and chronological PDF/Markdown ordering stays strictly monotonic.
+            finalSlides[dupIndex].slide.startSec = cand.slide.startSec;
+            finalSlides[dupIndex].slide.endSec = cand.slide.endSec;
             finalSlides[dupIndex].slide.captureSec = cand.slide.captureSec;
             finalSlides[dupIndex].dhash = cand.dhash;
             finalSlides[dupIndex].edgeDensity = cand.edgeDensity;

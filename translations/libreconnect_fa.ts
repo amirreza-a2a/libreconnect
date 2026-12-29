@@ -312,210 +312,210 @@
 <context>
     <name>DeckPdfExporter</name>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="205"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="219"/>
         <source>FFmpeg is required to capture screen-share frames.</source>
         <translation>برای استخراج فریم‌های اشتراک صفحه، نصب FFmpeg ضروری است.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="209"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="223"/>
         <source>Screen-share video segment is missing: %1</source>
         <translation>بخش ویدیوی اشتراک صفحه یافت نشد: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="238"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="252"/>
         <source>Failed to start FFmpeg: %1</source>
         <translation>اجرای FFmpeg ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1007"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1064"/>
         <source>Canceling PDF export...</source>
         <translation>در حال لغو خروجی PDF...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="765"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1055"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="820"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1117"/>
         <source>Open a session ZIP file in the player first.</source>
         <translation>ابتدا یک فایل ZIP جلسه را در پخش‌کننده باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1063"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1125"/>
         <source>Output file path is not set.</source>
         <translation>مسیر فایل خروجی مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1075"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1137"/>
         <source>Failed to create output directory: %1</source>
         <translation>ساخت پوشهٔ خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1157"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1219"/>
         <source>No bookmarks are saved for this session. Press B during playback to add bookmarks first.</source>
         <translation>هیچ نشانکی برای این جلسه ثبت نشده است. ابتدا هنگام پخش، کلید B را برای ثبت نشانک بزنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1161"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1223"/>
         <source>No slides or whiteboard pages were found in this session.</source>
         <translation>هیچ اسلاید یا صفحهٔ وایت‌بردی در این جلسه یافت نشد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="189"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="203"/>
         <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
         <translation>برنامهٔ FFmpeg روی سیستم شما یافت نشد. آن را با دستور winget install Gyan.FFmpeg نصب کنید یا فایل ffmpeg.exe را در PATH یا کنار libreconnect.exe قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="191"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="205"/>
         <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
         <translation>برنامهٔ FFmpeg روی سیستم شما یافت نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً sudo apt install ffmpeg یا sudo dnf install ffmpeg یا sudo pacman -S ffmpeg).</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="604"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="659"/>
         <source>Canceling slide scan...</source>
         <translation>در حال لغو اسکن اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="631"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="686"/>
         <source>This session does not contain a screen-share video stream.</source>
         <translation>این جلسه جریان ویدیوی اسکرین‌شیر ندارد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="707"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="762"/>
         <source>Failed to save crop preview image.</source>
         <translation>ذخیرهٔ تصویر پیش‌نمایش برش ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="710"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="765"/>
         <source>Failed to extract preview frame from screen share.</source>
         <translation>استخراج فریم پیش‌نمایش از اسکرین‌شیر ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="772"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1102"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="827"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1164"/>
         <source>This session does not contain a screen-share video stream to scan.</source>
         <translation>این جلسه ویدیوی اشتراک‌گذاری صفحه برای اسکن ندارد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="809"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1220"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="864"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1296"/>
         <source>Scanning screen-share video for slides...</source>
         <translation>در حال اسکن ویدیوی اشتراک‌گذاری صفحه برای یافتن اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="869"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="924"/>
         <source>Generating slide preview %1 of %2...</source>
         <translation>در حال ساخت پیش‌نمایش اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="959"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1014"/>
         <source>Detected %1 slides.</source>
         <translation>%1 اسلاید شناسایی شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1139"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1201"/>
         <source>Select at least one detected slide to export.</source>
         <translation>دست‌کم یک اسلاید شناسایی‌شده را برای خروجی انتخاب کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1159"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1221"/>
         <source>This recording uses screen share without native slides. Switch source to Auto-detect or Bookmarks.</source>
         <translation>این ضبط از اشتراک‌گذاری صفحه استفاده می‌کند و اسلاید بومی ندارد. منبع را به «تشخیص خودکار» یا «نشانک‌ها» تغییر دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1221"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1297"/>
         <source>Preparing PDF deck (%1 slides)...</source>
         <translation>در حال آماده‌سازی فایل PDF (%1 اسلاید)...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1284"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1363"/>
         <source>No distinct slides were detected in the screen-share recording.</source>
         <translation>هیچ اسلاید مجزایی در ویدیوی اشتراک‌گذاری صفحه شناسایی نشد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1428"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1507"/>
         <source>Failed to open PDF file for writing.</source>
         <translation>باز کردن فایل PDF برای نوشتن ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1481"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1568"/>
         <source>Rendering slide %1 of %2...</source>
         <translation>در حال پردازش اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1450"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1484"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1529"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1571"/>
         <source>Failed to append page %1 to PDF.</source>
         <translation>افزودن صفحهٔ %1 به فایل PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="656"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1348"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1493"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="711"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1427"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1581"/>
         <source>No screen-share video segment covers timestamp %1.</source>
         <translation>هیچ بخش ویدیویی از اشتراک صفحه زمان %1 را پوشش نمی‌دهد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1368"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1520"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1447"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1608"/>
         <source>Failed to capture video frame at %1.</source>
         <translation>استخراج فریم ویدیو در زمان %1 ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1370"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1522"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1449"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1610"/>
         <source>FFmpeg frame capture failed: %1</source>
         <translation>استخراج فریم با FFmpeg ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1552"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1640"/>
         <source>Rendered slide %1 of %2</source>
         <translation>اسلاید %1 از %2 پردازش شد</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1557"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1645"/>
         <source>Failed to finalize PDF document.</source>
         <translation>نهایی‌سازی سند PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1567"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1655"/>
         <source>PDF export produced an empty file.</source>
         <translation>خروجی PDF یک فایل خالی تولید کرد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1572"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1660"/>
         <source>Failed to save exported PDF: %1</source>
         <translation>ذخیرهٔ فایل PDF خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1605"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1723"/>
         <source>PDF export completed!</source>
         <translation>خروجی PDF با موفقیت انجام شد!</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1618"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1740"/>
         <source>PDF export failed.</source>
         <translation>خروجی PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1343"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1422"/>
         <source>Capturing slide %1 of %2...</source>
         <translation>در حال ثبت اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1386"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1465"/>
         <source>Enhancing slides and stitching overlapping pages...</source>
         <translation>در حال بهبود کیفیت اسلایدها و حذف هم‌پوشانی صفحات...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1387"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1466"/>
         <source>Enhancing slide readability...</source>
         <translation>در حال بهبود خوانایی و کنتراست اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1390"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1469"/>
         <source>No content slides remained after post-processing.</source>
         <translation>پس از پس‌پردازش، هیچ اسلاید محتوایی باقی نماند.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1468"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1555"/>
         <source>Writing PDF page %1 of %2...</source>
         <translation>در حال نوشتن صفحهٔ %1 از %2 در PDF...</translation>
     </message>
@@ -750,619 +750,634 @@
 <context>
     <name>ExportDialog</name>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="236"/>
+        <location filename="../qml/ExportDialog.qml" line="241"/>
         <source>Choose Export Destination</source>
         <translation>انتخاب محل ذخیرهٔ خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="240"/>
+        <location filename="../qml/ExportDialog.qml" line="245"/>
         <source>M4A audio (*.m4a)</source>
         <translation>فایل صوتی M4A (*.m4a)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="238"/>
-        <location filename="../qml/ExportDialog.qml" line="240"/>
-        <location filename="../qml/ExportDialog.qml" line="241"/>
+        <location filename="../qml/ExportDialog.qml" line="243"/>
+        <location filename="../qml/ExportDialog.qml" line="245"/>
+        <location filename="../qml/ExportDialog.qml" line="246"/>
         <source>All files (*)</source>
         <translation>همهٔ فایل‌ها (*)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="170"/>
+        <location filename="../qml/ExportDialog.qml" line="175"/>
         <source>PDF export completed with %1 slides.</source>
         <translation>خروجی PDF با %1 اسلاید آماده شد.</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="180"/>
+        <location filename="../qml/ExportDialog.qml" line="185"/>
         <source>Detected %1 slides from screen share.</source>
         <translation>%1 اسلاید از اشتراک‌گذاری صفحه شناسایی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="212"/>
-        <location filename="../qml/ExportDialog.qml" line="496"/>
+        <location filename="../qml/ExportDialog.qml" line="217"/>
+        <location filename="../qml/ExportDialog.qml" line="501"/>
         <source>Export Video, Audio &amp; Slides</source>
         <translation>خروجی ویدیو، صدا و اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="238"/>
+        <location filename="../qml/ExportDialog.qml" line="243"/>
         <source>PDF document (*.pdf)</source>
         <translation>سند PDF (*.pdf)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="241"/>
+        <location filename="../qml/ExportDialog.qml" line="246"/>
         <source>MP4 video (*.mp4)</source>
         <translation>ویدیو MP4 (*.mp4)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="505"/>
+        <location filename="../qml/ExportDialog.qml" line="510"/>
         <source>%1  •  Duration: %2  •  %3</source>
         <translation>%1  •  مدت: %2  •  %3</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="509"/>
+        <location filename="../qml/ExportDialog.qml" line="514"/>
         <source>Screen share (fast FFmpeg render)</source>
         <translation>اسکرین‌شیر (رندر سریع ⁦FFmpeg⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="511"/>
+        <location filename="../qml/ExportDialog.qml" line="516"/>
         <source>Whiteboard / PDF (hybrid render)</source>
         <translation>وایت‌برد و ⁦PDF⁩ (رندر ترکیبی)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="512"/>
+        <location filename="../qml/ExportDialog.qml" line="517"/>
         <source>Audio class</source>
         <translation>کلاس صوتی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="513"/>
+        <location filename="../qml/ExportDialog.qml" line="518"/>
         <source>Open a recorded class first</source>
         <translation>ابتدا یک کلاس ضبط‌شده را باز کنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="523"/>
+        <location filename="../qml/ExportDialog.qml" line="528"/>
         <source>Hide</source>
         <translation>مخفی کردن</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="523"/>
+        <location filename="../qml/ExportDialog.qml" line="528"/>
         <source>Close</source>
         <translation>بستن</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="569"/>
+        <location filename="../qml/ExportDialog.qml" line="574"/>
         <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را با دستور ⁦winget install Gyan.FFmpeg⁩ نصب کنید، یا فایل ⁦ffmpeg.exe⁩ را در مسیر ⁦PATH⁩ یا کنار ⁦libreconnect.exe⁩ قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="570"/>
+        <location filename="../qml/ExportDialog.qml" line="575"/>
         <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً ⁦sudo apt install ffmpeg⁩، ⁦sudo dnf install ffmpeg⁩ یا ⁦sudo pacman -S ffmpeg⁩).</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="600"/>
+        <location filename="../qml/ExportDialog.qml" line="605"/>
         <source>Choose output format and quality:</source>
         <translation>قالب و کیفیت خروجی را انتخاب کنید:</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="612"/>
+        <location filename="../qml/ExportDialog.qml" line="617"/>
         <source>Optimized for Telegram &amp; sharing (recommended)</source>
         <translation>بهینه برای تلگرام و اشتراک‌گذاری (پیشنهادی)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="614"/>
+        <location filename="../qml/ExportDialog.qml" line="619"/>
         <source>Compact size (~35 to 55 MB for 90 min), crisp text, instant playback on Telegram, phones, and browsers</source>
         <translation>حجم کم (حدود ۳۵ تا ۵۵ مگابایت برای ۹۰ دقیقه)، متن خوانا و پخش آنی در تلگرام، موبایل و مرورگر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="619"/>
+        <location filename="../qml/ExportDialog.qml" line="624"/>
         <source>High quality for archiving &amp; large displays</source>
         <translation>کیفیت بالا برای آرشیو و نمایشگر بزرگ</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="621"/>
+        <location filename="../qml/ExportDialog.qml" line="626"/>
         <source>Full HD resolution with 96 kbps stereo audio, suited for slides and fine diagrams</source>
         <translation>وضوح ⁦Full HD⁩ با صدای استریوی ۹۶ کیلوبیت بر ثانیه، مناسب برای اسلاید و نمودارهای ریز</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="626"/>
+        <location filename="../qml/ExportDialog.qml" line="631"/>
         <source>Audio only (class podcast)</source>
         <translation>فقط صدا (پادکست کلاس)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="628"/>
+        <location filename="../qml/ExportDialog.qml" line="633"/>
         <source>Very fast conversion (under 5 s); mixes all audio tracks for listening on the go</source>
         <translation>تبدیل بسیار سریع (زیر ۵ ثانیه)؛ ترکیب همهٔ ترک‌های صوتی برای گوش دادن در مسیر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="634"/>
+        <location filename="../qml/ExportDialog.qml" line="639"/>
         <source>Slides &amp; whiteboard deck (PDF)</source>
         <translation>اسلایدها و وایت‌برد جلسه (PDF)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="636"/>
+        <location filename="../qml/ExportDialog.qml" line="641"/>
         <source>Exports class slides, whiteboard pages, or saved bookmarks as a clean printable PDF</source>
         <translation>اسلایدهای کلاس، صفحات وایت‌برد یا نشانک‌های ثبت‌شده را به صورت یک فایل PDF مرتب و قابل چاپ ذخیره می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="672"/>
+        <location filename="../qml/ExportDialog.qml" line="677"/>
         <source>Process &amp; enhance instructor voice in export</source>
         <translation>پردازش و بهبود صدای استاد در خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="682"/>
+        <location filename="../qml/ExportDialog.qml" line="687"/>
         <source>DeepFilterNet3 studio denoising + EQ + loudness normalization (-16 LUFS)</source>
         <translation>حذف نویز استودیویی ⁦DeepFilterNet3⁩ + اکولایزر + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="683"/>
+        <location filename="../qml/ExportDialog.qml" line="688"/>
         <source>Neural denoising + clarity EQ + standard loudness normalization (-16 LUFS)</source>
         <translation>حذف نویز عصبی + اکولایزر وضوح گفتار + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="685"/>
+        <location filename="../qml/ExportDialog.qml" line="690"/>
         <source>Low-cut filter + clarity EQ + standard loudness normalization (-16 LUFS)</source>
         <translation>فیلتر حذف بم + اکولایزر وضوح گفتار + تنظیم استاندارد بلندی صدا (⁦-16 LUFS⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="686"/>
+        <location filename="../qml/ExportDialog.qml" line="691"/>
         <source>Export raw class audio without filtering or loudness changes</source>
         <translation>خروجی خام صدای کلاس بدون فیلتر یا تغییر بلندی صدا</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="699"/>
+        <location filename="../qml/ExportDialog.qml" line="704"/>
         <source>Off</source>
         <translation>خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="700"/>
+        <location filename="../qml/ExportDialog.qml" line="705"/>
         <source>Clear</source>
         <translation>شفاف</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="701"/>
+        <location filename="../qml/ExportDialog.qml" line="706"/>
         <source>Studio</source>
         <translation>استودیو</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="718"/>
+        <location filename="../qml/ExportDialog.qml" line="723"/>
         <source>Include class chat as soft subtitles (%1 messages)</source>
         <translation>افزودن چت کلاس به‌عنوان زیرنویس اختیاری (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="719"/>
+        <location filename="../qml/ExportDialog.qml" line="724"/>
         <source>Viewers can toggle class chat on or off in Telegram or VLC</source>
         <translation>بیننده می‌تواند چت کلاس را در تلگرام یا ⁦VLC⁩ روشن یا خاموش کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="727"/>
+        <location filename="../qml/ExportDialog.qml" line="732"/>
         <source>Include speech subtitles (TinyASR)</source>
         <translation>افزودن زیرنویس گفتار (TinyASR)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="729"/>
+        <location filename="../qml/ExportDialog.qml" line="734"/>
         <source>Transcription is still running — exported subtitles will be partial</source>
         <translation>تبدیل گفتار به متن هنوز در حال اجراست؛ زیرنویس خروجی ناقص خواهد بود</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="730"/>
+        <location filename="../qml/ExportDialog.qml" line="735"/>
         <source>Adds an optional Persian/English spoken subtitle track</source>
         <translation>یک ترک زیرنویس اختیاری از گفتار فارسی و انگلیسی کلاس اضافه می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="741"/>
+        <location filename="../qml/ExportDialog.qml" line="746"/>
         <source>Follow instructor&apos;s PDF zoom and pan</source>
         <translation>پیروی از زوم و جابه‌جایی ⁦PDF⁩ استاد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="742"/>
+        <location filename="../qml/ExportDialog.qml" line="747"/>
         <source>Shows the exact region of the slides the instructor zoomed into</source>
         <translation>دقیقاً همان بخش از اسلاید را نمایش می‌دهد که استاد روی آن زوم کرده است</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="750"/>
+        <location filename="../qml/ExportDialog.qml" line="755"/>
         <source>Dark whiteboard theme (chalkboard)</source>
         <translation>پوستهٔ تیرهٔ وایت‌برد (تخته سیاه)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="751"/>
+        <location filename="../qml/ExportDialog.qml" line="756"/>
         <source>Easier on the eyes in low light; whiteboard strokes stay readable</source>
         <translation>مناسب برای محیط کم‌نور؛ خط‌های وایت‌برد خوانا باقی می‌مانند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="788"/>
+        <location filename="../qml/ExportDialog.qml" line="793"/>
         <source>Slide source (auto-detect ready)</source>
         <translation>منبع اسلایدها (آمادهٔ تشخیص خودکار)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="789"/>
+        <location filename="../qml/ExportDialog.qml" line="794"/>
         <source>Slide source (%1 pages ready)</source>
         <translation>منبع اسلایدها (%1 صفحه آماده)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="799"/>
+        <location filename="../qml/ExportDialog.qml" line="804"/>
         <source>Exports each saved bookmark (%1) as a slide page</source>
         <translation>هر نشانک ثبت‌شده (%1 مورد) را به عنوان یک صفحهٔ اسلاید ذخیره می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="800"/>
+        <location filename="../qml/ExportDialog.qml" line="805"/>
         <source>No bookmarks saved yet — press B during playback to capture slides</source>
         <translation>هنوز نشانکی ثبت نشده است؛ هنگام پخش کلید B را برای ثبت اسلاید بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="803"/>
+        <location filename="../qml/ExportDialog.qml" line="808"/>
         <source>%1 of %2 detected slides selected for PDF export</source>
         <translation>%1 از %2 اسلاید شناسایی‌شده برای خروجی PDF انتخاب شده است</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="806"/>
+        <location filename="../qml/ExportDialog.qml" line="811"/>
         <source>Automatically detects unique slides from the screen-share video (ignores webcam &amp; cursor)</source>
         <translation>اسلایدهای یکتا را به‌صورت خودکار از ویدیوی اشتراک‌گذاری صفحه تشخیص می‌دهد (بدون حساسیت به وب‌کم و نشانگر ماوس)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="809"/>
+        <location filename="../qml/ExportDialog.qml" line="814"/>
         <source>Combines auto-detected screen-share slides with your saved bookmarks chronologically</source>
         <translation>اسلایدهای تشخیص‌داده‌شده از صفحه را به‌ترتیب زمانی با نشانک‌های ذخیره‌شده ترکیب می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="810"/>
+        <location filename="../qml/ExportDialog.qml" line="815"/>
         <source>Combines native slides/whiteboard pages with your saved bookmarks chronologically</source>
         <translation>اسلایدها و وایت‌برد بومی را با نشانک‌های ثبت‌شده به ترتیب زمانی ترکیب می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="812"/>
+        <location filename="../qml/ExportDialog.qml" line="817"/>
         <source>Extracts every slide and whiteboard page shown during the class</source>
         <translation>تمام اسلایدها و صفحات وایت‌برد نمایش‌داده‌شده در طول کلاس را استخراج می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="832"/>
+        <location filename="../qml/ExportDialog.qml" line="837"/>
         <source>Slides</source>
         <translation>اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="870"/>
+        <location filename="../qml/ExportDialog.qml" line="875"/>
         <source>Crop slide area (remove toolbars &amp; taskbar)</source>
         <translation>برش ناحیهٔ اسلاید (حذف نوار ابزار و تسک‌بار)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="878"/>
+        <location filename="../qml/ExportDialog.qml" line="883"/>
         <source>Active crop: %1% × %2% — applied to both slide detection and exported PDF</source>
         <translation>برش فعال: %1٪ × %2٪ (اعمال روی تشخیص اسلاید و PDF خروجی)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="881"/>
+        <location filename="../qml/ExportDialog.qml" line="886"/>
         <source>Full frame — select a region to remove browser toolbars, side margins, or the bottom taskbar</source>
         <translation>تمام صفحه؛ ناحیه‌ای انتخاب کنید تا نوار ابزار مرورگر، حاشیه‌ها یا تسک‌بار پایین حذف شوند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="892"/>
+        <location filename="../qml/ExportDialog.qml" line="897"/>
         <source>Reset</source>
         <translation>بازنشانی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="907"/>
+        <location filename="../qml/ExportDialog.qml" line="912"/>
         <source>Edit Crop Area...</source>
         <translation>ویرایش ناحیهٔ برش...</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="907"/>
+        <location filename="../qml/ExportDialog.qml" line="912"/>
         <source>Select Crop Area...</source>
         <translation>انتخاب ناحیهٔ برش...</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="949"/>
+        <location filename="../qml/ExportDialog.qml" line="954"/>
         <source>Manual calibration — adjust change threshold, minimum duration, and scroll merging below</source>
         <translation>کالیبراسیون دستی؛ آستانهٔ تغییر صفحه، حداقل زمان ماندگاری و ادغام اسکرول را پایین تنظیم کنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="950"/>
+        <location filename="../qml/ExportDialog.qml" line="955"/>
         <source>Balanced automatic mode for PowerPoint, PDF, and OneNote lectures</source>
         <translation>حالت خودکار متعادل برای کلاس‌های پاورپوینت، PDF و OneNote</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="828"/>
         <location filename="../qml/ExportDialog.qml" line="833"/>
+        <location filename="../qml/ExportDialog.qml" line="838"/>
         <source>Bookmarks</source>
         <translation>نشانک‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="813"/>
+        <location filename="../qml/ExportDialog.qml" line="818"/>
         <source>This screen-share recording has no native slides; use Auto-detect or Bookmarks</source>
         <translation>این ضبط اشتراک‌گذاری صفحه اسلاید بومی ندارد؛ از «تشخیص خودکار» یا «نشانک‌ها» استفاده کنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="827"/>
+        <location filename="../qml/ExportDialog.qml" line="832"/>
         <source>Auto-detect</source>
         <translation>تشخیص خودکار</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="829"/>
         <location filename="../qml/ExportDialog.qml" line="834"/>
+        <location filename="../qml/ExportDialog.qml" line="839"/>
         <source>Both</source>
         <translation>هر دو</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="937"/>
+        <location filename="../qml/ExportDialog.qml" line="942"/>
         <source>Detection sensitivity</source>
         <translation>حساسیت تشخیص</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="945"/>
+        <location filename="../qml/ExportDialog.qml" line="950"/>
         <source>Fewer splits — best when instructor writes heavily on the same slide</source>
         <translation>تفکیک کمتر؛ مناسب زمانی که استاد روی یک اسلاید زیاد می‌نویسد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="947"/>
+        <location filename="../qml/ExportDialog.qml" line="952"/>
         <source>Catches subtle slide changes and small PDF scrolls</source>
         <translation>تغییرات ظریف اسلاید و اسکرول‌های کوتاه PDF را هم ثبت می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="963"/>
+        <location filename="../qml/ExportDialog.qml" line="968"/>
         <source>Conservative</source>
         <translation>محافظه‌کارانه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="964"/>
+        <location filename="../qml/ExportDialog.qml" line="969"/>
         <source>Balanced</source>
         <translation>متعادل</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="965"/>
+        <location filename="../qml/ExportDialog.qml" line="970"/>
         <source>Sensitive</source>
         <translation>حساس</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="966"/>
+        <location filename="../qml/ExportDialog.qml" line="971"/>
         <source>Custom</source>
         <translation>سفارشی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1029"/>
+        <location filename="../qml/ExportDialog.qml" line="1034"/>
         <source>Slide change threshold</source>
         <translation>آستانهٔ تغییر صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1035"/>
+        <location filename="../qml/ExportDialog.qml" line="1040"/>
         <source>Lower catches smaller scrolls; higher only captures full page turns</source>
         <translation>عدد کمتر اسکرول‌های کوچک‌تر را می‌گیرد؛ عدد بیشتر فقط تغییر صفحهٔ کامل را ثبت می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1051"/>
+        <location filename="../qml/ExportDialog.qml" line="1056"/>
         <source>Decrease slide change threshold</source>
         <translation>کاهش آستانهٔ تغییر صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1069"/>
+        <location filename="../qml/ExportDialog.qml" line="1074"/>
         <source>Increase slide change threshold</source>
         <translation>افزایش آستانهٔ تغییر صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1084"/>
+        <location filename="../qml/ExportDialog.qml" line="1089"/>
         <source>Minimum slide duration</source>
         <translation>حداقل زمان ماندگاری اسلاید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1090"/>
+        <location filename="../qml/ExportDialog.qml" line="1095"/>
         <source>Ignores brief page flips or fast scrolling shorter than this time</source>
         <translation>ورق‌زدن‌های سریع یا اسکرول‌های کوتاه‌تر از این زمان را نادیده می‌گیرد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1106"/>
+        <location filename="../qml/ExportDialog.qml" line="1111"/>
         <source>Decrease minimum slide duration</source>
         <translation>کاهش حداقل زمان ماندگاری اسلاید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1124"/>
+        <location filename="../qml/ExportDialog.qml" line="1129"/>
         <source>Increase minimum slide duration</source>
         <translation>افزایش حداقل زمان ماندگاری اسلاید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1131"/>
+        <location filename="../qml/ExportDialog.qml" line="1136"/>
         <source>Merge small vertical scrolls (PDF / OneNote)</source>
         <translation>ادغام اسکرول‌های عمودی کوتاه (PDF / OneNote)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1132"/>
+        <location filename="../qml/ExportDialog.qml" line="1137"/>
         <source>Combines consecutive 1–3 line scrolls on the same page into the latest annotated view</source>
         <translation>اسکرول‌های پی‌درپی ۱ تا ۳ خطی روی یک صفحه را در آخرین نمای دارای دست‌خط ادغام می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1141"/>
+        <location filename="../qml/ExportDialog.qml" line="1146"/>
         <source>Remove duplicate slides (revisits)</source>
         <translation>حذف اسلایدهای تکراری (بازگشت استاد)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1142"/>
+        <location filename="../qml/ExportDialog.qml" line="1147"/>
         <source>Merges repeated slides and keeps the version with more handwriting or detail</source>
         <translation>اسلایدهای تکراری را ادغام می‌کند و نسخه‌ای را نگه می‌دارد که دست‌خط یا جزئیات بیشتری دارد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1157"/>
+        <location filename="../qml/ExportDialog.qml" line="1162"/>
         <source>Review detected slides below — uncheck any slide to skip it</source>
         <translation>اسلایدهای شناسایی‌شده را در پایین بررسی کنید و تیک موارد اضافی را بردارید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1158"/>
+        <location filename="../qml/ExportDialog.qml" line="1163"/>
         <source>Scan video to preview and select slides, or click Start Export directly</source>
         <translation>برای پیش‌نمایش و انتخاب اسلایدها ویدیو را اسکن کنید یا مستقیم روی «شروع خروجی» بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1171"/>
+        <location filename="../qml/ExportDialog.qml" line="1176"/>
         <source>Cancel Scan</source>
         <translation>لغو اسکن</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1172"/>
+        <location filename="../qml/ExportDialog.qml" line="1177"/>
         <source>Rescan Slides</source>
         <translation>اسکن مجدد اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1172"/>
+        <location filename="../qml/ExportDialog.qml" line="1177"/>
         <source>Scan Slides</source>
         <translation>اسکن اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1263"/>
+        <location filename="../qml/ExportDialog.qml" line="1268"/>
         <source>Detected slides (%1 / %2 selected)</source>
         <translation>اسلایدهای شناسایی‌شده (%1 از %2 انتخاب شده)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1274"/>
+        <location filename="../qml/ExportDialog.qml" line="1279"/>
         <source>Select All</source>
         <translation>انتخاب همه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1281"/>
+        <location filename="../qml/ExportDialog.qml" line="1286"/>
         <source>Select None</source>
         <translation>لغو انتخاب همه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1314"/>
+        <location filename="../qml/ExportDialog.qml" line="1319"/>
         <source>Slide %1 at %2</source>
         <translation>اسلاید %1 در زمان %2</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1315"/>
+        <location filename="../qml/ExportDialog.qml" line="1320"/>
         <source>Included in PDF export</source>
         <translation>در خروجی PDF گنجانده می‌شود</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1315"/>
+        <location filename="../qml/ExportDialog.qml" line="1320"/>
         <source>Excluded from PDF export</source>
         <translation>از خروجی PDF حذف شده است</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1498"/>
+        <location filename="../qml/ExportDialog.qml" line="1503"/>
         <source>Include instructor handwriting &amp; annotations</source>
         <translation>شامل دست‌خط و حاشیه‌نویسی‌های استاد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1499"/>
+        <location filename="../qml/ExportDialog.qml" line="1504"/>
         <source>Captures completed whiteboard strokes on each slide; turn off for clean original slides</source>
         <translation>نوشته‌های کامل استاد را روی هر اسلاید ثبت می‌کند؛ برای اسلاید تمیز و بدون خط‌خوردگی خاموش کنید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1506"/>
+        <location filename="../qml/ExportDialog.qml" line="1511"/>
         <source>Include slide title, timestamp &amp; page number</source>
         <translation>درج عنوان اسلاید، زمان و شماره صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1507"/>
+        <location filename="../qml/ExportDialog.qml" line="1512"/>
         <source>Adds a subtle footer bar at the bottom of every PDF page</source>
         <translation>یک نوار زیرنویس ظریف در پایین هر صفحهٔ PDF اضافه می‌کند</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1515"/>
+        <location filename="../qml/ExportDialog.qml" line="1520"/>
         <source>Dark whiteboard background</source>
         <translation>پس‌زمینهٔ تیره برای وایت‌برد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1516"/>
+        <location filename="../qml/ExportDialog.qml" line="1521"/>
         <source>Off uses white paper background (recommended for printing)</source>
         <translation>در حالت خاموش پس‌زمینهٔ سفید کاغذی استفاده می‌شود (مناسب چاپ)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1530"/>
+        <location filename="../qml/ExportDialog.qml" line="1547"/>
         <source>Output file path:</source>
         <translation>مسیر فایل خروجی:</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1565"/>
+        <location filename="../qml/ExportDialog.qml" line="1582"/>
         <source>Change Path</source>
         <translation>تغییر مسیر</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1604"/>
+        <location filename="../qml/ExportDialog.qml" line="1621"/>
         <source>Speed: %1</source>
         <translation>سرعت: %1</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1611"/>
+        <location filename="../qml/ExportDialog.qml" line="1628"/>
         <source>Remaining: %1</source>
         <translation>زمان باقی‌مانده: %1</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1665"/>
+        <location filename="../qml/ExportDialog.qml" line="1682"/>
         <source>PDF export completed (%1 slides, size: %2)</source>
         <translation>خروجی PDF کامل شد (%1 اسلاید، حجم: %2)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1668"/>
+        <location filename="../qml/ExportDialog.qml" line="1685"/>
         <source>Export completed (size: %1)</source>
         <translation>خروجی با موفقیت ساخته شد (حجم: %1)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1681"/>
+        <location filename="../qml/ExportDialog.qml" line="1707"/>
         <source>Open Output Folder</source>
         <translation>باز کردن پوشهٔ خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1693"/>
+        <location filename="../qml/ExportDialog.qml" line="1719"/>
         <source>Play Exported File</source>
         <translation>پخش فایل خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1693"/>
+        <location filename="../qml/ExportDialog.qml" line="1719"/>
         <source>Open Exported PDF</source>
         <translation>باز کردن فایل PDF</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1740"/>
+        <location filename="../qml/ExportDialog.qml" line="1766"/>
         <source>Cancel Export</source>
         <translation>لغو خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1762"/>
+        <location filename="../qml/ExportDialog.qml" line="1788"/>
         <source>Export Again</source>
         <translation>ساخت مجدد خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1762"/>
+        <location filename="../qml/ExportDialog.qml" line="1788"/>
         <source>Start Export</source>
         <translation>شروع خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1447"/>
+        <location filename="../qml/ExportDialog.qml" line="1452"/>
         <source>Document enhancement</source>
         <translation>بهبود کیفیت اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1455"/>
+        <location filename="../qml/ExportDialog.qml" line="1460"/>
         <source>Whitens paper background and sharpens handwriting while preserving colored pens &amp; highlights</source>
         <translation>پس‌زمینهٔ کاغذ را سفید و دست‌خط را تیز می‌کند و رنگ خودکار و هایلایت را حفظ می‌نماید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1457"/>
+        <location filename="../qml/ExportDialog.qml" line="1462"/>
         <source>High-contrast monochrome optimized for crisp laser printing (inverts dark slides)</source>
         <translation>سیاه‌وسفید با کنتراست بالا برای چاپ لیزری (اسلایدهای تیره را معکوس می‌کند)</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1458"/>
+        <location filename="../qml/ExportDialog.qml" line="1463"/>
         <source>Keeps raw captured video frames unchanged</source>
         <translation>فریم‌های خام ویدیو را بدون تغییر نگه می‌دارد</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1471"/>
+        <location filename="../qml/ExportDialog.qml" line="1476"/>
         <source>Original</source>
         <translation>اصلی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1472"/>
+        <location filename="../qml/ExportDialog.qml" line="1477"/>
         <source>Crisp</source>
         <translation>سند شفاف</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1473"/>
+        <location filename="../qml/ExportDialog.qml" line="1478"/>
         <source>Print B&amp;W</source>
         <translation>چاپ سیاه‌وسفید</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1488"/>
+        <location filename="../qml/ExportDialog.qml" line="1493"/>
         <source>Stitch scrolling pages &amp; remove overlap</source>
         <translation>دوخت صفحات اسکرولی و حذف هم‌پوشانی</translation>
     </message>
     <message>
-        <location filename="../qml/ExportDialog.qml" line="1489"/>
+        <location filename="../qml/ExportDialog.qml" line="1494"/>
         <source>Detects vertical overlaps between consecutive PDF or OneNote captures, merges them seamlessly, and splits on whitespace</source>
         <translation>هم‌پوشانی عمودی صفحات متوالی PDF یا OneNote را تشخیص می‌دهد، یکپارچه می‌کند و روی فضای سفید برش می‌زند</translation>
+    </message>
+    <message>
+        <location filename="../qml/ExportDialog.qml" line="1529"/>
+        <source>Also save slide-aligned Markdown Study Pack (.md)</source>
+        <translation>ذخیرهٔ بستهٔ مطالعهٔ Markdown هم‌تراز با اسلایدها (.md)</translation>
+    </message>
+    <message>
+        <location filename="../qml/ExportDialog.qml" line="1530"/>
+        <source>Saves a companion _study.md file aligned 1-to-1 with each exported PDF page for NotebookLM / AI</source>
+        <translation>یک فایل همراه _study.md هم‌تراز یک‌به‌یک با هر صفحهٔ PDF خروجی برای NotebookLM و هوش مصنوعی ذخیره می‌کند</translation>
+    </message>
+    <message>
+        <location filename="../qml/ExportDialog.qml" line="1695"/>
+        <source>Companion slide-aligned Study Pack (.md) saved in the same folder.</source>
+        <translation>فایل همراه بستهٔ مطالعه (.md) هم‌تراز با اسلایدها در همان پوشه ذخیره شد.</translation>
     </message>
 </context>
 <context>
@@ -2690,12 +2705,12 @@
         <translation>فایل‌های PDF (*.pdf *.PDF)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="590"/>
+        <location filename="../qml/Main.qml" line="591"/>
         <source>Class recording saved to library.</source>
         <translation>ضبط کلاس در کتابخانه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="764"/>
+        <location filename="../qml/Main.qml" line="766"/>
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
     </message>
@@ -3959,34 +3974,34 @@
 <context>
     <name>RightSidebarPanel</name>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="21"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="22"/>
         <source>Class chat and transcript</source>
         <translation>گفت‌وگو و متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="43"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="44"/>
         <source>Sidebar tabs</source>
         <translation>تب‌های پنل کناری</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="50"/>
-        <location filename="../qml/RightSidebarPanel.qml" line="52"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="51"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="53"/>
         <source>Chat</source>
         <translation>چت</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="63"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="64"/>
         <source>Transcript (%1%)</source>
         <translation>متن کلاس (%1٪)</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="64"/>
-        <location filename="../qml/RightSidebarPanel.qml" line="66"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="65"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="67"/>
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="74"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="75"/>
         <source>Close sidebar</source>
         <translation>بستن پنل کناری</translation>
     </message>
@@ -3994,57 +4009,57 @@
 <context>
     <name>ScreenshareSlideDetector</name>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="537"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="541"/>
         <source>Detected Slide %1</source>
         <translation>اسلاید شناسایی‌شدهٔ %1</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="558"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="562"/>
         <source>FFmpeg is required for automatic screen-share slide detection.</source>
         <translation>برای تشخیص خودکار اسلایدهای اشتراک‌گذاری صفحه به FFmpeg نیاز است.</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="563"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="567"/>
         <source>No screen-share video segments found in this session.</source>
         <translation>هیچ بخش ویدیویی اشتراک‌گذاری صفحه در این جلسه پیدا نشد.</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="600"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="604"/>
         <source>Analyzing screen share (segment %1 of %2)...</source>
         <translation>در حال تحلیل اشتراک‌گذاری صفحه (بخش %1 از %2)...</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="633"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="637"/>
         <source>Failed to start FFmpeg for slide scanning: %1</source>
         <translation>اجرای FFmpeg برای اسکن اسلایدها ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="672"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="676"/>
         <source>Scanning frames (%1 analyzed)...</source>
         <translation>در حال اسکن فریم‌ها (%1 فریم تحلیل شد)...</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="690"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="694"/>
         <source>FFmpeg slide scan exited with code %1.</source>
         <translation>اسکن اسلاید با FFmpeg با کد خطای %1 متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="693"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="697"/>
         <source>FFmpeg slide scan error: %1</source>
         <translation>خطای FFmpeg در اسکن اسلایدها: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="707"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="711"/>
         <source>Could not decode any video frames from the screen-share recording.</source>
         <translation>امکان استخراج هیچ فریمی از ویدیوی اشتراک‌گذاری صفحه وجود نداشت.</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="714"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="718"/>
         <source>Detecting slide transitions and removing duplicates...</source>
         <translation>در حال تشخیص تغییر اسلایدها و حذف موارد تکراری...</translation>
     </message>
     <message>
-        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="727"/>
+        <location filename="../src/export/ScreenshareSlideDetector.cpp" line="731"/>
         <source>Detected %1 slides.</source>
         <translation>%1 اسلاید شناسایی شد.</translation>
     </message>
@@ -4907,281 +4922,291 @@
 <context>
     <name>TranscriptPanel</name>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="50"/>
+        <location filename="../qml/TranscriptPanel.qml" line="73"/>
         <source>Export Speech Subtitles (.srt)</source>
         <translation>ذخیرهٔ زیرنویس گفتار (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="52"/>
+        <location filename="../qml/TranscriptPanel.qml" line="76"/>
         <source>SubRip Subtitles (*.srt)</source>
         <translation>زیرنویس SubRip (*.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="58"/>
+        <location filename="../qml/TranscriptPanel.qml" line="82"/>
         <source>SRT subtitles saved.</source>
         <translation>فایل زیرنویس SRT ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="58"/>
+        <location filename="../qml/TranscriptPanel.qml" line="82"/>
         <source>Failed to save SRT file.</source>
         <translation>ذخیرهٔ فایل SRT ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="64"/>
+        <location filename="../qml/TranscriptPanel.qml" line="88"/>
         <source>Export Transcript Text (.txt)</source>
         <translation>ذخیرهٔ متن کلاس (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="66"/>
+        <location filename="../qml/TranscriptPanel.qml" line="91"/>
         <source>Plain Text (*.txt)</source>
         <translation>متن ساده (*.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="69"/>
+        <location filename="../qml/TranscriptPanel.qml" line="94"/>
         <source>Transcript text saved.</source>
         <translation>فایل متنی کلاس ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="69"/>
+        <location filename="../qml/TranscriptPanel.qml" line="94"/>
         <source>Failed to save text file.</source>
         <translation>ذخیرهٔ فایل متنی ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="75"/>
+        <location filename="../qml/TranscriptPanel.qml" line="100"/>
         <source>Export Study Pack (.md)</source>
         <translation>ذخیرهٔ بستهٔ مطالعه (Markdown)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="86"/>
+        <location filename="../qml/TranscriptPanel.qml" line="115"/>
         <source>Markdown study pack saved.</source>
         <translation>فایل Markdown بستهٔ مطالعه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="86"/>
+        <location filename="../qml/TranscriptPanel.qml" line="115"/>
         <source>Failed to save Markdown file.</source>
         <translation>ذخیرهٔ فایل Markdown ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="116"/>
+        <location filename="../qml/TranscriptPanel.qml" line="145"/>
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="134"/>
+        <location filename="../qml/TranscriptPanel.qml" line="163"/>
         <source>%1 words</source>
         <translation>%1 کلمه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="143"/>
+        <location filename="../qml/TranscriptPanel.qml" line="172"/>
         <source>CC On</source>
         <translation>زیرنویس روشن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="143"/>
+        <location filename="../qml/TranscriptPanel.qml" line="172"/>
         <source>CC Off</source>
         <translation>زیرنویس خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="144"/>
+        <location filename="../qml/TranscriptPanel.qml" line="173"/>
         <source>Live speech subtitles</source>
         <translation>زیرنویس زندهٔ گفتار</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="176"/>
+        <location filename="../qml/TranscriptPanel.qml" line="205"/>
         <source>Search transcript...</source>
         <translation>جست‌وجو در متن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="177"/>
+        <location filename="../qml/TranscriptPanel.qml" line="206"/>
         <source>Search transcript</source>
         <translation>جست‌وجو در متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="187"/>
-        <location filename="../qml/TranscriptPanel.qml" line="463"/>
+        <location filename="../qml/TranscriptPanel.qml" line="216"/>
+        <location filename="../qml/TranscriptPanel.qml" line="492"/>
         <source>Clear</source>
         <translation>پاک کردن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="210"/>
+        <location filename="../qml/TranscriptPanel.qml" line="239"/>
         <source>Offline transcription is not enabled in this build.</source>
         <translation>رونویسی آفلاین در این بیلد فعال نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="227"/>
+        <location filename="../qml/TranscriptPanel.qml" line="256"/>
         <source>Offline Speech-to-Text (TinyASR)</source>
         <translation>تبدیل گفتار به متن آفلاین (TinyASR)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="238"/>
+        <location filename="../qml/TranscriptPanel.qml" line="267"/>
         <source>Download the ~38 MB on-device Persian-only model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل آفلاین فارسی (حدود ۳۸ مگابایت) را یک بار دانلود کنید تا متن قابل جستجو و زیرنویس SRT کاملاً بدون اینترنت ساخته شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="239"/>
+        <location filename="../qml/TranscriptPanel.qml" line="268"/>
         <source>Download the ~33 MB on-device Persian + English model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل فارسی و انگلیسی (حدود ۳۳ مگابایت) را یک بار دانلود کنید تا متن قابل جست‌وجو و زیرنویس SRT کلاس‌ها را کاملاً آفلاین بسازید.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="255"/>
+        <location filename="../qml/TranscriptPanel.qml" line="284"/>
         <source>Download Model (~38 MB)</source>
         <translation>دانلود مدل (حدود ۳۸ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="256"/>
+        <location filename="../qml/TranscriptPanel.qml" line="285"/>
         <source>Download Model (~33 MB)</source>
         <translation>دانلود مدل (حدود ۳۳ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="263"/>
-        <location filename="../qml/TranscriptPanel.qml" line="502"/>
+        <location filename="../qml/TranscriptPanel.qml" line="292"/>
+        <location filename="../qml/TranscriptPanel.qml" line="531"/>
         <source>Cancel</source>
         <translation>لغو</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="323"/>
+        <location filename="../qml/TranscriptPanel.qml" line="352"/>
         <source>Generate an offline searchable transcript and live subtitles for this class.</source>
         <translation>تولید متن قابل جست‌وجو و زیرنویس زنده برای این کلاس به صورت کاملاً آفلاین.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="324"/>
+        <location filename="../qml/TranscriptPanel.qml" line="353"/>
         <source>Open a class ZIP archive first to generate a transcript.</source>
         <translation>ابتدا فایل ZIP یک کلاس را باز کنید تا متن آن تولید شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="335"/>
+        <location filename="../qml/TranscriptPanel.qml" line="364"/>
         <source>Transcribe Class</source>
         <translation>تولید متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="364"/>
+        <location filename="../qml/TranscriptPanel.qml" line="393"/>
         <source>Transcript segments</source>
         <translation>بخش‌های متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="388"/>
+        <location filename="../qml/TranscriptPanel.qml" line="417"/>
         <source>Press Enter to jump to this segment</source>
         <translation>برای پرش به این بخش Enter بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="453"/>
+        <location filename="../qml/TranscriptPanel.qml" line="482"/>
         <source>No matches found for &quot;%1&quot;</source>
         <translation>نتیجه‌ای برای «%1» پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="492"/>
+        <location filename="../qml/TranscriptPanel.qml" line="521"/>
         <source>%1 (%2x)</source>
         <translation>%1 (%2 برابر)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="543"/>
+        <location filename="../qml/TranscriptPanel.qml" line="572"/>
         <source>Copy for AI ▾</source>
         <translation>کپی برای AI ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="578"/>
+        <location filename="../qml/TranscriptPanel.qml" line="608"/>
         <source>Include timestamps [MM:SS]</source>
         <translation>همراه با زمان‌بندی [MM:SS]</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="589"/>
+        <location filename="../qml/TranscriptPanel.qml" line="619"/>
         <source>Include class chat (%1)</source>
         <translation>شامل چت کلاس (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="590"/>
+        <location filename="../qml/TranscriptPanel.qml" line="620"/>
         <source>Include class chat (none)</source>
         <translation>شامل چت کلاس (خالی)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="607"/>
+        <location filename="../qml/TranscriptPanel.qml" line="649"/>
         <source>Structured Lecture Notes</source>
         <translation>جزوهٔ کامل و ساختارمند</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="608"/>
+        <location filename="../qml/TranscriptPanel.qml" line="650"/>
         <source>Clean headings, LaTeX equations &amp; fixed terms</source>
         <translation>سرفصل‌بندی، فرمول‌های LaTeX و اصلاح اصطلاحات</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="612"/>
+        <location filename="../qml/TranscriptPanel.qml" line="654"/>
         <source>Quick Summary &amp; Timeline</source>
         <translation>فهرست موضوعی و خلاصهٔ سریع</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="613"/>
+        <location filename="../qml/TranscriptPanel.qml" line="655"/>
         <source>1-page overview + timestamped topic map</source>
         <translation>خلاصهٔ یک‌صفحه‌ای + نقشهٔ زمانی مباحث</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="617"/>
+        <location filename="../qml/TranscriptPanel.qml" line="659"/>
         <source>Exam Hints &amp; Practice Questions</source>
         <translation>نکات امتحانی و بانک سوال</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="618"/>
+        <location filename="../qml/TranscriptPanel.qml" line="660"/>
         <source>Emphasized traps + conceptual &amp; problem Q&amp;A</source>
         <translation>نکات مهم استاد + سوالات مفهومی و تحلیلی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="622"/>
+        <location filename="../qml/TranscriptPanel.qml" line="664"/>
         <source>Formula Sheet &amp; Glossary</source>
         <translation>فرمول‌نامه و واژه‌نامهٔ دوزبانه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="623"/>
+        <location filename="../qml/TranscriptPanel.qml" line="665"/>
         <source>Equations, units &amp; bilingual terminology</source>
         <translation>روابط، واحدها و جدول اصطلاحات فارسی/انگلیسی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="627"/>
+        <location filename="../qml/TranscriptPanel.qml" line="669"/>
         <source>Anki Flashcards (TSV)</source>
         <translation>فلش‌کارت Anki (فرمت TSV)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="628"/>
+        <location filename="../qml/TranscriptPanel.qml" line="670"/>
         <source>Ready-to-import active recall cards</source>
         <translation>کارت‌های پرسش و پاسخ آماده برای ایمپورت</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="660"/>
+        <location filename="../qml/TranscriptPanel.qml" line="705"/>
         <source>AI prompt + transcript copied.</source>
         <translation>پرامپت آماده همراه با متن جلسه کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="722"/>
+        <location filename="../qml/TranscriptPanel.qml" line="767"/>
         <source>Copy plain text only</source>
         <translation>فقط کپی متن ساده</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="726"/>
+        <location filename="../qml/TranscriptPanel.qml" line="771"/>
         <source>Transcript copied to clipboard.</source>
         <translation>متن کلاس در کلیپ‌بورد کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="737"/>
+        <location filename="../qml/TranscriptPanel.qml" line="782"/>
         <source>Export ▾</source>
         <translation>خروجی ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="770"/>
+        <location filename="../qml/TranscriptPanel.qml" line="815"/>
         <source>Markdown Study Pack (.md)</source>
         <translation>بستهٔ مطالعه (.md)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="780"/>
+        <location filename="../qml/TranscriptPanel.qml" line="828"/>
         <source>Subtitles (.srt)</source>
         <translation>زیرنویس (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="790"/>
+        <location filename="../qml/TranscriptPanel.qml" line="840"/>
         <source>Plain Text (.txt)</source>
         <translation>متن ساده (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="805"/>
+        <location filename="../qml/TranscriptPanel.qml" line="857"/>
         <source>Re-run</source>
         <translation>اجرای مجدد</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="631"/>
+        <source>Align by slides &amp; bookmarks (%1)</source>
+        <translation>هم‌ترازی با اسلایدها و نشانک‌ها (%1)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="632"/>
+        <source>Align by slides &amp; bookmarks (none)</source>
+        <translation>هم‌ترازی با اسلایدها و نشانک‌ها (موجود نیست)</translation>
     </message>
 </context>
 <context>

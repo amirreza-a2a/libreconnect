@@ -11,15 +11,30 @@ Rectangle {
     required property TinyAsrManager tinyAsrManager
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
+    property DeckPdfExporter deckPdfExporter: null
 
     readonly property bool isRtl: Qt.application.layoutDirection === Qt.RightToLeft
     property bool autoScroll: true
     property string toastText: ""
     property bool includeTimestampsInExport: true
     property bool includeChatInExport: true
+    property bool groupBySlidesInExport: true
+    property int slideAlignmentRevision: 0
     readonly property int availableChatCount: (root.timelineEngine && root.timelineEngine.chatModel)
                                               ? root.timelineEngine.chatModel.totalCount
                                               : 0
+    readonly property int availableSlideCount: {
+        const _rev = root.slideAlignmentRevision
+        const _arch = root.timelineEngine ? root.timelineEngine.archivePath : ""
+        if (!root.transcriptEngine || !root.timelineEngine || !root.timelineEngine.loaded) {
+            return 0
+        }
+        return root.transcriptEngine.model.countAlignmentSlides(
+            root.timelineEngine,
+            root.appSettings,
+            root.deckPdfExporter
+        )
+    }
 
     signal seekToRecordingTime(double recordingSec)
 
@@ -37,6 +52,14 @@ Rectangle {
     }
 
     Connections {
+        target: root.deckPdfExporter
+        enabled: root.deckPdfExporter !== null
+        function onStudySlidesChanged() {
+            root.slideAlignmentRevision += 1
+        }
+    }
+
+    Connections {
         target: root.transcriptEngine.model
         function onSearchQueryChanged() {
             if (searchField.text.trim() !== root.transcriptEngine.model.searchQuery) {
@@ -49,6 +72,7 @@ Rectangle {
         id: srtSaveDialog
         title: qsTr("Export Speech Subtitles (.srt)")
         fileMode: FileDialog.SaveFile
+        defaultSuffix: "srt"
         nameFilters: [qsTr("SubRip Subtitles (*.srt)")]
         onAccepted: {
             const ok = root.transcriptEngine.model.exportSrt(
@@ -63,6 +87,7 @@ Rectangle {
         id: txtSaveDialog
         title: qsTr("Export Transcript Text (.txt)")
         fileMode: FileDialog.SaveFile
+        defaultSuffix: "txt"
         nameFilters: [qsTr("Plain Text (*.txt)")]
         onAccepted: {
             const ok = root.transcriptEngine.model.exportPlainText(selectedFile.toString())
@@ -74,6 +99,7 @@ Rectangle {
         id: mdSaveDialog
         title: qsTr("Export Study Pack (.md)")
         fileMode: FileDialog.SaveFile
+        defaultSuffix: "md"
         nameFilters: ["Markdown (*.md)"]
         onAccepted: {
             const ok = root.transcriptEngine.model.exportMarkdown(
@@ -81,7 +107,10 @@ Rectangle {
                 root.timelineEngine,
                 root.includeTimestampsInExport,
                 root.includeChatInExport && root.availableChatCount > 0,
-                root.appSettings ? root.appSettings.uiLanguage : "fa"
+                root.appSettings ? root.appSettings.uiLanguage : "fa",
+                root.appSettings,
+                root.deckPdfExporter,
+                root.groupBySlidesInExport && root.availableSlideCount > 0
             )
             root.showToast(ok ? qsTr("Markdown study pack saved.") : qsTr("Failed to save Markdown file."))
         }
@@ -546,6 +575,7 @@ Rectangle {
                             aiPromptPopup.close()
                         } else {
                             exportMenuPopup.close()
+                            root.slideAlignmentRevision += 1
                             aiPromptPopup.open()
                         }
                     }
@@ -588,6 +618,18 @@ Rectangle {
                                 text: root.availableChatCount > 0
                                       ? qsTr("Include class chat (%1)").arg(root.availableChatCount)
                                       : qsTr("Include class chat (none)")
+                                font.pixelSize: 11
+                                palette.windowText: enabled ? "#cbd5e1" : "#64748b"
+                            }
+
+                            CheckBox {
+                                Layout.fillWidth: true
+                                enabled: root.availableSlideCount > 0
+                                checked: root.groupBySlidesInExport && root.availableSlideCount > 0
+                                onToggled: root.groupBySlidesInExport = checked
+                                text: root.availableSlideCount > 0
+                                      ? qsTr("Align by slides & bookmarks (%1)").arg(root.availableSlideCount)
+                                      : qsTr("Align by slides & bookmarks (none)")
                                 font.pixelSize: 11
                                 palette.windowText: enabled ? "#cbd5e1" : "#64748b"
                             }
@@ -653,7 +695,10 @@ Rectangle {
                                             root.timelineEngine,
                                             root.includeTimestampsInExport,
                                             root.includeChatInExport && root.availableChatCount > 0,
-                                            root.appSettings ? root.appSettings.uiLanguage : "fa"
+                                            root.appSettings ? root.appSettings.uiLanguage : "fa",
+                                            root.appSettings,
+                                            root.deckPdfExporter,
+                                            root.groupBySlidesInExport && root.availableSlideCount > 0
                                         )
                                         aiPromptPopup.close()
                                         if (ok) {
@@ -770,6 +815,9 @@ Rectangle {
                                 text: qsTr("Markdown Study Pack (.md)")
                                 onClicked: {
                                     exportMenuPopup.close()
+                                    root.slideAlignmentRevision += 1
+                                    mdSaveDialog.currentFolder = root.transcriptEngine.model.suggestExportFolderUrl(root.timelineEngine)
+                                    mdSaveDialog.selectedFile = root.transcriptEngine.model.suggestExportFileUrl(root.timelineEngine, ".md", "_study")
                                     mdSaveDialog.open()
                                 }
                             }
@@ -780,6 +828,8 @@ Rectangle {
                                 text: qsTr("Subtitles (.srt)")
                                 onClicked: {
                                     exportMenuPopup.close()
+                                    srtSaveDialog.currentFolder = root.transcriptEngine.model.suggestExportFolderUrl(root.timelineEngine)
+                                    srtSaveDialog.selectedFile = root.transcriptEngine.model.suggestExportFileUrl(root.timelineEngine, ".srt", "")
                                     srtSaveDialog.open()
                                 }
                             }
@@ -790,6 +840,8 @@ Rectangle {
                                 text: qsTr("Plain Text (.txt)")
                                 onClicked: {
                                     exportMenuPopup.close()
+                                    txtSaveDialog.currentFolder = root.transcriptEngine.model.suggestExportFolderUrl(root.timelineEngine)
+                                    txtSaveDialog.selectedFile = root.transcriptEngine.model.suggestExportFileUrl(root.timelineEngine, ".txt", "")
                                     txtSaveDialog.open()
                                 }
                             }

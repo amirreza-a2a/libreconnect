@@ -559,6 +559,7 @@ ApplicationWindow {
                     tinyAsrManager: tinyAsrStore
                     timelineEngine: engine
                     appSettings: settingsStore
+                    deckPdfExporter: deckPdfStore
                     onSeekToRecordingTime: (recordingSec) => {
                         playerView.seekToSeconds(recordingSec)
                     }
@@ -663,6 +664,7 @@ ApplicationWindow {
                             tinyAsrManager: tinyAsrStore
                             timelineEngine: engine
                             appSettings: settingsStore
+                            deckPdfExporter: deckPdfStore
                             onSeekToRecordingTime: (recordingSec) => {
                                 playerView.seekToSeconds(recordingSec)
                             }

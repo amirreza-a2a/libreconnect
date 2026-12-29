@@ -5,8 +5,11 @@
 #include "FfmpegLocator.h"
 #include "ScreenshareSlideDetector.h"
 #include "SlidePostProcessor.h"
+#include "ChatModel.h"
 #include "TimelineEngine.h"
 #include "TimelineModels.h"
+#include "TranscriptModel.h"
+#include "TranscriptStudyExport.h"
 #include "WhiteboardEngine.h"
 #include "WhiteboardRenderer.h"
 
@@ -25,7 +28,10 @@
 #include <QPdfWriter>
 #include <QPointer>
 #include <QProcess>
+#include <QSaveFile>
 #include <QStandardPaths>
+#include <QStringConverter>
+#include <QTextStream>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QVariantMap>
@@ -60,8 +66,16 @@ struct DeckPdfJob {
     std::shared_ptr<std::atomic<bool>> cancelToken;
     QString ffmpegExe;
     QString outputPath;
+    QString archivePath;
     QString archiveName;
     double totalDuration = 1.0;
+    bool exportStudyMarkdown = false;
+    QString studyOutputPath;
+    bool studyIncludeTimestamps = true;
+    bool studyIncludeChat = true;
+    QString studyLanguage = QStringLiteral("fa");
+    QVector<LibreConnect::TranscriptSegment> transcriptSegments;
+    QVector<LibreConnect::ChatEntry> chatMessages;
     bool includeAnnotations = true;
     bool includeHeaderFooter = true;
     bool darkBoard = false;
@@ -544,6 +558,44 @@ int DeckPdfExporter::countAvailableSlides(TimelineEngine *engine,
     return static_cast<int>(slides.size());
 }
 
+QString DeckPdfExporter::studyPackPathForPdf(const QString &pdfPathOrUrl) const
+{
+    const QString local = urlToLocalPath(pdfPathOrUrl);
+    if (local.isEmpty()) {
+        return {};
+    }
+    const QFileInfo fi(local);
+    QString base = fi.completeBaseName();
+    if (base.endsWith(QStringLiteral("_slides"), Qt::CaseInsensitive) && base.size() > 7) {
+        base.chop(7);
+    }
+    if (base.isEmpty()) {
+        base = QStringLiteral("slides");
+    }
+    return fi.dir().filePath(base + QStringLiteral("_study.md"));
+}
+
+QVector<LibreConnect::DeckSlide> DeckPdfExporter::slidesForStudyAlignment(const QString &archivePath) const
+{
+    if (archivePath.isEmpty()) {
+        return {};
+    }
+    if (!m_lastExportedSlides.isEmpty() && m_lastExportedArchivePath == archivePath) {
+        return m_lastExportedSlides;
+    }
+    if (!m_detectedEntries.isEmpty() && m_scannedArchivePath == archivePath) {
+        QVector<LibreConnect::DeckSlide> selected;
+        selected.reserve(m_detectedEntries.size());
+        for (const DetectedSlideEntry &entry : m_detectedEntries) {
+            if (entry.selected) {
+                selected.push_back(entry.slide);
+            }
+        }
+        return selected;
+    }
+    return {};
+}
+
 void DeckPdfExporter::toggleDetectedSlide(int index)
 {
     if (m_scanning || m_exporting || index < 0 || index >= m_detectedEntries.size()) {
@@ -551,6 +603,7 @@ void DeckPdfExporter::toggleDetectedSlide(int index)
     }
     m_detectedEntries[index].selected = !m_detectedEntries[index].selected;
     emit detectedSlidesChanged();
+    emit studySlidesChanged();
 }
 
 void DeckPdfExporter::setAllDetectedSlidesSelected(bool selected)
@@ -567,6 +620,7 @@ void DeckPdfExporter::setAllDetectedSlidesSelected(bool selected)
     }
     if (changed) {
         emit detectedSlidesChanged();
+        emit studySlidesChanged();
     }
 }
 
@@ -585,6 +639,7 @@ void DeckPdfExporter::clearDetectedSlides()
     m_scanStageText.clear();
     if (hadAny) {
         emit detectedSlidesChanged();
+        emit studySlidesChanged();
         emit scanStateChanged();
         emit scanProgressChanged();
     }
@@ -960,6 +1015,7 @@ void DeckPdfExporter::scanScreenshareSlides(TimelineEngine *engine,
                     self->m_scanErrorMessage.clear();
 
                     emit self->detectedSlidesChanged();
+                    emit self->studySlidesChanged();
                     emit self->scanStateChanged();
                     emit self->scanProgressChanged();
                     emit self->scanFinished(static_cast<int>(self->m_detectedEntries.size()));
@@ -989,6 +1045,7 @@ void DeckPdfExporter::resetStatus()
     m_outputSizeText.clear();
     m_exportedSlideCount = 0;
     m_errorMessage.clear();
+    m_lastExportedStudyPath.clear();
     emit stateChanged();
     emit progressChanged();
 }
@@ -1045,7 +1102,12 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                                   const QRectF &cropRect,
                                   const QString &enhancementMode,
                                   bool stitchScrollingPages,
-                                  bool filterNonContentFrames)
+                                  bool filterNonContentFrames,
+                                  TranscriptModel *transcriptModel,
+                                  bool exportStudyMarkdown,
+                                  bool studyIncludeTimestamps,
+                                  bool studyIncludeChat,
+                                  const QString &studyLanguage)
 {
     if (m_exporting || m_scanning) {
         return;
@@ -1186,8 +1248,22 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
     job->cancelToken = cancelToken;
     job->ffmpegExe = m_ffmpegExecutable;
     job->outputPath = outPath;
+    job->archivePath = engine->archivePath();
     job->archiveName = engine->archiveName();
     job->totalDuration = std::max(1.0, engine->totalDuration());
+    if (exportStudyMarkdown && transcriptModel) {
+        job->transcriptSegments = transcriptModel->segments();
+        if (studyIncludeChat && engine->chatModel()) {
+            job->chatMessages = engine->chatModel()->messages();
+        }
+        if (!job->transcriptSegments.isEmpty() || !job->chatMessages.isEmpty()) {
+            job->exportStudyMarkdown = true;
+            job->studyOutputPath = studyPackPathForPdf(outPath);
+            job->studyIncludeTimestamps = studyIncludeTimestamps;
+            job->studyIncludeChat = studyIncludeChat;
+            job->studyLanguage = studyLanguage;
+        }
+    }
     job->includeAnnotations = includeAnnotations;
     job->includeHeaderFooter = includeHeaderFooter;
     job->darkBoard = darkBoard;
@@ -1223,6 +1299,7 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
     m_outputSizeText.clear();
     m_exportedSlideCount = 0;
     m_errorMessage.clear();
+    m_lastExportedStudyPath.clear();
     emit stateChanged();
     emit progressChanged();
 
@@ -1254,6 +1331,8 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
         QString errMsg;
         qint64 finalBytes = 0;
         int renderedPages = 0;
+        QVector<LibreConnect::DeckSlide> finalExportedSlides;
+        QString savedStudyPath;
 
         const auto isCancelled = [&job]() -> bool {
             return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
@@ -1373,8 +1452,8 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                 LibreConnect::SlidePostProcessInput item;
                 item.image = std::move(frame);
                 item.title = slide.title;
-                item.startSec = slide.captureSec;
-                item.endSec = slide.captureSec;
+                item.startSec = slide.startSec;
+                item.endSec = (slide.endSec > slide.startSec) ? slide.endSec : slide.startSec;
                 item.isScreenshare = true;
                 rawPages.push_back(std::move(item));
             }
@@ -1452,6 +1531,14 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                             break;
                         }
                         const LibreConnect::StitchedSlidePage &page = batchPages.at(i);
+                        LibreConnect::DeckSlide exportedSlide;
+                        exportedSlide.title = page.title;
+                        exportedSlide.startSec = page.startSec;
+                        exportedSlide.endSec = page.endSec;
+                        exportedSlide.captureSec = page.startSec;
+                        exportedSlide.isScreenshare = true;
+                        exportedSlide.sourceKind = LibreConnect::DeckSourceKind::ScreenshareAuto;
+                        finalExportedSlides.push_back(std::move(exportedSlide));
                         paintScreensharePage(&painter, contentRect, page.image, job->darkBoard);
                         if (job->includeHeaderFooter) {
                             paintSlideFooter(&painter,
@@ -1487,6 +1574,7 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                         }
 
                         const LibreConnect::DeckSlide &slide = job->slides.at(i);
+                        finalExportedSlides.push_back(slide);
                         if (slide.isScreenshare) {
                             const auto segMatch = LibreConnect::resolveVideoSegmentAt(job->videoSegments, slide.captureSec);
                             if (!segMatch) {
@@ -1572,6 +1660,34 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                     errMsg = DeckPdfExporter::tr("Failed to save exported PDF: %1").arg(replaceErr);
                 } else {
                     finalBytes = QFileInfo(job->outputPath).size();
+                    if (job->exportStudyMarkdown && !job->studyOutputPath.isEmpty()) {
+                        LibreConnect::StudyExportInput studyIn;
+                        studyIn.classTitle = job->archiveName;
+                        studyIn.totalDurationSec = job->totalDuration;
+                        studyIn.segments = job->transcriptSegments;
+                        studyIn.chatMessages = job->chatMessages;
+                        studyIn.slides = finalExportedSlides;
+                        studyIn.includeTimestamps = job->studyIncludeTimestamps;
+                        studyIn.includeChat = job->studyIncludeChat;
+                        studyIn.groupBySlides = true;
+                        studyIn.language = job->studyLanguage;
+                        studyIn.companionPdfFileName = QFileInfo(job->outputPath).fileName();
+                        const QString mdContent = LibreConnect::formatStudyMarkdown(studyIn);
+                        if (!mdContent.isEmpty()) {
+                            QSaveFile mdFile(job->studyOutputPath);
+                            if (mdFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                                QTextStream mdOut(&mdFile);
+                                mdOut.setEncoding(QStringConverter::Utf8);
+                                mdOut << mdContent;
+                                mdOut.flush();
+                                if (mdOut.status() == QTextStream::Ok && mdFile.commit()) {
+                                    savedStudyPath = job->studyOutputPath;
+                                } else {
+                                    mdFile.cancelWriting();
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1586,7 +1702,9 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
         if (QCoreApplication *app = QCoreApplication::instance()) {
             QMetaObject::invokeMethod(
                 app,
-                [self, alive, gen = job->generation, ok, cancelled, errMsg, finalBytes, renderedPages, outPath = job->outputPath]() {
+                [self, alive, gen = job->generation, ok, cancelled, errMsg, finalBytes, renderedPages,
+                 outPath = job->outputPath, archivePath = job->archivePath,
+                 finalExportedSlides = std::move(finalExportedSlides), savedStudyPath]() mutable {
                     if (!alive->load(std::memory_order_acquire) || !self || self->m_jobGeneration != gen) {
                         return;
                     }
@@ -1607,8 +1725,12 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                         self->m_outputSizeText = DeckPdfExporter::formatBytes(finalBytes);
                         self->m_exportedSlideCount = renderedPages;
                         self->m_errorMessage.clear();
+                        self->m_lastExportedArchivePath = archivePath;
+                        self->m_lastExportedSlides = std::move(finalExportedSlides);
+                        self->m_lastExportedStudyPath = savedStudyPath;
                         emit self->stateChanged();
                         emit self->progressChanged();
+                        emit self->studySlidesChanged();
                         emit self->exportFinished(outPath, renderedPages);
                     } else {
                         self->m_completed = false;

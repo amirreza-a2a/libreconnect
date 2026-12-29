@@ -18,6 +18,7 @@
 #include "AppSettings.h"
 #include "AudioFilterChain.h"
 #include "DeckPdfExporter.h"
+#include "TranscriptModel.h"
 #include "DeckSlideExtractor.h"
 #include "FfmpegLocator.h"
 #include "FfmpegPlanBuilder.h"
@@ -896,6 +897,45 @@ void ExportTests::testDeckPdfExporterCleanAnnotatedAndScreenshare()
         QVERIFY2(std::abs(aspect - (16.0 / 9.0)) < 0.05,
                  qPrintable(QStringLiteral("Expected ~16:9 aspect ratio, got %1").arg(aspect)));
 #endif
+
+        // 3) Companion slide-aligned Markdown Study Pack exported alongside PDF
+        TranscriptModel transcriptModel;
+        transcriptModel.setWords({
+            {QStringLiteral("First"), 0.6, 1.2, true},
+            {QStringLiteral("slide"), 1.2, 1.8, false},
+            {QStringLiteral("Second"), 3.2, 3.7, true},
+            {QStringLiteral("slide"), 3.7, 4.1, false},
+        });
+        const QString outStudyPdf = tmpDir.filePath(QStringLiteral("session_slides.pdf"));
+        finishedSpy.clear();
+        failedSpy.clear();
+        exporter.startExport(
+            &engine, &settings, outStudyPdf, QStringLiteral("bookmarks"),
+            true, true, false,
+            QStringLiteral("balanced"), true, -1.0, -1.0, -1, QRectF(0.0, 0.0, 1.0, 1.0),
+            QStringLiteral("original"), false, true,
+            &transcriptModel, true, true, true, QStringLiteral("en"));
+        QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1 || failedSpy.count() == 1, 15000);
+        QVERIFY2(failedSpy.isEmpty(), qPrintable(exporter.errorMessage()));
+        QCOMPARE(finishedSpy.count(), 1);
+        QVERIFY(!exporter.lastExportedStudyPath().isEmpty());
+        QVERIFY(QFileInfo::exists(exporter.lastExportedStudyPath()));
+        QCOMPARE(exporter.slidesForStudyAlignment(zipPath).size(), 2);
+        QVERIFY(exporter.slidesForStudyAlignment(QStringLiteral("/nonexistent/other.zip")).isEmpty());
+
+        QFile mdFile(exporter.lastExportedStudyPath());
+        QVERIFY(mdFile.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString mdText = QString::fromUtf8(mdFile.readAll());
+        QVERIFY(mdText.contains(QStringLiteral("`session_slides.pdf`")));
+        QVERIFY(mdText.contains(QStringLiteral("## Slide Index")));
+        QVERIFY(mdText.contains(QStringLiteral("First slide")));
+        QVERIFY(mdText.contains(QStringLiteral("Second slide")));
+
+        const QString promptEn = transcriptModel.buildAiPrompt(
+            QStringLiteral("notes"), &engine, true, true, QStringLiteral("en"), &settings, &exporter, true);
+        QVERIFY(promptEn.contains(QStringLiteral("session_slides.pdf")));
+        QVERIFY(promptEn.contains(QStringLiteral("## Slide 1")));
+        QVERIFY(promptEn.contains(QStringLiteral("## Slide 2")));
     }
 }
 
@@ -1031,6 +1071,8 @@ void ExportTests::testScreenshareSlideDetectorAlgorithm()
              qPrintable(QStringLiteral("Expected upgraded annotated revisit (>=27s) sorted last, got %1").arg(dedupSlides.at(2).slide.captureSec)));
     QVERIFY(dedupSlides.at(0).slide.captureSec < dedupSlides.at(1).slide.captureSec);
     QVERIFY(dedupSlides.at(1).slide.captureSec < dedupSlides.at(2).slide.captureSec);
+    QVERIFY(dedupSlides.at(0).slide.startSec <= dedupSlides.at(1).slide.startSec);
+    QVERIFY(dedupSlides.at(1).slide.startSec <= dedupSlides.at(2).slide.startSec);
     QVERIFY(dedupSlides.at(0).slide.title.endsWith(QStringLiteral("1")));
     QVERIFY(dedupSlides.at(1).slide.title.endsWith(QStringLiteral("2")));
     QVERIFY(dedupSlides.at(2).slide.title.endsWith(QStringLiteral("3")));

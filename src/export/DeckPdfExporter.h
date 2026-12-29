@@ -17,6 +17,9 @@
 #include "DeckSlide.h"
 #include "TimelineEngine.h"
 
+class TranscriptModel;
+Q_MOC_INCLUDE("TranscriptModel.h")
+
 class DeckPdfExporter : public QObject
 {
     Q_OBJECT
@@ -31,6 +34,7 @@ class DeckPdfExporter : public QObject
     Q_PROPERTY(QString outputSizeText READ outputSizeText NOTIFY stateChanged)
     Q_PROPERTY(int exportedSlideCount READ exportedSlideCount NOTIFY stateChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString lastExportedStudyPath READ lastExportedStudyPath NOTIFY stateChanged)
 
     // Phase 2: Automatic screenshare slide detection & preview state
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanStateChanged)
@@ -60,6 +64,8 @@ public:
     QString outputSizeText() const { return m_outputSizeText; }
     int exportedSlideCount() const { return m_exportedSlideCount; }
     QString errorMessage() const { return m_errorMessage; }
+    QString lastExportedStudyPath() const { return m_lastExportedStudyPath; }
+    QString lastExportedArchivePath() const { return m_lastExportedArchivePath; }
 
     bool scanning() const { return m_scanning; }
     double scanProgress() const { return m_scanProgress; }
@@ -75,6 +81,7 @@ public:
     QString cropPreviewError() const { return m_cropPreviewError; }
 
     Q_INVOKABLE QString suggestOutputPath(TimelineEngine *engine, const QString &defaultDir) const;
+    Q_INVOKABLE QString studyPackPathForPdf(const QString &pdfPathOrUrl) const;
     Q_INVOKABLE QString urlToLocalPath(const QString &pathOrUrl) const;
     Q_INVOKABLE int countAvailableSlides(TimelineEngine *engine,
                                          AppSettings *appSettings,
@@ -95,6 +102,11 @@ public:
     Q_INVOKABLE void setAllDetectedSlidesSelected(bool selected);
     Q_INVOKABLE void clearDetectedSlides();
 
+    // Returns the best available slide intervals for aligning a Study Pack with this archive:
+    // prefers the exact final pages from the last PDF export (after post-processing), then
+    // currently selected auto-detected slides from the last scan.
+    QVector<LibreConnect::DeckSlide> slidesForStudyAlignment(const QString &archivePath) const;
+
     Q_INVOKABLE void startExport(TimelineEngine *engine,
                                  AppSettings *appSettings,
                                  const QString &outputPathOrUrl,
@@ -110,7 +122,12 @@ public:
                                  const QRectF &cropRect = QRectF(0.0, 0.0, 1.0, 1.0),
                                  const QString &enhancementMode = QStringLiteral("original"),
                                  bool stitchScrollingPages = false,
-                                 bool filterNonContentFrames = true);
+                                 bool filterNonContentFrames = true,
+                                 TranscriptModel *transcriptModel = nullptr,
+                                 bool exportStudyMarkdown = false,
+                                 bool studyIncludeTimestamps = true,
+                                 bool studyIncludeChat = true,
+                                 const QString &studyLanguage = QStringLiteral("fa"));
 
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE void resetStatus();
@@ -135,6 +152,7 @@ signals:
     void scanFailed(const QString &error);
     void scanCancelled();
     void cropPreviewChanged();
+    void studySlidesChanged();
 
 private:
     struct DetectedSlideEntry {
@@ -155,6 +173,9 @@ private:
     QString m_outputSizeText;
     int m_exportedSlideCount = 0;
     QString m_errorMessage;
+    QString m_lastExportedArchivePath;
+    QVector<LibreConnect::DeckSlide> m_lastExportedSlides;
+    QString m_lastExportedStudyPath;
 
     bool m_scanning = false;
     double m_scanProgress = 0.0;

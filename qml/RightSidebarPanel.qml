@@ -10,6 +10,7 @@ Rectangle {
     required property TinyAsrManager tinyAsrManager
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
+    property DeckPdfExporter deckPdfExporter: null
 
     property int activeTab: 0 // 0 = Chat, 1 = Transcript
 
@@ -100,6 +101,7 @@ Rectangle {
                 tinyAsrManager: root.tinyAsrManager
                 timelineEngine: root.timelineEngine
                 appSettings: root.appSettings
+                deckPdfExporter: root.deckPdfExporter
                 onSeekToRecordingTime: (recordingSec) => root.seekToRecordingTime(recordingSec)
             }
         }

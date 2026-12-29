@@ -49,6 +49,8 @@ Rectangle {
     property bool optPdfDarkBoard: false
     property string optPdfEnhancementMode: "crisp" // "original" | "crisp" | "print_bw"
     property bool optPdfStitchScrolling: false
+    property bool optPdfExportStudyPack: Boolean(transcriptEngine && transcriptEngine.hasTranscript && !transcriptEngine.transcribing)
+    property bool pdfStudyPackDirty: false
 
     readonly property bool isAudioPreset: root.selectedPreset === "audio"
     readonly property bool isPdfPreset: root.selectedPreset === "pdf"
@@ -158,6 +160,9 @@ Rectangle {
         function onStateChanged() {
             if (!root.speechSubtitlesDirty && root.transcriptEngine) {
                 root.optIncludeSpeechSubtitles = root.transcriptEngine.hasTranscript && !root.transcriptEngine.transcribing
+            }
+            if (!root.pdfStudyPackDirty && root.transcriptEngine) {
+                root.optPdfExportStudyPack = root.transcriptEngine.hasTranscript && !root.transcriptEngine.transcribing
             }
         }
     }
@@ -1518,6 +1523,18 @@ Rectangle {
                                 controlEnabled: !root.anyExporting
                                 onToggled: (v) => root.optPdfDarkBoard = v
                             }
+
+                            OptionToggle {
+                                visible: Boolean(root.transcriptEngine && root.transcriptEngine.hasTranscript)
+                                title: qsTr("Also save slide-aligned Markdown Study Pack (.md)")
+                                subtitle: qsTr("Saves a companion _study.md file aligned 1-to-1 with each exported PDF page for NotebookLM / AI")
+                                checked: root.optPdfExportStudyPack
+                                controlEnabled: !root.anyBusy
+                                onToggled: (v) => {
+                                    root.pdfStudyPackDirty = true
+                                    root.optPdfExportStudyPack = v
+                                }
+                            }
                         }
                     }
 
@@ -1672,6 +1689,15 @@ Rectangle {
                                 wrapMode: Text.Wrap
                             }
 
+                            Label {
+                                Layout.fillWidth: true
+                                visible: root.isPdfPreset && Boolean(root.deckPdfExporter && root.deckPdfExporter.lastExportedStudyPath !== "")
+                                text: qsTr("Companion slide-aligned Study Pack (.md) saved in the same folder.")
+                                color: "#bbf7d0"
+                                font.pixelSize: 11
+                                wrapMode: Text.Wrap
+                            }
+
                             RowLayout {
                                 spacing: 8
 
@@ -1778,7 +1804,12 @@ Rectangle {
                                     root.optPdfCropRect,
                                     root.optPdfEnhancementMode,
                                     root.optPdfStitchScrolling,
-                                    true
+                                    true,
+                                    root.transcriptEngine ? root.transcriptEngine.model : null,
+                                    root.optPdfExportStudyPack && Boolean(root.transcriptEngine && root.transcriptEngine.hasTranscript),
+                                    true,
+                                    Boolean(root.timelineEngine && root.timelineEngine.chatModel && root.timelineEngine.chatModel.totalCount > 0),
+                                    root.appSettings ? root.appSettings.uiLanguage : "fa"
                                 )
                             } else {
                                 root.exporter.startExport(
