@@ -23,6 +23,7 @@
 #include "FfmpegPlanBuilder.h"
 #include "FfmpegProgressParser.h"
 #include "ScreenshareSlideDetector.h"
+#include "SlidePostProcessor.h"
 #include "SrtSubtitleWriter.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
@@ -148,6 +149,9 @@ private slots:
     void testScreenshareSlideDetectorAlgorithm();
     void testScreenshareSlideDetectorFfmpegAndPdfEndToEnd();
     void testScreenshareCropRegionAndAdaptivePdf();
+    void testSlidePostProcessorNonContentFilter();
+    void testSlidePostProcessorEnhancementModes();
+    void testSlidePostProcessorVerticalStitchAndRepaginate();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1374,7 +1378,8 @@ void ExportTests::testScreenshareCropRegionAndAdaptivePdf()
     QSignalSpy expDoneSpy(&exporter, &DeckPdfExporter::exportFinished);
     QSignalSpy expFailSpy(&exporter, &DeckPdfExporter::exportFailed);
     exporter.startExport(&engine, &settings, croppedPdf, QStringLiteral("auto"),
-                         true, true, false, QStringLiteral("sensitive"), true, -1.0, -1.0, -1, cropRect);
+                         true, true, false, QStringLiteral("sensitive"), true, -1.0, -1.0, -1, cropRect,
+                         QStringLiteral("crisp"), true, true);
     QTRY_VERIFY_WITH_TIMEOUT(expDoneSpy.count() == 1 || expFailSpy.count() == 1, 20000);
     QVERIFY2(expFailSpy.isEmpty(), qPrintable(exporter.errorMessage()));
     QCOMPARE(exporter.exportedSlideCount(), 1);
@@ -1385,6 +1390,280 @@ void ExportTests::testScreenshareCropRegionAndAdaptivePdf()
         QCOMPARE(pdfDoc.pageCount(), 1);
     }
 #endif
+}
+
+void ExportTests::testSlidePostProcessorNonContentFilter()
+{
+    using namespace LibreConnect;
+
+    // 1) Pure blank white and pure blank dark canvases are non-content
+    QImage blankWhite(640, 360, QImage::Format_RGB32);
+    blankWhite.fill(QColor(250, 250, 250));
+    QVERIFY(isLikelyNonContentFrame(blankWhite));
+
+    QImage blankDark(640, 360, QImage::Format_RGB32);
+    blankDark.fill(QColor(18, 22, 28));
+    QVERIFY(isLikelyNonContentFrame(blankDark));
+
+    // 2) Adobe Connect "Your screen is being shared / Stop Sharing" mid-gray canvas
+    //    WITH a dense right-side Attendees/Chat sidebar must still be detected as non-content
+    QImage stopSharing(640, 360, QImage::Format_RGB32);
+    stopSharing.fill(QColor(138, 138, 138));
+    {
+        QPainter painter(&stopSharing);
+        painter.fillRect(QRect(175, 145, 110, 24), QColor(36, 36, 36));
+        painter.setPen(Qt::white);
+        painter.drawText(QRect(175, 145, 110, 24), Qt::AlignCenter, QStringLiteral("Stop Sharing"));
+        painter.fillRect(QRect(525, 0, 115, 360), QColor(245, 245, 245));
+        painter.setPen(QColor(30, 30, 30));
+        for (int y = 12; y < 350; y += 14) {
+            painter.drawLine(534, y, 630, y);
+            painter.drawLine(534, y + 4, 610, y + 4);
+        }
+    }
+    QVERIFY(isLikelyNonContentFrame(stopSharing));
+
+    // 3) Real handwritten/text white slide must NOT be filtered
+    QImage realSlide(640, 360, QImage::Format_RGB32);
+    realSlide.fill(QColor(242, 242, 240));
+    {
+        QPainter painter(&realSlide);
+        painter.setPen(QPen(QColor(20, 20, 25), 3));
+        for (int y = 40; y <= 300; y += 45) {
+            painter.drawLine(45, y, 540, y);
+            painter.drawEllipse(QRect(70, y - 14, 24, 18));
+            painter.drawLine(140, y - 12, 480, y + 8);
+        }
+    }
+    QVERIFY(!isLikelyNonContentFrame(realSlide));
+
+    // 4) Dark-mode code/terminal slide must NOT be filtered
+    QImage darkSlide(640, 360, QImage::Format_RGB32);
+    darkSlide.fill(QColor(24, 28, 36));
+    {
+        QPainter painter(&darkSlide);
+        painter.setPen(QPen(QColor(130, 200, 255), 3));
+        for (int y = 30; y <= 320; y += 26) {
+            painter.drawLine(36, y, 420 + (y % 90), y);
+        }
+    }
+    QVERIFY(!isLikelyNonContentFrame(darkSlide));
+}
+
+void ExportTests::testSlidePostProcessorEnhancementModes()
+{
+    using namespace LibreConnect;
+
+    QCOMPARE(parseSlideEnhancementMode(QStringLiteral("original")), SlideEnhancementMode::Original);
+    QCOMPARE(parseSlideEnhancementMode(QStringLiteral("crisp")), SlideEnhancementMode::CrispDocument);
+    QCOMPARE(parseSlideEnhancementMode(QStringLiteral("print_bw")), SlideEnhancementMode::PrintBw);
+    QCOMPARE(slideEnhancementModeToString(SlideEnhancementMode::CrispDocument), QStringLiteral("crisp"));
+
+    QImage raw(320, 240, QImage::Format_RGB32);
+    for (int y = 0; y < raw.height(); ++y) {
+        auto *row = reinterpret_cast<QRgb *>(raw.scanLine(y));
+        const int bg = 216 + (y * 14) / raw.height();
+        for (int x = 0; x < raw.width(); ++x) {
+            row[x] = qRgb(bg, bg, bg - 4);
+        }
+    }
+    {
+        QPainter painter(&raw);
+        painter.fillRect(QRect(24, 30, 260, 8), QColor(32, 32, 34));
+        painter.fillRect(QRect(24, 80, 120, 12), QColor(24, 82, 224));
+        painter.fillRect(QRect(24, 140, 220, 26), QColor(250, 246, 70));
+        painter.fillRect(QRect(40, 150, 180, 6), QColor(25, 25, 25));
+    }
+
+    const QImage orig = enhanceSlideImage(raw, SlideEnhancementMode::Original);
+    QCOMPARE(orig, raw);
+
+    const QImage crisp = enhanceSlideImage(raw, SlideEnhancementMode::CrispDocument);
+    QCOMPARE(crisp.size(), raw.size());
+    const QRgb crispPaper = crisp.pixel(200, 12);
+    QVERIFY2(qRed(crispPaper) >= 248 && qGreen(crispPaper) >= 248 && qBlue(crispPaper) >= 248,
+             qPrintable(QStringLiteral("Expected whitened paper >= 248, got (%1,%2,%3)")
+                            .arg(qRed(crispPaper)).arg(qGreen(crispPaper)).arg(qBlue(crispPaper))));
+    const QRgb crispBlue = crisp.pixel(60, 86);
+    QVERIFY2(qBlue(crispBlue) > qRed(crispBlue) + 120,
+             qPrintable(QStringLiteral("Expected vivid blue pen preserved, got (%1,%2,%3)")
+                            .arg(qRed(crispBlue)).arg(qGreen(crispBlue)).arg(qBlue(crispBlue))));
+    const QRgb crispYellow = crisp.pixel(230, 152);
+    QVERIFY2(qRed(crispYellow) >= 235 && qGreen(crispYellow) >= 235 && qBlue(crispYellow) <= 120,
+             qPrintable(QStringLiteral("Expected yellow highlighter preserved, got (%1,%2,%3)")
+                            .arg(qRed(crispYellow)).arg(qGreen(crispYellow)).arg(qBlue(crispYellow))));
+
+    const QImage bw = enhanceSlideImage(raw, SlideEnhancementMode::PrintBw);
+    QCOMPARE(bw.size(), raw.size());
+    const QRgb bwPaper = bw.pixel(200, 12);
+    QCOMPARE(qRed(bwPaper), 255);
+    const QRgb bwBlue = bw.pixel(60, 86);
+    QVERIFY2(qRed(bwBlue) < 85, qPrintable(QStringLiteral("Expected blue pen dark in PrintBw, got %1").arg(qRed(bwBlue))));
+    const QRgb bwYellowBg = bw.pixel(230, 152);
+    QVERIFY2(qRed(bwYellowBg) >= 220,
+             qPrintable(QStringLiteral("Expected bright yellow highlighter clean in PrintBw, got %1").arg(qRed(bwYellowBg))));
+    const QRgb bwInkOverYellow = bw.pixel(100, 153);
+    QVERIFY2(qRed(bwInkOverYellow) < 60,
+             qPrintable(QStringLiteral("Expected black ink over yellow crisp in PrintBw, got %1").arg(qRed(bwInkOverYellow))));
+
+    QImage darkSlide(320, 240, QImage::Format_RGB32);
+    darkSlide.fill(QColor(22, 26, 34));
+    {
+        QPainter painter(&darkSlide);
+        painter.fillRect(QRect(30, 50, 220, 10), QColor(235, 240, 245));
+    }
+    const QImage darkCrisp = enhanceSlideImage(darkSlide, SlideEnhancementMode::CrispDocument);
+    QVERIFY(qRed(darkCrisp.pixel(10, 10)) < 50);
+    const QImage darkBw = enhanceSlideImage(darkSlide, SlideEnhancementMode::PrintBw);
+    QVERIFY(qRed(darkBw.pixel(10, 10)) >= 230);
+    QVERIFY(qRed(darkBw.pixel(100, 55)) <= 40);
+}
+
+void ExportTests::testSlidePostProcessorVerticalStitchAndRepaginate()
+{
+    using namespace LibreConnect;
+
+    QImage tallDoc(420, 500, QImage::Format_RGB32);
+    tallDoc.fill(QColor(246, 246, 246));
+    {
+        QPainter painter(&tallDoc);
+        struct LineSpec { int y; int x; int w; int h; };
+        const LineSpec specs[] = {
+            {  20,  28, 310, 10 },
+            {  44,  48, 220,  8 },
+            {  78,  24, 350, 12 },
+            { 118,  60, 180, 10 },
+            { 160,  30, 340,  9 },
+            { 204,  80, 250, 12 },
+            { 246,  24, 290, 10 },
+            { 305,  40, 320, 11 },
+            { 346,  28, 210, 10 },
+            { 388,  52, 330, 12 },
+            { 434,  34, 280, 10 },
+            { 468,  70, 240,  9 }
+        };
+        for (int i = 0; i < 12; ++i) {
+            const auto &s = specs[i];
+            painter.fillRect(QRect(s.x, s.y, s.w, s.h), QColor(24, 24, 28));
+            painter.drawRect(QRect(s.x + (i * 19) % 140, s.y - 4, 18, s.h + 8));
+        }
+    }
+
+    const QImage frameA = tallDoc.copy(0, 0, 420, 300);
+    QImage frameB = tallDoc.copy(0, 190, 420, 300);
+    {
+        QPainter painter(&frameB);
+        painter.fillRect(QRect(340, 40, 40, 10), QColor(20, 75, 230));
+    }
+
+    double zncc = 0.0;
+    const std::optional<int> overlap = findVerticalOverlapPx(frameA, frameB, &zncc);
+    QVERIFY2(overlap.has_value(), "Expected vertical overlap to be detected");
+    QVERIFY2(std::abs(*overlap - 110) <= 3,
+             qPrintable(QStringLiteral("Expected overlap ~110px, got %1px (zncc=%2)").arg(*overlap).arg(zncc)));
+    QVERIFY2(zncc >= 0.70, qPrintable(QStringLiteral("Expected high ZNCC >= 0.70, got %1").arg(zncc)));
+
+    QImage unrelated(420, 300, QImage::Format_RGB32);
+    unrelated.fill(QColor(245, 245, 245));
+    {
+        QPainter painter(&unrelated);
+        painter.setPen(QPen(QColor(20, 20, 20), 4));
+        painter.drawEllipse(QRect(90, 60, 220, 160));
+    }
+    QVERIFY(!findVerticalOverlapPx(frameB, unrelated).has_value());
+
+    QImage blank(420, 300, QImage::Format_RGB32);
+    blank.fill(QColor(140, 140, 140));
+
+    QVector<SlidePostProcessInput> inputs;
+    inputs.push_back(SlidePostProcessInput{frameA, QStringLiteral("Slide 1"), 10.0, 20.0, true});
+    inputs.push_back(SlidePostProcessInput{frameB, QStringLiteral("Slide 2"), 25.0, 35.0, true});
+    inputs.push_back(SlidePostProcessInput{unrelated, QStringLiteral("Slide 3"), 40.0, 50.0, true});
+    inputs.push_back(SlidePostProcessInput{blank, QStringLiteral("Slide 4"), 55.0, 60.0, true});
+
+    SlidePostProcessOptions cfg;
+    cfg.enhancementMode = SlideEnhancementMode::CrispDocument;
+    cfg.stitchScrollingPages = true;
+    cfg.filterNonContentFrames = true;
+
+    const QVector<StitchedSlidePage> out = postProcessSlideDeck(inputs, cfg);
+    QVERIFY2(out.size() == 3, qPrintable(QStringLiteral("Expected 3 clean output pages (2 stitched + 1 unrelated), got %1").arg(out.size())));
+    QCOMPARE(out.at(0).mergedSourceCount, 2);
+    QCOMPARE(out.at(1).mergedSourceCount, 2);
+    QCOMPARE(out.at(2).mergedSourceCount, 1);
+    QVERIFY2(std::abs((out.at(0).image.height() + out.at(1).image.height()) - 490) <= 3,
+             qPrintable(QStringLiteral("Expected stitched total height ~490px, got %1").arg(out.at(0).image.height() + out.at(1).image.height())));
+
+    QVector<SlidePostProcessInput> onlyBlank;
+    onlyBlank.push_back(SlidePostProcessInput{blank, QStringLiteral("Blank"), 1.0, 2.0, true});
+    const QVector<StitchedSlidePage> safeOut = postProcessSlideDeck(onlyBlank, cfg);
+    QCOMPARE(safeOut.size(), 1);
+
+    // 3) Bidirectional upward-then-downward scroll stitching (mid -> scroll UP -> scroll DOWN)
+    QImage tallBidir(420, 560, QImage::Format_RGB32);
+    tallBidir.fill(QColor(246, 246, 246));
+    {
+        QPainter painter(&tallBidir);
+        struct BidirLine { int y; int x; int w; int h; int boxX; };
+        const BidirLine lines[] = {
+            {  18,  26, 290, 10,  60 },
+            {  52,  90, 210, 12, 240 },
+            {  92,  24, 340,  9, 130 },
+            { 138, 110, 180, 14, 150 },
+            { 176,  30, 310,  8,  44 },
+            { 218,  70, 260, 11, 290 },
+            { 252,  24, 190, 10,  95 },
+            { 298, 130, 240, 13, 180 },
+            { 336,  28, 320,  9,  70 },
+            { 382,  60, 200, 12, 220 },
+            { 420,  24, 350, 10, 310 },
+            { 464, 100, 190, 11, 125 },
+            { 502,  36, 280,  9, 250 },
+            { 534,  80, 230, 10, 160 }
+        };
+        for (const auto &ln : lines) {
+            painter.fillRect(QRect(ln.x, ln.y, ln.w, ln.h), QColor(24, 24, 28));
+            painter.drawRect(QRect(ln.boxX, ln.y - 4, 22, ln.h + 8));
+        }
+    }
+    const QImage bidirMid = tallBidir.copy(0, 120, 420, 300);
+    const QImage bidirTop = tallBidir.copy(0, 0, 420, 300);
+    const QImage bidirBot = tallBidir.copy(0, 260, 420, 300);
+
+    QVector<SlidePostProcessInput> bidirInputs;
+    bidirInputs.push_back(SlidePostProcessInput{bidirMid, QStringLiteral("Mid"), 10.0, 20.0, true});
+    bidirInputs.push_back(SlidePostProcessInput{bidirTop, QStringLiteral("Up"), 25.0, 35.0, true});
+    bidirInputs.push_back(SlidePostProcessInput{bidirBot, QStringLiteral("Down"), 40.0, 50.0, true});
+
+    const QVector<StitchedSlidePage> bidirOut = postProcessSlideDeck(bidirInputs, cfg);
+    QVERIFY2(bidirOut.size() == 2,
+             qPrintable(QStringLiteral("Expected 2 repaginated pages from upward+downward stitch, got %1").arg(bidirOut.size())));
+    QCOMPARE(bidirOut.at(0).mergedSourceCount, 3);
+    QCOMPARE(bidirOut.at(1).mergedSourceCount, 3);
+    const int bidirTotalH = bidirOut.at(0).image.height() + bidirOut.at(1).image.height();
+    QVERIFY2(std::abs(bidirTotalH - 560) <= 4,
+             qPrintable(QStringLiteral("Expected bidirectional stitched height ~560px, got %1").arg(bidirTotalH)));
+
+    // 4) Non-adjacent shifted duplicate suppression (A -> unrelated -> A shifted 18px with extra blue pen)
+    QImage shiftedRevisit = tallDoc.copy(0, 18, 420, 300);
+    {
+        QPainter painter(&shiftedRevisit);
+        painter.fillRect(QRect(330, 80, 36, 12), QColor(20, 75, 230));
+    }
+    QVector<SlidePostProcessInput> revisitInputs;
+    revisitInputs.push_back(SlidePostProcessInput{frameA, QStringLiteral("First"), 10.0, 20.0, true});
+    revisitInputs.push_back(SlidePostProcessInput{unrelated, QStringLiteral("Other"), 30.0, 40.0, true});
+    revisitInputs.push_back(SlidePostProcessInput{shiftedRevisit, QStringLiteral("Revisit"), 50.0, 60.0, true});
+
+    const QVector<StitchedSlidePage> revisitOut = postProcessSlideDeck(revisitInputs, cfg);
+    QVERIFY2(revisitOut.size() == 2,
+             qPrintable(QStringLiteral("Expected non-adjacent shifted revisit to be suppressed (2 pages), got %1").arg(revisitOut.size())));
+    QCOMPARE(revisitOut.at(0).mergedSourceCount, 2);
+    QCOMPARE(revisitOut.at(1).mergedSourceCount, 1);
+    const QColor compositedBlue = revisitOut.at(0).image.pixelColor(348, 104);
+    QVERIFY2(compositedBlue.blue() > compositedBlue.red() + 60,
+             qPrintable(QStringLiteral("Expected revisit blue annotation to be preserved, got rgb(%1,%2,%3)")
+                            .arg(compositedBlue.red()).arg(compositedBlue.green()).arg(compositedBlue.blue())));
 }
 
 QTEST_MAIN(ExportTests)

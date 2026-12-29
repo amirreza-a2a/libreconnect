@@ -107,7 +107,10 @@ public:
                                  double customChangeRatio = -1.0,
                                  double customMinDurationSec = -1.0,
                                  int mergeSmallScrollsMode = -1,
-                                 const QRectF &cropRect = QRectF(0.0, 0.0, 1.0, 1.0));
+                                 const QRectF &cropRect = QRectF(0.0, 0.0, 1.0, 1.0),
+                                 const QString &enhancementMode = QStringLiteral("original"),
+                                 bool stitchScrollingPages = false,
+                                 bool filterNonContentFrames = true);
 
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE void resetStatus();

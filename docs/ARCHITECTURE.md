@@ -138,7 +138,11 @@ Free-function namespaces:
 - `namespace LibreConnect` ([`FfmpegPlanBuilder.h`](../src/export/FfmpegPlanBuilder.h)): `ExportPreset` (`Telegram`, `Hd`, `Audio`), `ExportPipelineKind`, `parseExportPreset()`, `presetSpec()`, `buildAudioFilterGraph()`, `buildFfmpegPlan()`, and `buildDeepFilterCliArgs()`.
 - `namespace LibreConnect` ([`SrtSubtitleWriter.h`](../src/export/SrtSubtitleWriter.h)): `formatSrtTime()`, `formatChatSrt()`, and `writeChatSrtFile()`.
 - `namespace LibreConnect` ([`DeckSlide.h`](../src/export/DeckSlide.h), [`DeckSlideExtractor.h`](../src/export/DeckSlideExtractor.h)): Shared `DeckSlide` model and pure C++20 extractors (`extractNativeSlides()`, `extractBookmarkSlides()`, `mergeDeckSlides()`, `collectDeckSlides()`, `resolveVideoSegmentAt()`).
-- `namespace LibreConnect` ([`ScreenshareSlideDetector.h`](../src/export/ScreenshareSlideDetector.h)): Zero-extra-dependency 4-stage screenshare slide detector (`160x90` FFmpeg raw grayscale pipe, `8x6` block-SAD anchor comparison + P75 motion stability for webcam/cursor/handwriting immunity, 64-bit dHash + edge-density revisit deduplication).
+- `namespace LibreConnect` ([`ScreenshareSlideDetector.h`](../src/export/ScreenshareSlideDetector.h)): Zero-extra-dependency 4-stage screenshare slide detector (`160x90` FFmpeg raw grayscale pipe, `8x6` block-SAD anchor comparison + P75 motion stability for webcam/cursor/handwriting immunity, vertical scroll-merge calibration, normalized crop-region support, and 64-bit dHash + edge-density revisit deduplication).
+- `namespace LibreConnect` ([`SlidePostProcessor.h`](../src/export/SlidePostProcessor.h)): Zero-extra-dependency C++20 post-processing pipeline for exported screenshare decks:
+  1. **Non-content screen filter (`isLikelyNonContentFrame`)**: detects blank canvases and Adobe Connect uniform mid-gray `"Your screen is being shared / Stop Sharing"` overlays (evaluating main left-pane edge density so active right-side Attendees/Chat panels do not cause false negatives); auto-unchecks matches in the scan preview strip and filters them in direct export.
+  2. **Document readability enhancement (`enhanceSlideImage`)**: three modes (`Original`, `CrispDocument`, `PrintBw`). `CrispDocument` estimates slowly varying paper illumination via separable morphological closing + box smoothing, applies guarded `254 / bg` gain with chroma-spread protection (`chroma > 22`) to keep colored pens and yellow highlighters vivid, skips paper whitening on dark-mode slides (`P75 luma < 165`), and finishes with a luminance-only thresholded 3×3 unsharp mask. `PrintBw` produces high-contrast anti-aliased monochrome with min-channel ink preservation for colored pens while keeping bright highlighters white so overlaid text stays legible, and inverts dark-mode slides for ink-saving printing.
+  3. **Bidirectional scroll stitching, shifted duplicate suppression & whitespace-aware re-pagination (`findVerticalOverlapPx`, `postProcessSlideDeck`)**: opt-in coarse-to-fine interior Sobel-edge ZNCC matcher (`ZNCC >= 0.78`, `SAD <= 20`) suppresses non-adjacent vertically shifted revisits (`overlap >= 72%`, compositing newly drawn ink onto the original strip), stitches consecutive scrolling PDF/OneNote captures bidirectionally (downward, upward prepend, and contained backtracks, `overlap >= 10%`) with ink-preserving seam blending, and re-paginates tall strips on minimum-ink / PDF-page-gap rows so formulas are never split across page breaks.
 
 ### QML layer (`qml/`, 33 files)
 
@@ -151,7 +155,7 @@ Following the Phase 2B modularization, `NativeLivePanel`, `LiveClassView`, and `
 - Web session and batch download (3): `WebProfileHost.qml`, `BatchDownloadDialog.qml`, `DownloadBanner.qml`.
 - Live class, WebView bridge, and Native Live (8): `LiveClassView.qml`, `LiveClassToolbar.qml`, `LiveHiddenBridge.qml`, `LiveWebDialogs.qml`, `NativeLivePanel.qml`, `NativeLiveHeaderBar.qml`, `NativeLiveSidebar.qml`, `NativeLiveDevicePopup.qml`.
 - Settings & i18n (7): `SettingsDialog.qml`, `SettingsSectionCard.qml`, `SettingsToggleRow.qml`, `SettingsPlaybackSection.qml`, `SettingsServerSection.qml`, `SettingsPrivacySection.qml`, `LanguagePickerDialog.qml`.
-- Export (1): `ExportDialog.qml`.
+- Export (2): `ExportDialog.qml`, `SlideCropDialog.qml`.
 
 ### Test suites (`tests/`, 6 CTest targets + `TestHelpers.h`)
 
@@ -160,7 +164,7 @@ All suites run with `QStandardPaths::setTestModeEnabled(true)` and isolated temp
 - `CoreTests`: `AudioFilterChain`, bundled `bd.rnnn`, `AppSettings` migrations, `DeepFilterManager`, `LibraryModel`, `DeepLinkParser`, `FormatUtils`, `SingleInstanceGuard`, `FfmpegLocator`.
 - `PlayerTests`: `MpvItem` filter error detection, native FLV probe, nested ZIP handling, `WhiteboardEngine`, `ChatModel`, Unicode/Persian ZIP extraction.
 - `LiveTests`: `LiveProtocolCodec`, `LiveRoomState`, `LiveMediaRelay`, `LiveRoomBootstrap`, `LiveRoomClient`, `LiveFlvMuxer`, `LiveFlvTagReader`, `LiveMediaPublisher`, `LiveSessionRecorder`, PDF download interstitials.
-- `ExportTests`: `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser`.
+- `ExportTests`: `FfmpegPlanBuilder`, DeepFilter export pre-pass planning, `SrtSubtitleWriter`, `FfmpegProgressParser`, `DeckSlideExtractor`, `ScreenshareSlideDetector`, `SlidePostProcessor`, and `DeckPdfExporter`.
 - `WebTests`: `RecordingQueueModel`, `ServerProfileStore`, `HostCookieStore`, `DownloadPayloadUtils`, `WebSessionManager` portal/cookie/fallback rules.
 - `QmlSmokeTests`: Offscreen loading and interactive contract checks for `LibraryPanel` and all QML components.
 

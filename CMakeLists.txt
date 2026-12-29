@@ -228,6 +228,8 @@ qt_add_qml_module(libreconnect_lib
         src/export/DeckSlideExtractor.cpp
         src/export/ScreenshareSlideDetector.h
         src/export/ScreenshareSlideDetector.cpp
+        src/export/SlidePostProcessor.h
+        src/export/SlidePostProcessor.cpp
         src/export/DeckPdfExporter.h
         src/export/DeckPdfExporter.cpp
         src/export/VideoExporter.h

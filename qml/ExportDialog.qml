@@ -47,6 +47,8 @@ Rectangle {
     property bool optPdfIncludeAnnotations: true
     property bool optPdfIncludeFooter: true
     property bool optPdfDarkBoard: false
+    property string optPdfEnhancementMode: "crisp" // "original" | "crisp" | "print_bw"
+    property bool optPdfStitchScrolling: false
 
     readonly property bool isAudioPreset: root.selectedPreset === "audio"
     readonly property bool isPdfPreset: root.selectedPreset === "pdf"
@@ -1420,6 +1422,77 @@ Rectangle {
                                 }
                             }
 
+                            // Production Post-Processing Controls (Document Enhancement & Scroll Stitching)
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.timelineEngine.hasScreenshare && root.optPdfSourceMode !== "native"
+                                spacing: 10
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: "#1e293b"
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Document enhancement")
+                                            color: "#f1f5f9"
+                                            font.pixelSize: 12
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: root.optPdfEnhancementMode === "crisp"
+                                                  ? qsTr("Whitens paper background and sharpens handwriting while preserving colored pens & highlights")
+                                                  : (root.optPdfEnhancementMode === "print_bw"
+                                                     ? qsTr("High-contrast monochrome optimized for crisp laser printing (inverts dark slides)")
+                                                     : qsTr("Keeps raw captured video frames unchanged"))
+                                            color: "#94a3b8"
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        spacing: 4
+                                        enabled: !root.anyBusy
+
+                                        Repeater {
+                                            model: [
+                                                { id: "original", label: qsTr("Original") },
+                                                { id: "crisp", label: qsTr("Crisp") },
+                                                { id: "print_bw", label: qsTr("Print B&W") }
+                                            ]
+
+                                            AppButton {
+                                                required property var modelData
+                                                compact: true
+                                                active: root.optPdfEnhancementMode === modelData.id
+                                                text: modelData.label
+                                                onClicked: root.optPdfEnhancementMode = modelData.id
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OptionToggle {
+                                    title: qsTr("Stitch scrolling pages & remove overlap")
+                                    subtitle: qsTr("Detects vertical overlaps between consecutive PDF or OneNote captures, merges them seamlessly, and splits on whitespace")
+                                    checked: root.optPdfStitchScrolling
+                                    controlEnabled: !root.anyBusy
+                                    onToggled: (v) => root.optPdfStitchScrolling = v
+                                }
+                            }
+
                             OptionToggle {
                                 visible: root.hasNativeSlides
                                 title: qsTr("Include instructor handwriting & annotations")
@@ -1702,7 +1775,10 @@ Rectangle {
                                     root.isPdfCustomCalib ? (root.optPdfCustomChangePercent / 100.0) : -1.0,
                                     root.isPdfCustomCalib ? root.optPdfCustomMinDuration : -1.0,
                                     root.isPdfCustomCalib ? (root.optPdfMergeSmallScrolls ? 1 : 0) : -1,
-                                    root.optPdfCropRect
+                                    root.optPdfCropRect,
+                                    root.optPdfEnhancementMode,
+                                    root.optPdfStitchScrolling,
+                                    true
                                 )
                             } else {
                                 root.exporter.startExport(
