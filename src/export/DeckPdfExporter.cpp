@@ -3,6 +3,7 @@
 #include "AppSettings.h"
 #include "DeckSlideExtractor.h"
 #include "FfmpegLocator.h"
+#include "ScreenshareSlideDetector.h"
 #include "TimelineEngine.h"
 #include "TimelineModels.h"
 #include "WhiteboardEngine.h"
@@ -26,6 +27,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <QVariantMap>
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +36,23 @@
 #include <system_error>
 
 namespace {
+
+QString detectConfigSignature(const LibreConnect::ScreenshareDetectConfig &cfg)
+{
+    const QRectF c = LibreConnect::normalizeCropRect(cfg.cropRect);
+    return QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9|%10|%11")
+        .arg(cfg.changedBlockRatioThreshold, 0, 'f', 4)
+        .arg(cfg.minSlideDurationSec, 0, 'f', 2)
+        .arg(cfg.deduplicateRevisits ? 1 : 0)
+        .arg(cfg.dedupHammingThreshold)
+        .arg(cfg.mergeSmallScrolls ? 1 : 0)
+        .arg(cfg.maxSmallScrollShiftPx)
+        .arg(cfg.blockSadThreshold, 0, 'f', 2)
+        .arg(c.x(), 0, 'f', 4)
+        .arg(c.y(), 0, 'f', 4)
+        .arg(c.width(), 0, 'f', 4)
+        .arg(c.height(), 0, 'f', 4);
+}
 
 struct DeckPdfJob {
     quint64 generation = 0;
@@ -46,9 +65,38 @@ struct DeckPdfJob {
     bool includeHeaderFooter = true;
     bool darkBoard = false;
     bool hasWhiteboard = false;
+    bool runAutoDetectInWorker = false;
+    LibreConnect::ScreenshareDetectConfig detectConfig;
     QVector<LibreConnect::DeckSlide> slides;
+    QVector<LibreConnect::DeckSlide> extraBookmarkSlides;
     QVector<LibreConnect::MediaSegment> videoSegments;
     LibreConnect::WhiteboardExportSnapshot wbSnapshot;
+    std::shared_ptr<QTemporaryDir> sourceTempDir;
+};
+
+struct ScreenshareScanJob {
+    quint64 generation = 0;
+    std::shared_ptr<std::atomic<bool>> cancelToken;
+    QString ffmpegExe;
+    QString archivePath;
+    double totalDuration = 1.0;
+    LibreConnect::ScreenshareDetectConfig detectConfig;
+    QVector<LibreConnect::MediaSegment> videoSegments;
+    std::shared_ptr<QTemporaryDir> sourceTempDir;
+};
+
+struct ScannedSlidePayload {
+    LibreConnect::DeckSlide slide;
+    QString thumbnailUrl;
+};
+
+struct CropPreviewJob {
+    quint64 generation = 0;
+    std::shared_ptr<std::atomic<bool>> cancelToken;
+    QString ffmpegExe;
+    QString videoPath;
+    double segmentOffsetSec = 0.0;
+    double timelineTimeSec = 0.0;
     std::shared_ptr<QTemporaryDir> sourceTempDir;
 };
 
@@ -101,13 +149,54 @@ bool atomicReplaceFile(const QString &sourcePath, const QString &destPath, QStri
     return true;
 }
 
+QVector<LibreConnect::DeckSlide> mergeSlidesChronologically(
+    const QVector<LibreConnect::DeckSlide> &autoSlides,
+    const QVector<LibreConnect::DeckSlide> &bookmarkSlides)
+{
+    QVector<LibreConnect::DeckSlide> merged;
+    merged.reserve(autoSlides.size() + bookmarkSlides.size());
+    for (const auto &s : autoSlides) {
+        merged.push_back(s);
+    }
+    for (const auto &bm : bookmarkSlides) {
+        bool replaced = false;
+        for (auto &existing : merged) {
+            if (std::abs(existing.captureSec - bm.captureSec) < 1.5) {
+                if (bm.hasCustomTitle && !existing.hasCustomTitle) {
+                    existing.title = bm.title;
+                    existing.hasCustomTitle = true;
+                }
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            merged.push_back(bm);
+        }
+    }
+    std::stable_sort(merged.begin(), merged.end(), [](const LibreConnect::DeckSlide &a, const LibreConnect::DeckSlide &b) {
+        return a.captureSec < b.captureSec;
+    });
+    return merged;
+}
+
+QString missingFfmpegMessage()
+{
+#ifdef Q_OS_WIN
+    return DeckPdfExporter::tr("FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.");
+#else
+    return DeckPdfExporter::tr("FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).");
+#endif
+}
+
 template <typename CancelFn>
 QImage extractVideoFrameViaFfmpeg(const QString &ffmpegExe,
                                   const QString &videoPath,
                                   double offsetSec,
                                   const CancelFn &isCancelled,
                                   bool &cancelledOut,
-                                  QString &errorOut)
+                                  QString &errorOut,
+                                  int maxWidth = 0)
 {
     if (ffmpegExe.isEmpty()) {
         errorOut = DeckPdfExporter::tr("FFmpeg is required to capture screen-share frames.");
@@ -131,6 +220,10 @@ QImage extractVideoFrameViaFfmpeg(const QString &ffmpegExe,
         } else {
             args << QStringLiteral("-i") << videoPath
                  << QStringLiteral("-ss") << seekStr;
+        }
+        if (maxWidth > 0) {
+            args << QStringLiteral("-vf")
+                 << QStringLiteral("scale='min(%1,iw)':-2").arg(maxWidth);
         }
         args << QStringLiteral("-frames:v") << QStringLiteral("1")
              << QStringLiteral("-f") << QStringLiteral("image2pipe")
@@ -267,10 +360,51 @@ DeckPdfExporter::~DeckPdfExporter()
 {
     m_alive->store(false, std::memory_order_release);
     cancelExportInternal(false);
+    cancelScanInternal(false);
+    if (m_cropPreviewCancelToken) {
+        m_cropPreviewCancelToken->store(true, std::memory_order_relaxed);
+    }
     if (m_worker) {
         m_worker->wait(5000);
         m_worker = nullptr;
     }
+    if (m_scanWorker) {
+        m_scanWorker->wait(5000);
+        m_scanWorker = nullptr;
+    }
+    if (m_cropPreviewWorker) {
+        m_cropPreviewWorker->wait(5000);
+        m_cropPreviewWorker = nullptr;
+    }
+}
+
+QVariantList DeckPdfExporter::detectedSlides() const
+{
+    QVariantList out;
+    out.reserve(m_detectedEntries.size());
+    for (int i = 0; i < m_detectedEntries.size(); ++i) {
+        const DetectedSlideEntry &entry = m_detectedEntries.at(i);
+        QVariantMap row;
+        row.insert(QStringLiteral("index"), i);
+        row.insert(QStringLiteral("captureSec"), entry.slide.captureSec);
+        row.insert(QStringLiteral("timeText"), formatTimestamp(entry.slide.captureSec));
+        row.insert(QStringLiteral("title"), entry.slide.title);
+        row.insert(QStringLiteral("thumbnailUrl"), entry.thumbnailUrl);
+        row.insert(QStringLiteral("selected"), entry.selected);
+        out.push_back(row);
+    }
+    return out;
+}
+
+int DeckPdfExporter::selectedDetectedSlideCount() const
+{
+    int count = 0;
+    for (const DetectedSlideEntry &entry : m_detectedEntries) {
+        if (entry.selected) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 QString DeckPdfExporter::formatBytes(qint64 bytes)
@@ -299,6 +433,27 @@ QString DeckPdfExporter::formatTimestamp(double seconds)
     return QStringLiteral("%1:%2")
         .arg(m, 2, 10, QLatin1Char('0'))
         .arg(s, 2, 10, QLatin1Char('0'));
+}
+
+QImage DeckPdfExporter::applyNormalizedCrop(const QImage &frame, const QRectF &cropRect)
+{
+    if (frame.isNull()) {
+        return frame;
+    }
+    const QRectF norm = LibreConnect::normalizeCropRect(cropRect);
+    if (!LibreConnect::hasActiveCropRect(norm)) {
+        return frame;
+    }
+    const int fw = frame.width();
+    const int fh = frame.height();
+    if (fw < 4 || fh < 4) {
+        return frame;
+    }
+    const int x = std::clamp(static_cast<int>(std::round(norm.x() * fw)), 0, fw - 2);
+    const int y = std::clamp(static_cast<int>(std::round(norm.y() * fh)), 0, fh - 2);
+    const int w = std::clamp(static_cast<int>(std::round(norm.width() * fw)), 2, fw - x);
+    const int h = std::clamp(static_cast<int>(std::round(norm.height() * fh)), 2, fh - y);
+    return frame.copy(x, y, w, h);
 }
 
 QString DeckPdfExporter::suggestOutputPath(TimelineEngine *engine, const QString &defaultDir) const
@@ -342,11 +497,36 @@ int DeckPdfExporter::countAvailableSlides(TimelineEngine *engine,
     if (!engine || !engine->loaded()) {
         return 0;
     }
+
     const auto mode = LibreConnect::parseDeckExportSourceMode(sourceMode);
+    const bool hasNativeWhiteboard = engine->whiteboardEngine() && engine->whiteboardEngine()->hasContent();
+    const bool hasScannedCurrent = !m_detectedEntries.isEmpty() && m_scannedArchivePath == engine->archivePath();
+
+    if (mode == LibreConnect::DeckExportSourceMode::AutoScreenshare) {
+        return hasScannedCurrent ? selectedDetectedSlideCount() : 0;
+    }
+
+    if (mode == LibreConnect::DeckExportSourceMode::Combined && engine->hasScreenshare() && !hasNativeWhiteboard) {
+        QVector<LibreConnect::DeckSlide> selectedAuto;
+        if (hasScannedCurrent) {
+            for (const DetectedSlideEntry &entry : m_detectedEntries) {
+                if (entry.selected) {
+                    selectedAuto.push_back(entry.slide);
+                }
+            }
+        }
+        const QVariantList bookmarks = appSettings ? appSettings->loadBookmarks(engine->archivePath()) : QVariantList{};
+        const QVector<LibreConnect::DeckSlide> bmSlides = LibreConnect::collectDeckSlides(
+            {},
+            bookmarks,
+            engine->totalDuration(),
+            true,
+            LibreConnect::DeckExportSourceMode::Bookmarks);
+        return static_cast<int>(mergeSlidesChronologically(selectedAuto, bmSlides).size());
+    }
+
     LibreConnect::WhiteboardExportSnapshot snap;
-    if (mode != LibreConnect::DeckExportSourceMode::Bookmarks
-        && engine->whiteboardEngine()
-        && engine->whiteboardEngine()->hasContent()) {
+    if (mode != LibreConnect::DeckExportSourceMode::Bookmarks && hasNativeWhiteboard) {
         snap = engine->whiteboardEngine()->createExportSnapshot();
     }
     const QVariantList bookmarks = (mode != LibreConnect::DeckExportSourceMode::NativeSlides && appSettings)
@@ -359,6 +539,427 @@ int DeckPdfExporter::countAvailableSlides(TimelineEngine *engine,
         engine->hasScreenshare(),
         mode);
     return static_cast<int>(slides.size());
+}
+
+void DeckPdfExporter::toggleDetectedSlide(int index)
+{
+    if (m_scanning || m_exporting || index < 0 || index >= m_detectedEntries.size()) {
+        return;
+    }
+    m_detectedEntries[index].selected = !m_detectedEntries[index].selected;
+    emit detectedSlidesChanged();
+}
+
+void DeckPdfExporter::setAllDetectedSlidesSelected(bool selected)
+{
+    if (m_scanning || m_exporting || m_detectedEntries.isEmpty()) {
+        return;
+    }
+    bool changed = false;
+    for (DetectedSlideEntry &entry : m_detectedEntries) {
+        if (entry.selected != selected) {
+            entry.selected = selected;
+            changed = true;
+        }
+    }
+    if (changed) {
+        emit detectedSlidesChanged();
+    }
+}
+
+void DeckPdfExporter::clearDetectedSlides()
+{
+    if (m_scanning) {
+        return;
+    }
+    const bool hadAny = !m_detectedEntries.isEmpty() || !m_scannedArchivePath.isEmpty() || !m_scanErrorMessage.isEmpty();
+    m_detectedEntries.clear();
+    m_scannedArchivePath.clear();
+    m_scannedConfigSignature.clear();
+    m_thumbTempDir.reset();
+    m_scanErrorMessage.clear();
+    m_scanProgress = 0.0;
+    m_scanStageText.clear();
+    if (hadAny) {
+        emit detectedSlidesChanged();
+        emit scanStateChanged();
+        emit scanProgressChanged();
+    }
+}
+
+void DeckPdfExporter::cancelScan()
+{
+    cancelScanInternal(true);
+}
+
+void DeckPdfExporter::cancelScanInternal(bool emitSignals)
+{
+    if (m_scanCancelToken) {
+        m_scanCancelToken->store(true, std::memory_order_relaxed);
+    }
+    if (m_scanning) {
+        m_scanStageText = tr("Canceling slide scan...");
+        if (emitSignals) {
+            emit scanProgressChanged();
+        }
+    }
+}
+
+void DeckPdfExporter::clearCropPreview()
+{
+    if (m_cropPreviewCancelToken) {
+        m_cropPreviewCancelToken->store(true, std::memory_order_relaxed);
+    }
+    ++m_cropPreviewGeneration;
+    const bool hadAny = !m_cropPreviewUrl.isEmpty() || m_cropPreviewLoading || !m_cropPreviewError.isEmpty();
+    m_cropPreviewUrl.clear();
+    m_cropPreviewLoading = false;
+    m_cropPreviewError.clear();
+    m_cropPreviewTempDir.reset();
+    if (hadAny) {
+        emit cropPreviewChanged();
+    }
+}
+
+void DeckPdfExporter::loadCropPreviewFrame(TimelineEngine *engine, double timeSec)
+{
+    if (!engine || !engine->loaded() || !engine->hasScreenshare() || engine->videoSegments().isEmpty()) {
+        m_cropPreviewLoading = false;
+        m_cropPreviewError = tr("This session does not contain a screen-share video stream.");
+        emit cropPreviewChanged();
+        return;
+    }
+
+    if (m_ffmpegExecutable.isEmpty()) {
+        m_ffmpegExecutable = LibreConnect::FfmpegLocator::findFfmpegExecutable();
+    }
+    if (m_ffmpegExecutable.isEmpty()) {
+        m_cropPreviewLoading = false;
+        m_cropPreviewError = missingFfmpegMessage();
+        emit cropPreviewChanged();
+        return;
+    }
+
+    const double totalDur = std::max(1.0, engine->totalDuration());
+    double targetSec = timeSec;
+    if (!std::isfinite(targetSec) || targetSec < 0.0) {
+        targetSec = std::min(totalDur * 0.25, 120.0);
+    }
+    targetSec = std::clamp(targetSec, 0.0, std::max(0.0, totalDur - 0.1));
+
+    const auto segMatch = LibreConnect::resolveVideoSegmentAt(engine->videoSegments(), targetSec);
+    if (!segMatch) {
+        m_cropPreviewLoading = false;
+        m_cropPreviewError = tr("No screen-share video segment covers timestamp %1.").arg(formatTimestamp(targetSec));
+        emit cropPreviewChanged();
+        return;
+    }
+
+    if (m_cropPreviewCancelToken) {
+        m_cropPreviewCancelToken->store(true, std::memory_order_relaxed);
+    }
+
+    auto cancelToken = std::make_shared<std::atomic<bool>>(false);
+    auto job = std::make_shared<CropPreviewJob>();
+    job->generation = ++m_cropPreviewGeneration;
+    job->cancelToken = cancelToken;
+    job->ffmpegExe = m_ffmpegExecutable;
+    job->videoPath = segMatch->first;
+    job->segmentOffsetSec = segMatch->second;
+    job->timelineTimeSec = targetSec;
+    job->sourceTempDir = engine->tempDirHandle();
+
+    m_cropPreviewCancelToken = cancelToken;
+    m_cropPreviewLoading = true;
+    m_cropPreviewTimeSec = targetSec;
+    m_cropPreviewError.clear();
+    emit cropPreviewChanged();
+
+    const QPointer<DeckPdfExporter> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    QThread *worker = QThread::create([self, alive, job]() {
+        bool cancelled = false;
+        QString errMsg;
+        const auto isCancelled = [&job]() -> bool {
+            return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
+        };
+
+        const QImage frame = extractVideoFrameViaFfmpeg(
+            job->ffmpegExe,
+            job->videoPath,
+            job->segmentOffsetSec,
+            isCancelled,
+            cancelled,
+            errMsg,
+            1280);
+
+        auto tmpDir = std::make_shared<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("libreconnect_crop_preview_XXXXXX")));
+        QString outUrl;
+        if (!cancelled && !frame.isNull() && tmpDir && tmpDir->isValid()) {
+            const QString filePath = tmpDir->filePath(QStringLiteral("preview_%1.png").arg(job->generation));
+            if (frame.save(filePath, "PNG")) {
+                outUrl = QUrl::fromLocalFile(filePath).toString();
+            } else {
+                errMsg = DeckPdfExporter::tr("Failed to save crop preview image.");
+            }
+        } else if (!cancelled && errMsg.isEmpty()) {
+            errMsg = DeckPdfExporter::tr("Failed to extract preview frame from screen share.");
+        }
+
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen = job->generation, timeSec = job->timelineTimeSec, cancelled, errMsg, outUrl, tmpDir]() {
+                    if (!alive->load(std::memory_order_acquire) || !self || self->m_cropPreviewGeneration != gen) {
+                        return;
+                    }
+                    self->m_cropPreviewLoading = false;
+                    if (cancelled) {
+                        emit self->cropPreviewChanged();
+                        return;
+                    }
+                    self->m_cropPreviewTimeSec = timeSec;
+                    if (!outUrl.isEmpty()) {
+                        self->m_cropPreviewTempDir = tmpDir;
+                        self->m_cropPreviewUrl = outUrl;
+                        self->m_cropPreviewError.clear();
+                    } else {
+                        self->m_cropPreviewError = errMsg;
+                    }
+                    emit self->cropPreviewChanged();
+                },
+                Qt::QueuedConnection);
+        }
+    });
+
+    m_cropPreviewWorker = worker;
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &QThread::finished, this, [this, worker]() {
+        if (m_cropPreviewWorker == worker) {
+            m_cropPreviewWorker = nullptr;
+        }
+    });
+    worker->start();
+}
+
+void DeckPdfExporter::scanScreenshareSlides(TimelineEngine *engine,
+                                            const QString &sensitivity,
+                                            bool deduplicate,
+                                            double customChangeRatio,
+                                            double customMinDurationSec,
+                                            int mergeSmallScrollsMode,
+                                            const QRectF &cropRect)
+{
+    if (m_scanning || m_exporting) {
+        return;
+    }
+
+    if (!engine || !engine->loaded()) {
+        m_scanErrorMessage = tr("Open a session ZIP file in the player first.");
+        emit scanStateChanged();
+        emit scanFailed(m_scanErrorMessage);
+        return;
+    }
+
+    if (!engine->hasScreenshare() || engine->videoSegments().isEmpty()) {
+        m_scanErrorMessage = tr("This session does not contain a screen-share video stream to scan.");
+        emit scanStateChanged();
+        emit scanFailed(m_scanErrorMessage);
+        return;
+    }
+
+    if (m_ffmpegExecutable.isEmpty()) {
+        m_ffmpegExecutable = LibreConnect::FfmpegLocator::findFfmpegExecutable();
+    }
+    if (m_ffmpegExecutable.isEmpty()) {
+        m_scanErrorMessage = missingFfmpegMessage();
+        emit scanStateChanged();
+        emit scanFailed(m_scanErrorMessage);
+        return;
+    }
+
+    auto cancelToken = std::make_shared<std::atomic<bool>>(false);
+    auto job = std::make_shared<ScreenshareScanJob>();
+    job->generation = ++m_scanGeneration;
+    job->cancelToken = cancelToken;
+    job->ffmpegExe = m_ffmpegExecutable;
+    job->archivePath = engine->archivePath();
+    job->totalDuration = std::max(1.0, engine->totalDuration());
+    job->detectConfig = LibreConnect::makeScreenshareDetectConfig(
+        LibreConnect::parseScreenshareSensitivity(sensitivity),
+        deduplicate,
+        job->totalDuration,
+        customChangeRatio,
+        customMinDurationSec,
+        mergeSmallScrollsMode,
+        cropRect);
+    job->videoSegments = engine->videoSegments();
+    job->sourceTempDir = engine->tempDirHandle();
+
+    m_scanCancelToken = cancelToken;
+    m_scanning = true;
+    m_scanProgress = 0.0;
+    m_scanStageText = tr("Scanning screen-share video for slides...");
+    m_scanErrorMessage.clear();
+    emit scanStateChanged();
+    emit scanProgressChanged();
+
+    const QPointer<DeckPdfExporter> self(this);
+    const std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    auto postScanProgress = [self, alive, gen = job->generation](double prog, const QString &stage) {
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen, prog, stage]() {
+                    if (!alive->load(std::memory_order_acquire) || !self || self->m_scanGeneration != gen || !self->m_scanning) {
+                        return;
+                    }
+                    self->m_scanProgress = std::clamp(prog, 0.0, 1.0);
+                    self->m_scanStageText = stage;
+                    emit self->scanProgressChanged();
+                },
+                Qt::QueuedConnection);
+        }
+    };
+
+    QThread *worker = QThread::create([self, alive, job, postScanProgress]() {
+        bool cancelled = false;
+        QString errMsg;
+        const auto isCancelled = [&job]() -> bool {
+            return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
+        };
+
+        const QVector<LibreConnect::DeckSlide> detected = LibreConnect::detectScreenshareSlidesViaFfmpeg(
+            job->ffmpegExe,
+            job->videoSegments,
+            job->totalDuration,
+            job->detectConfig,
+            job->cancelToken,
+            [&postScanProgress](double p, const QString &stage) {
+                postScanProgress(p * 0.72, stage);
+            },
+            cancelled,
+            errMsg);
+
+        auto thumbDir = std::make_shared<QTemporaryDir>(QDir::temp().filePath(QStringLiteral("libreconnect_slide_thumbs_XXXXXX")));
+        QVector<ScannedSlidePayload> payload;
+
+        if (!cancelled && errMsg.isEmpty() && !detected.isEmpty()) {
+            payload.reserve(detected.size());
+            const int total = static_cast<int>(detected.size());
+            for (int i = 0; i < total; ++i) {
+                if (isCancelled()) {
+                    cancelled = true;
+                    break;
+                }
+                const LibreConnect::DeckSlide &slide = detected.at(i);
+                postScanProgress(
+                    0.72 + (0.28 * static_cast<double>(i) / std::max(1, total)),
+                    DeckPdfExporter::tr("Generating slide preview %1 of %2...").arg(i + 1).arg(total));
+
+                QString thumbUrl;
+                if (thumbDir && thumbDir->isValid()) {
+                    const auto segMatch = LibreConnect::resolveVideoSegmentAt(job->videoSegments, slide.captureSec);
+                    if (segMatch) {
+                        QString thumbErr;
+                        const bool hasCrop = LibreConnect::hasActiveCropRect(job->detectConfig.cropRect);
+                        QImage thumb = extractVideoFrameViaFfmpeg(
+                            job->ffmpegExe,
+                            segMatch->first,
+                            segMatch->second,
+                            isCancelled,
+                            cancelled,
+                            thumbErr,
+                            hasCrop ? 960 : 320);
+                        if (cancelled) {
+                            break;
+                        }
+                        if (!thumb.isNull() && hasCrop) {
+                            thumb = DeckPdfExporter::applyNormalizedCrop(thumb, job->detectConfig.cropRect);
+                            if (thumb.width() > 320) {
+                                thumb = thumb.scaledToWidth(320, Qt::SmoothTransformation);
+                            }
+                        }
+                        if (!thumb.isNull()) {
+                            const QString outFile = thumbDir->filePath(
+                                QStringLiteral("slide_%1.png").arg(i + 1, 4, 10, QLatin1Char('0')));
+                            if (thumb.save(outFile, "PNG")) {
+                                thumbUrl = QUrl::fromLocalFile(outFile).toString();
+                            }
+                        }
+                    }
+                }
+                payload.push_back(ScannedSlidePayload{slide, thumbUrl});
+            }
+        }
+
+        if (!alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        if (QCoreApplication *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [self, alive, gen = job->generation, archivePath = job->archivePath, configSig = detectConfigSignature(job->detectConfig), cancelled, errMsg, payload, thumbDir]() {
+                    if (!alive->load(std::memory_order_acquire) || !self || self->m_scanGeneration != gen) {
+                        return;
+                    }
+                    self->m_scanning = false;
+                    if (cancelled) {
+                        self->m_scanProgress = 0.0;
+                        self->m_scanStageText.clear();
+                        self->m_scanErrorMessage.clear();
+                        emit self->scanStateChanged();
+                        emit self->scanProgressChanged();
+                        emit self->scanCancelled();
+                        return;
+                    }
+                    if (!errMsg.isEmpty()) {
+                        self->m_scanProgress = 0.0;
+                        self->m_scanStageText.clear();
+                        self->m_scanErrorMessage = errMsg;
+                        emit self->scanStateChanged();
+                        emit self->scanProgressChanged();
+                        emit self->scanFailed(errMsg);
+                        return;
+                    }
+
+                    self->m_detectedEntries.clear();
+                    self->m_detectedEntries.reserve(payload.size());
+                    for (const ScannedSlidePayload &item : payload) {
+                        self->m_detectedEntries.push_back(DetectedSlideEntry{item.slide, item.thumbnailUrl, true});
+                    }
+                    self->m_thumbTempDir = thumbDir;
+                    self->m_scannedArchivePath = archivePath;
+                    self->m_scannedConfigSignature = configSig;
+                    self->m_scanProgress = 1.0;
+                    self->m_scanStageText = DeckPdfExporter::tr("Detected %1 slides.").arg(self->m_detectedEntries.size());
+                    self->m_scanErrorMessage.clear();
+
+                    emit self->detectedSlidesChanged();
+                    emit self->scanStateChanged();
+                    emit self->scanProgressChanged();
+                    emit self->scanFinished(static_cast<int>(self->m_detectedEntries.size()));
+                },
+                Qt::QueuedConnection);
+        }
+    });
+
+    m_scanWorker = worker;
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &QThread::finished, this, [this, worker]() {
+        if (m_scanWorker == worker) {
+            m_scanWorker = nullptr;
+        }
+    });
+    worker->start();
 }
 
 void DeckPdfExporter::resetStatus()
@@ -419,9 +1020,15 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                                   const QString &sourceMode,
                                   bool includeAnnotations,
                                   bool includeHeaderFooter,
-                                  bool darkBoard)
+                                  bool darkBoard,
+                                  const QString &sensitivity,
+                                  bool deduplicate,
+                                  double customChangeRatio,
+                                  double customMinDurationSec,
+                                  int mergeSmallScrollsMode,
+                                  const QRectF &cropRect)
 {
-    if (m_exporting) {
+    if (m_exporting || m_scanning) {
         return;
     }
 
@@ -462,38 +1069,93 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
         wbSnap = wbEngine->createExportSnapshot();
     }
     const QVariantList bookmarks = appSettings ? appSettings->loadBookmarks(engine->archivePath()) : QVariantList{};
-    const QVector<LibreConnect::DeckSlide> slides = LibreConnect::collectDeckSlides(
-        wbSnap,
-        bookmarks,
-        engine->totalDuration(),
-        hasScreenshare,
-        mode);
 
-    if (slides.isEmpty()) {
-        if (mode == LibreConnect::DeckExportSourceMode::Bookmarks) {
-            m_errorMessage = tr("No bookmarks are saved for this session. Press B during playback to add bookmarks first.");
-        } else if (hasScreenshare && !hasWhiteboard) {
-            m_errorMessage = tr("This recording uses screen share without native slides. Switch source to Bookmarks and press B during playback to capture slides.");
-        } else {
-            m_errorMessage = tr("No slides or whiteboard pages were found in this session.");
+    QVector<LibreConnect::DeckSlide> slides;
+    QVector<LibreConnect::DeckSlide> extraBookmarks;
+    bool runAutoDetectInWorker = false;
+
+    const bool useAutoScreenshare =
+        (mode == LibreConnect::DeckExportSourceMode::AutoScreenshare)
+        || (mode == LibreConnect::DeckExportSourceMode::Combined && hasScreenshare && !hasWhiteboard);
+
+    if (useAutoScreenshare) {
+        if (!hasScreenshare || engine->videoSegments().isEmpty()) {
+            m_errorMessage = tr("This session does not contain a screen-share video stream to scan.");
+            emit stateChanged();
+            emit exportFailed(m_errorMessage);
+            return;
         }
-        emit stateChanged();
-        emit exportFailed(m_errorMessage);
-        return;
+
+        if (mode == LibreConnect::DeckExportSourceMode::Combined) {
+            extraBookmarks = LibreConnect::collectDeckSlides(
+                {},
+                bookmarks,
+                engine->totalDuration(),
+                true,
+                LibreConnect::DeckExportSourceMode::Bookmarks);
+        }
+
+        const LibreConnect::ScreenshareDetectConfig requestedCfg = LibreConnect::makeScreenshareDetectConfig(
+            LibreConnect::parseScreenshareSensitivity(sensitivity),
+            deduplicate,
+            std::max(1.0, engine->totalDuration()),
+            customChangeRatio,
+            customMinDurationSec,
+            mergeSmallScrollsMode,
+            cropRect);
+        const bool hasScannedCurrent = !m_detectedEntries.isEmpty()
+                                       && m_scannedArchivePath == engine->archivePath()
+                                       && m_scannedConfigSignature == detectConfigSignature(requestedCfg);
+        if (hasScannedCurrent) {
+            QVector<LibreConnect::DeckSlide> selectedAuto;
+            for (const DetectedSlideEntry &entry : m_detectedEntries) {
+                if (entry.selected) {
+                    selectedAuto.push_back(entry.slide);
+                }
+            }
+            slides = (mode == LibreConnect::DeckExportSourceMode::Combined)
+                         ? mergeSlidesChronologically(selectedAuto, extraBookmarks)
+                         : selectedAuto;
+            if (slides.isEmpty()) {
+                m_errorMessage = tr("Select at least one detected slide to export.");
+                emit stateChanged();
+                emit exportFailed(m_errorMessage);
+                return;
+            }
+        } else {
+            runAutoDetectInWorker = true;
+        }
+    } else {
+        slides = LibreConnect::collectDeckSlides(
+            wbSnap,
+            bookmarks,
+            engine->totalDuration(),
+            hasScreenshare,
+            mode);
+
+        if (slides.isEmpty()) {
+            if (mode == LibreConnect::DeckExportSourceMode::Bookmarks) {
+                m_errorMessage = tr("No bookmarks are saved for this session. Press B during playback to add bookmarks first.");
+            } else if (hasScreenshare && !hasWhiteboard) {
+                m_errorMessage = tr("This recording uses screen share without native slides. Switch source to Auto-detect or Bookmarks.");
+            } else {
+                m_errorMessage = tr("No slides or whiteboard pages were found in this session.");
+            }
+            emit stateChanged();
+            emit exportFailed(m_errorMessage);
+            return;
+        }
     }
 
-    const bool needsFfmpeg = std::any_of(slides.cbegin(), slides.cend(), [](const LibreConnect::DeckSlide &s) {
-        return s.isScreenshare;
-    });
+    const bool needsFfmpeg = runAutoDetectInWorker
+                             || std::any_of(slides.cbegin(), slides.cend(), [](const LibreConnect::DeckSlide &s) {
+                                    return s.isScreenshare;
+                                });
     if (needsFfmpeg && m_ffmpegExecutable.isEmpty()) {
         m_ffmpegExecutable = LibreConnect::FfmpegLocator::findFfmpegExecutable();
     }
     if (needsFfmpeg && m_ffmpegExecutable.isEmpty()) {
-#ifdef Q_OS_WIN
-        m_errorMessage = tr("FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.");
-#else
-        m_errorMessage = tr("FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).");
-#endif
+        m_errorMessage = missingFfmpegMessage();
         emit stateChanged();
         emit exportFailed(m_errorMessage);
         return;
@@ -511,7 +1173,17 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
     job->includeHeaderFooter = includeHeaderFooter;
     job->darkBoard = darkBoard;
     job->hasWhiteboard = hasWhiteboard;
-    job->slides = slides;
+    job->runAutoDetectInWorker = runAutoDetectInWorker;
+    job->detectConfig = LibreConnect::makeScreenshareDetectConfig(
+        LibreConnect::parseScreenshareSensitivity(sensitivity),
+        deduplicate,
+        job->totalDuration,
+        customChangeRatio,
+        customMinDurationSec,
+        mergeSmallScrollsMode,
+        cropRect);
+    job->slides = std::move(slides);
+    job->extraBookmarkSlides = std::move(extraBookmarks);
     job->videoSegments = engine->videoSegments();
     job->wbSnapshot = std::move(wbSnap);
     job->sourceTempDir = engine->tempDirHandle();
@@ -520,7 +1192,9 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
     m_exporting = true;
     m_completed = false;
     m_progress = 0.0;
-    m_stageText = tr("Preparing PDF deck (%1 slides)...").arg(slides.size());
+    m_stageText = runAutoDetectInWorker
+                      ? tr("Scanning screen-share video for slides...")
+                      : tr("Preparing PDF deck (%1 slides)...").arg(job->slides.size());
     m_outputFilePath = outPath;
     m_outputSizeText.clear();
     m_exportedSlideCount = 0;
@@ -561,19 +1235,93 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
             return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
         };
 
+        double renderBaseProg = 0.0;
+        double renderSpanProg = 1.0;
+
+        if (job->runAutoDetectInWorker) {
+            renderBaseProg = 0.45;
+            renderSpanProg = 0.55;
+            QVector<LibreConnect::DeckSlide> detected = LibreConnect::detectScreenshareSlidesViaFfmpeg(
+                job->ffmpegExe,
+                job->videoSegments,
+                job->totalDuration,
+                job->detectConfig,
+                job->cancelToken,
+                [&postProgress](double p, const QString &stage) {
+                    postProgress(p * 0.45, stage);
+                },
+                cancelled,
+                errMsg);
+            if (!cancelled && errMsg.isEmpty()) {
+                job->slides = job->extraBookmarkSlides.isEmpty()
+                                  ? std::move(detected)
+                                  : mergeSlidesChronologically(detected, job->extraBookmarkSlides);
+                if (job->slides.isEmpty()) {
+                    errMsg = DeckPdfExporter::tr("No distinct slides were detected in the screen-share recording.");
+                }
+            }
+        }
+
         const QString stagedPath = job->outputPath + QStringLiteral(".libreconnect.part");
         QFile::remove(stagedPath);
 
-        {
+        const bool hasCrop = LibreConnect::hasActiveCropRect(job->detectConfig.cropRect);
+        const bool allScreenshare = !job->slides.isEmpty()
+                                    && std::all_of(job->slides.cbegin(), job->slides.cend(), [](const LibreConnect::DeckSlide &s) {
+                                           return s.isScreenshare;
+                                       });
+        QImage prefetchedFirstFrame;
+        QSizeF pageSizeMm(297.0, 167.0625);
+        QString pageSizeName = QStringLiteral("Widescreen 16:9");
+
+        if (!cancelled && errMsg.isEmpty() && hasCrop && allScreenshare) {
+            const LibreConnect::DeckSlide &firstSlide = job->slides.first();
+            const auto firstSeg = LibreConnect::resolveVideoSegmentAt(job->videoSegments, firstSlide.captureSec);
+            if (firstSeg) {
+                QString firstErr;
+                QImage rawFirst = extractVideoFrameViaFfmpeg(
+                    job->ffmpegExe,
+                    firstSeg->first,
+                    firstSeg->second,
+                    isCancelled,
+                    cancelled,
+                    firstErr);
+                if (!cancelled && !rawFirst.isNull()) {
+                    prefetchedFirstFrame = DeckPdfExporter::applyNormalizedCrop(rawFirst, job->detectConfig.cropRect);
+                    if (!prefetchedFirstFrame.isNull() && prefetchedFirstFrame.height() > 0) {
+                        const double aspect = std::clamp(
+                            static_cast<double>(prefetchedFirstFrame.width()) / static_cast<double>(prefetchedFirstFrame.height()),
+                            0.55,
+                            2.20);
+                        double wMm = 297.0;
+                        double hMm = 167.0625;
+                        if (aspect >= 1.0) {
+                            wMm = 297.0;
+                            hMm = 297.0 / aspect;
+                        } else {
+                            hMm = 297.0;
+                            wMm = 297.0 * aspect;
+                        }
+                        if (job->includeHeaderFooter) {
+                            hMm /= 0.955;
+                        }
+                        pageSizeMm = QSizeF(wMm, hMm);
+                        pageSizeName = QStringLiteral("Cropped Slide");
+                    }
+                }
+            }
+        }
+
+        if (!cancelled && errMsg.isEmpty()) {
             QPdfWriter writer(stagedPath);
             writer.setTitle(QFileInfo(job->archiveName).completeBaseName());
             writer.setCreator(QStringLiteral("LibreConnect"));
             writer.setResolution(150);
 
-            // 16:9 widescreen page (297mm x 167.0625mm) in Portrait orientation so width > height is preserved identically across Qt 6.4-6.8.
-            const QPageSize pageSize(QSizeF(297.0, 167.0625),
+            // Explicit millimeter dimensions in Portrait orientation preserve exact aspect ratio identically across Qt 6.4-6.8.
+            const QPageSize pageSize(pageSizeMm,
                                      QPageSize::Millimeter,
-                                     QStringLiteral("Widescreen 16:9"));
+                                     pageSizeName);
             writer.setPageLayout(QPageLayout(pageSize, QPageLayout::Portrait, QMarginsF(0.0, 0.0, 0.0, 0.0)));
 
             QPainter painter;
@@ -599,8 +1347,9 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                         break;
                     }
 
-                    postProgress(static_cast<double>(i) / std::max(1, totalSlides),
-                                 DeckPdfExporter::tr("Rendering slide %1 of %2...").arg(i + 1).arg(totalSlides));
+                    postProgress(
+                        renderBaseProg + renderSpanProg * (static_cast<double>(i) / std::max(1, totalSlides)),
+                        DeckPdfExporter::tr("Rendering slide %1 of %2...").arg(i + 1).arg(totalSlides));
 
                     if (i > 0 && !writer.newPage()) {
                         errMsg = DeckPdfExporter::tr("Failed to append page %1 to PDF.").arg(i + 1);
@@ -617,17 +1366,25 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                             ok = false;
                             break;
                         }
+                        QImage frame;
                         QString frameErr;
-                        const QImage frame = extractVideoFrameViaFfmpeg(
-                            job->ffmpegExe,
-                            segMatch->first,
-                            segMatch->second,
-                            isCancelled,
-                            cancelled,
-                            frameErr);
-                        if (cancelled) {
-                            ok = false;
-                            break;
+                        if (i == 0 && !prefetchedFirstFrame.isNull()) {
+                            frame = prefetchedFirstFrame;
+                        } else {
+                            frame = extractVideoFrameViaFfmpeg(
+                                job->ffmpegExe,
+                                segMatch->first,
+                                segMatch->second,
+                                isCancelled,
+                                cancelled,
+                                frameErr);
+                            if (cancelled) {
+                                ok = false;
+                                break;
+                            }
+                            if (!frame.isNull() && hasCrop) {
+                                frame = DeckPdfExporter::applyNormalizedCrop(frame, job->detectConfig.cropRect);
+                            }
                         }
                         if (frame.isNull()) {
                             errMsg = frameErr.isEmpty()
@@ -658,8 +1415,9 @@ void DeckPdfExporter::startExport(TimelineEngine *engine,
                     }
 
                     ++renderedPages;
-                    postProgress(static_cast<double>(i + 1) / std::max(1, totalSlides),
-                                 DeckPdfExporter::tr("Rendered slide %1 of %2").arg(i + 1).arg(totalSlides));
+                    postProgress(
+                        renderBaseProg + renderSpanProg * (static_cast<double>(i + 1) / std::max(1, totalSlides)),
+                        DeckPdfExporter::tr("Rendered slide %1 of %2").arg(i + 1).arg(totalSlides));
                 }
 
                 if (!painter.end() && ok) {

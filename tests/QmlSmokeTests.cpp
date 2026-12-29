@@ -2262,6 +2262,36 @@ void QmlSmokeTests::testAccessibilityControlsAndKeyboardNavigation()
     QCoreApplication::processEvents();
     QCOMPARE(exportDlg->property("selectedPreset").toString(), QStringLiteral("pdf"));
     QVERIFY(exportDlg->property("isPdfPreset").toBool());
+    exportDlg->setProperty("optPdfSensitivity", QStringLiteral("conservative"));
+    exportDlg->setProperty("optPdfDeduplicate", false);
+    QCoreApplication::processEvents();
+    QCOMPARE(exportDlg->property("optPdfSensitivity").toString(), QStringLiteral("conservative"));
+    QCOMPARE(exportDlg->property("optPdfDeduplicate").toBool(), false);
+
+    // 9) SlideCropDialog instantiates, clamps crop coordinates, and closes cleanly
+    {
+        DeckPdfExporter cropDeckPdfExporter;
+        TimelineEngine cropTimeline;
+        QQmlComponent cropComp(&engine, QUrl(QStringLiteral("qrc:/qt/qml/LibreConnect/qml/SlideCropDialog.qml")));
+        QVERIFY2(cropComp.isReady(), qPrintable(cropComp.errorString()));
+        std::unique_ptr<QObject> cropObj(cropComp.createWithInitialProperties({
+            {QStringLiteral("width"), 960},
+            {QStringLiteral("height"), 700},
+            {QStringLiteral("deckPdfExporter"), QVariant::fromValue(&cropDeckPdfExporter)},
+            {QStringLiteral("timelineEngine"), QVariant::fromValue(&cropTimeline)}
+        }));
+        QVERIFY2(cropObj != nullptr, qPrintable(cropComp.errorString()));
+        QVERIFY(QMetaObject::invokeMethod(cropObj.get(), "setNormalizedCrop",
+                                          Q_ARG(QVariant, 0.15), Q_ARG(QVariant, 0.12),
+                                          Q_ARG(QVariant, 0.70), Q_ARG(QVariant, 0.80)));
+        QCoreApplication::processEvents();
+        QVERIFY(cropObj->property("hasCrop").toBool());
+        QVERIFY(qAbs(cropObj->property("cropW").toDouble() - 0.70) < 0.001);
+        QVERIFY(QMetaObject::invokeMethod(cropObj.get(), "setNormalizedCrop",
+                                          Q_ARG(QVariant, 0.0), Q_ARG(QVariant, 0.0),
+                                          Q_ARG(QVariant, 1.0), Q_ARG(QVariant, 1.0)));
+        QVERIFY(!cropObj->property("hasCrop").toBool());
+    }
 
     QMutexLocker locker(&capturedLog().mutex);
     QVERIFY2(capturedLog().runtimeErrors.isEmpty(),

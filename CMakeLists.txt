@@ -226,6 +226,8 @@ qt_add_qml_module(libreconnect_lib
         src/export/DeckSlide.h
         src/export/DeckSlideExtractor.h
         src/export/DeckSlideExtractor.cpp
+        src/export/ScreenshareSlideDetector.h
+        src/export/ScreenshareSlideDetector.cpp
         src/export/DeckPdfExporter.h
         src/export/DeckPdfExporter.cpp
         src/export/VideoExporter.h
@@ -266,6 +268,7 @@ qt_add_qml_module(libreconnect_lib
         qml/SettingsDialog.qml
         qml/BatchDownloadDialog.qml
         qml/ExportDialog.qml
+        qml/SlideCropDialog.qml
 )
 
 target_include_directories(libreconnect_lib

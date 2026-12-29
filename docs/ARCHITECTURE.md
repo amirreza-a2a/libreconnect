@@ -19,7 +19,7 @@ flowchart LR
         PLAYER["src/player/<br/>TimelineEngine, MpvItem, Whiteboard, ChatModel"]
         LIVE["src/live/<br/>LiveRoomClient, LiveProtocolCodec, Relay, Recorder"]
         WEB["src/web/<br/>WebSessionManager, Profiles, Cookies, Queue"]
-        EXPORT["src/export/<br/>VideoExporter, DeckPdfExporter, DeckSlideExtractor, SRT"]
+        EXPORT["src/export/<br/>VideoExporter, DeckPdfExporter, ScreenshareSlideDetector, SRT"]
     end
 
     subgraph EXT["External engines & OS services"]
@@ -125,19 +125,20 @@ Free-function namespace:
 
 - `namespace LibreConnect::LiveProtocolCodec` ([`LiveProtocolCodec.h`](../src/live/LiveProtocolCodec.h)): SO/user/chat classifiers, `unwrapArg0()` JSON helpers, SOSync event extraction, chat cleaning and parsing, FLV payload guards, outbound video chunking, and JSON command builders (`handshake`, `connect`, `subscribeSo`, `getChatHistory`, `createNetStream`, `play`, `publish`, `sendChat`, `raiseHand`, `closeStream`, `deleteStream`).
 
-### `src/export/` (7 headers, 6 `.cpp`)
+### `src/export/` (8 headers, 7 `.cpp`)
 
 Classes:
 
 - `FfmpegProgressParser` (inside `namespace LibreConnect`): Incremental parser for FFmpeg `-progress pipe:1` output plus `computeProgress()` rate/ETA estimation.
 - `VideoExporter` (`QML_ELEMENT`): Worker-thread export orchestrator handling temporary `chat.srt` generation, optional `DeepFilterNet3` CLI pre-pass, screenshare/audio-only FFmpeg runs, offscreen `QImage` whiteboard/PDF frame piping, and atomic `.libreconnect.part` replacement.
-- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards) and FFmpeg frame extraction (Type A screenshare bookmarks), with atomic `.libreconnect.part` replacement.
+- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter and async screenshare slide scanner using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards), `ScreenshareSlideDetector` with preview thumbnails and per-slide selection (Type A screenshare auto-detect), and FFmpeg frame extraction (bookmarks), with atomic `.libreconnect.part` replacement.
 
 Free-function namespaces:
 
 - `namespace LibreConnect` ([`FfmpegPlanBuilder.h`](../src/export/FfmpegPlanBuilder.h)): `ExportPreset` (`Telegram`, `Hd`, `Audio`), `ExportPipelineKind`, `parseExportPreset()`, `presetSpec()`, `buildAudioFilterGraph()`, `buildFfmpegPlan()`, and `buildDeepFilterCliArgs()`.
 - `namespace LibreConnect` ([`SrtSubtitleWriter.h`](../src/export/SrtSubtitleWriter.h)): `formatSrtTime()`, `formatChatSrt()`, and `writeChatSrtFile()`.
 - `namespace LibreConnect` ([`DeckSlide.h`](../src/export/DeckSlide.h), [`DeckSlideExtractor.h`](../src/export/DeckSlideExtractor.h)): Shared `DeckSlide` model and pure C++20 extractors (`extractNativeSlides()`, `extractBookmarkSlides()`, `mergeDeckSlides()`, `collectDeckSlides()`, `resolveVideoSegmentAt()`).
+- `namespace LibreConnect` ([`ScreenshareSlideDetector.h`](../src/export/ScreenshareSlideDetector.h)): Zero-extra-dependency 4-stage screenshare slide detector (`160x90` FFmpeg raw grayscale pipe, `8x6` block-SAD anchor comparison + P75 motion stability for webcam/cursor/handwriting immunity, 64-bit dHash + edge-density revisit deduplication).
 
 ### QML layer (`qml/`, 33 files)
 

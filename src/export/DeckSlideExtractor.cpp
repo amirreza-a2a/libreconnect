@@ -402,6 +402,8 @@ QVector<DeckSlide> collectDeckSlides(const WhiteboardExportSnapshot &snap,
     case DeckExportSourceMode::Combined:
         return mergeDeckSlides(extractNativeSlides(snap, totalDuration),
                                extractBookmarkSlides(bookmarks, totalDuration, hasScreenshare));
+    case DeckExportSourceMode::AutoScreenshare:
+        return {};
     }
     return {};
 }

@@ -30,7 +30,20 @@ Rectangle {
 
     // PDF Deck export options
     readonly property bool hasNativeSlides: !root.timelineEngine.hasScreenshare && root.timelineEngine.whiteboardEngine.hasContent
-    property string optPdfSourceMode: root.hasNativeSlides ? "native" : "bookmarks" // "native" | "bookmarks" | "combined"
+    readonly property bool isScreenshareOnly: root.timelineEngine.hasScreenshare && !root.hasNativeSlides
+    property string optPdfSourceMode: root.hasNativeSlides ? "native" : (root.isScreenshareOnly ? "auto" : "bookmarks") // "native" | "auto" | "bookmarks" | "combined"
+    property string optPdfSensitivity: "balanced" // "conservative" | "balanced" | "sensitive" | "custom"
+    property bool optPdfDeduplicate: true
+    property int optPdfCustomChangePercent: 22
+    property double optPdfCustomMinDuration: 2.0
+    property bool optPdfMergeSmallScrolls: true
+    readonly property bool isPdfCustomCalib: root.optPdfSensitivity === "custom"
+    property rect optPdfCropRect: Qt.rect(0.0, 0.0, 1.0, 1.0)
+    readonly property bool hasPdfCrop: root.optPdfCropRect.x > 0.001
+                                       || root.optPdfCropRect.y > 0.001
+                                       || root.optPdfCropRect.width < 0.999
+                                       || root.optPdfCropRect.height < 0.999
+    property bool cropDialogOpen: false
     property bool optPdfIncludeAnnotations: true
     property bool optPdfIncludeFooter: true
     property bool optPdfDarkBoard: false
@@ -38,6 +51,19 @@ Rectangle {
     readonly property bool isAudioPreset: root.selectedPreset === "audio"
     readonly property bool isPdfPreset: root.selectedPreset === "pdf"
     readonly property bool anyExporting: root.exporter.exporting || Boolean(root.deckPdfExporter && root.deckPdfExporter.exporting)
+    readonly property bool anyScanning: Boolean(root.deckPdfExporter && root.deckPdfExporter.scanning)
+    readonly property bool anyBusy: root.anyExporting || root.anyScanning
+    readonly property bool hasScanForCurrentSession: Boolean(
+        root.deckPdfExporter
+        && root.timelineEngine.loaded
+        && root.deckPdfExporter.scannedArchivePath === root.timelineEngine.archivePath
+        && root.deckPdfExporter.detectedSlides.length > 0)
+    readonly property bool showScreenshareAutoControls: root.isPdfPreset
+        && root.isScreenshareOnly
+        && (root.optPdfSourceMode === "auto" || root.optPdfSourceMode === "combined")
+    readonly property bool pdfCanAutoScanOnExport: root.isScreenshareOnly
+        && (root.optPdfSourceMode === "auto" || root.optPdfSourceMode === "combined")
+        && !root.hasScanForCurrentSession
     readonly property bool activeExporting: root.isPdfPreset
                                             ? Boolean(root.deckPdfExporter && root.deckPdfExporter.exporting)
                                             : root.exporter.exporting
@@ -60,9 +86,17 @@ Rectangle {
     readonly property int pdfBookmarkCount: (root.timelineEngine.loaded && root.appSettings)
                                             ? root.appSettings.loadBookmarks(root.timelineEngine.archivePath).length
                                             : 0
-    readonly property int pdfPreviewCount: (root.deckPdfExporter && root.timelineEngine.loaded)
-                                           ? root.deckPdfExporter.countAvailableSlides(root.timelineEngine, root.appSettings, root.optPdfSourceMode)
-                                           : 0
+    readonly property int pdfPreviewCount: {
+        if (!root.deckPdfExporter || !root.timelineEngine.loaded) {
+            return 0
+        }
+        // Touch reactive scan properties so QML re-evaluates count when scan/selection changes.
+        const reactiveTouch = root.deckPdfExporter.selectedDetectedSlideCount + root.deckPdfExporter.scannedArchivePath.length
+        if (reactiveTouch < -1) {
+            return 0
+        }
+        return root.deckPdfExporter.countAvailableSlides(root.timelineEngine, root.appSettings, root.optPdfSourceMode)
+    }
     readonly property bool pdfNeedsFfmpeg: root.timelineEngine.hasScreenshare && root.optPdfSourceMode !== "native"
     readonly property bool showFfmpegMissingWarning: root.isPdfPreset
                                                      ? (root.pdfNeedsFfmpeg && !(root.deckPdfExporter && root.deckPdfExporter.ffmpegAvailable))
@@ -85,6 +119,35 @@ Rectangle {
             return root.customOutputPath
         }
         return root.exporter.suggestOutputPath(root.timelineEngine, root.webSession.downloadsDir, root.selectedPreset)
+    }
+
+    function syncDefaultPdfSourceMode() {
+        root.optPdfSourceMode = root.hasNativeSlides ? "native" : (root.isScreenshareOnly ? "auto" : "bookmarks")
+        root.optPdfCropRect = Qt.rect(0.0, 0.0, 1.0, 1.0)
+        root.cropDialogOpen = false
+        if (root.deckPdfExporter) {
+            root.deckPdfExporter.clearCropPreview()
+        }
+    }
+
+    Connections {
+        target: root.timelineEngine
+        function onLoadedChanged() {
+            if (!root.anyBusy) {
+                root.syncDefaultPdfSourceMode()
+                if (root.deckPdfExporter && root.deckPdfExporter.scannedArchivePath !== root.timelineEngine.archivePath) {
+                    root.deckPdfExporter.clearDetectedSlides()
+                }
+            }
+        }
+        function onArchivePathChanged() {
+            if (!root.anyBusy) {
+                root.syncDefaultPdfSourceMode()
+                if (root.deckPdfExporter && root.deckPdfExporter.scannedArchivePath !== root.timelineEngine.archivePath) {
+                    root.deckPdfExporter.clearDetectedSlides()
+                }
+            }
+        }
     }
 
     Connections {
@@ -110,10 +173,20 @@ Rectangle {
                 root.announcer.announce(error, true)
             }
         }
+        function onScanFinished(slideCount) {
+            if (root.announcer) {
+                root.announcer.announce(qsTr("Detected %1 slides from screen share.").arg(slideCount), false)
+            }
+        }
+        function onScanFailed(error) {
+            if (root.announcer && error !== "") {
+                root.announcer.announce(error, true)
+            }
+        }
     }
 
     function selectPreset(pid) {
-        if (root.anyExporting) {
+        if (root.anyBusy) {
             return
         }
         root.selectedPreset = pid
@@ -137,7 +210,7 @@ Rectangle {
     Accessible.name: qsTr("Export Video, Audio & Slides")
     function focusPrimaryControl() { closeExportBtn.forceActiveFocus(Qt.TabFocusReason) }
     Component.onCompleted: {
-        if (root.deckPdfExporter && root.deckPdfExporter.exporting) {
+        if (root.deckPdfExporter && (root.deckPdfExporter.exporting || root.deckPdfExporter.scanning)) {
             root.selectedPreset = "pdf"
         }
         if (visible) {
@@ -149,7 +222,7 @@ Rectangle {
     MouseArea {
         anchors.fill: parent
         onClicked: {
-            if (!root.anyExporting) {
+            if (!root.anyBusy) {
                 root.closed()
             }
         }
@@ -280,37 +353,37 @@ Rectangle {
         readonly property bool isSelected: root.selectedPreset === presetId
 
         readonly property bool consumesSpaceKey: true
-        activeFocusOnTab: !root.anyExporting
+        activeFocusOnTab: !root.anyBusy
         Layout.fillWidth: true
         implicitHeight: pcol.implicitHeight + 20
         radius: 10
         color: isSelected ? "#172554" : (pArea.containsMouse ? "#151c2b" : "#0d121c")
         border.width: pcard.activeFocus ? 2 : (isSelected ? 1.5 : 1)
         border.color: pcard.activeFocus ? "#93c5fd" : (isSelected ? "#3b82f6" : "#1e293b")
-        opacity: root.anyExporting && !isSelected ? 0.5 : 1.0
+        opacity: root.anyBusy && !isSelected ? 0.5 : 1.0
 
         Accessible.role: Accessible.RadioButton
         Accessible.name: pcard.title + ", " + pcard.badge
         Accessible.description: pcard.desc
         Accessible.checkable: true
         Accessible.checked: pcard.isSelected
-        Accessible.focusable: !root.anyExporting
+        Accessible.focusable: !root.anyBusy
         Accessible.focused: pcard.activeFocus
 
         Keys.onSpacePressed: (event) => {
-            if (!root.anyExporting) {
+            if (!root.anyBusy) {
                 root.selectPreset(pcard.presetId)
                 event.accepted = true
             }
         }
         Keys.onReturnPressed: (event) => {
-            if (!root.anyExporting) {
+            if (!root.anyBusy) {
                 root.selectPreset(pcard.presetId)
                 event.accepted = true
             }
         }
         Keys.onEnterPressed: (event) => {
-            if (!root.anyExporting) {
+            if (!root.anyBusy) {
                 root.selectPreset(pcard.presetId)
                 event.accepted = true
             }
@@ -320,7 +393,7 @@ Rectangle {
             id: pArea
             anchors.fill: parent
             hoverEnabled: true
-            enabled: !root.anyExporting
+            enabled: !root.anyBusy
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: root.selectPreset(pcard.presetId)
         }
@@ -445,7 +518,7 @@ Rectangle {
                     AppButton {
                         id: closeExportBtn
                         compact: true
-                        text: root.anyExporting ? qsTr("Hide") : qsTr("Close")
+                        text: root.anyBusy ? qsTr("Hide") : qsTr("Close")
                         onClicked: root.closed()
                     }
                 }
@@ -709,7 +782,9 @@ Rectangle {
 
                                     Label {
                                         Layout.fillWidth: true
-                                        text: qsTr("Slide source (%1 pages ready)").arg(root.pdfPreviewCount)
+                                        text: root.pdfCanAutoScanOnExport
+                                              ? qsTr("Slide source (auto-detect ready)")
+                                              : qsTr("Slide source (%1 pages ready)").arg(root.pdfPreviewCount)
                                         color: "#f1f5f9"
                                         font.pixelSize: 12
                                         wrapMode: Text.Wrap
@@ -721,11 +796,19 @@ Rectangle {
                                               ? (root.pdfBookmarkCount > 0
                                                  ? qsTr("Exports each saved bookmark (%1) as a slide page").arg(root.pdfBookmarkCount)
                                                  : qsTr("No bookmarks saved yet — press B during playback to capture slides"))
-                                              : (root.optPdfSourceMode === "combined"
-                                                 ? qsTr("Combines native slides/whiteboard pages with your saved bookmarks chronologically")
-                                                 : (root.hasNativeSlides
-                                                    ? qsTr("Extracts every slide and whiteboard page shown during the class")
-                                                    : qsTr("This screen-share recording has no native slides; use Bookmarks mode instead")))
+                                              : (root.optPdfSourceMode === "auto"
+                                                 ? (root.hasScanForCurrentSession
+                                                    ? qsTr("%1 of %2 detected slides selected for PDF export")
+                                                          .arg(root.deckPdfExporter ? root.deckPdfExporter.selectedDetectedSlideCount : 0)
+                                                          .arg(root.deckPdfExporter ? root.deckPdfExporter.detectedSlides.length : 0)
+                                                    : qsTr("Automatically detects unique slides from the screen-share video (ignores webcam & cursor)"))
+                                                 : (root.optPdfSourceMode === "combined"
+                                                    ? (root.isScreenshareOnly
+                                                       ? qsTr("Combines auto-detected screen-share slides with your saved bookmarks chronologically")
+                                                       : qsTr("Combines native slides/whiteboard pages with your saved bookmarks chronologically"))
+                                                    : (root.hasNativeSlides
+                                                       ? qsTr("Extracts every slide and whiteboard page shown during the class")
+                                                       : qsTr("This screen-share recording has no native slides; use Auto-detect or Bookmarks"))))
                                         color: "#94a3b8"
                                         font.pixelSize: 11
                                         wrapMode: Text.Wrap
@@ -734,14 +817,20 @@ Rectangle {
 
                                 RowLayout {
                                     spacing: 4
-                                    enabled: !root.anyExporting
+                                    enabled: !root.anyBusy
 
                                     Repeater {
-                                        model: [
-                                            { mode: "native", label: qsTr("Slides") },
-                                            { mode: "bookmarks", label: qsTr("Bookmarks") },
-                                            { mode: "combined", label: qsTr("Both") }
-                                        ]
+                                        model: root.isScreenshareOnly
+                                               ? [
+                                                   { mode: "auto", label: qsTr("Auto-detect") },
+                                                   { mode: "bookmarks", label: qsTr("Bookmarks") },
+                                                   { mode: "combined", label: qsTr("Both") }
+                                               ]
+                                               : [
+                                                   { mode: "native", label: qsTr("Slides") },
+                                                   { mode: "bookmarks", label: qsTr("Bookmarks") },
+                                                   { mode: "combined", label: qsTr("Both") }
+                                               ]
 
                                         AppButton {
                                             required property var modelData
@@ -749,6 +838,583 @@ Rectangle {
                                             active: root.optPdfSourceMode === modelData.mode
                                             text: modelData.label
                                             onClicked: root.optPdfSourceMode = modelData.mode
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Interactive screenshare crop region row (applies to detection & PDF export)
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.timelineEngine.hasScreenshare
+                                spacing: 8
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: "#1e293b"
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Crop slide area (remove toolbars & taskbar)")
+                                            color: "#f1f5f9"
+                                            font.pixelSize: 12
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: root.hasPdfCrop
+                                                  ? qsTr("Active crop: %1% × %2% — applied to both slide detection and exported PDF")
+                                                        .arg(Math.round(root.optPdfCropRect.width * 100))
+                                                        .arg(Math.round(root.optPdfCropRect.height * 100))
+                                                  : qsTr("Full frame — select a region to remove browser toolbars, side margins, or the bottom taskbar")
+                                            color: root.hasPdfCrop ? "#38bdf8" : "#94a3b8"
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        visible: root.hasPdfCrop
+                                        enabled: !root.anyBusy
+                                        text: qsTr("Reset")
+                                        onClicked: {
+                                            root.optPdfCropRect = Qt.rect(0.0, 0.0, 1.0, 1.0)
+                                            if (root.deckPdfExporter) {
+                                                root.deckPdfExporter.clearDetectedSlides()
+                                            }
+                                        }
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        active: root.hasPdfCrop
+                                        enabled: root.timelineEngine.loaded
+                                                 && !root.anyBusy
+                                                 && Boolean(root.deckPdfExporter && root.deckPdfExporter.ffmpegAvailable)
+                                        text: root.hasPdfCrop ? qsTr("Edit Crop Area...") : qsTr("Select Crop Area...")
+                                        onClicked: {
+                                            root.cropDialogOpen = true
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Phase 2: Automatic screenshare slide detection controls & preview strip
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                visible: root.showScreenshareAutoControls
+                                spacing: 10
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: "#1e293b"
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Detection sensitivity")
+                                            color: "#f1f5f9"
+                                            font.pixelSize: 12
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: root.optPdfSensitivity === "conservative"
+                                                  ? qsTr("Fewer splits — best when instructor writes heavily on the same slide")
+                                                  : (root.optPdfSensitivity === "sensitive"
+                                                     ? qsTr("Catches subtle slide changes and small PDF scrolls")
+                                                     : (root.optPdfSensitivity === "custom"
+                                                        ? qsTr("Manual calibration — adjust change threshold, minimum duration, and scroll merging below")
+                                                        : qsTr("Balanced automatic mode for PowerPoint, PDF, and OneNote lectures")))
+                                            color: "#94a3b8"
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        spacing: 4
+                                        enabled: !root.anyBusy
+
+                                        Repeater {
+                                            model: [
+                                                { id: "conservative", label: qsTr("Conservative") },
+                                                { id: "balanced", label: qsTr("Balanced") },
+                                                { id: "sensitive", label: qsTr("Sensitive") },
+                                                { id: "custom", label: qsTr("Custom") }
+                                            ]
+
+                                            AppButton {
+                                                required property var modelData
+                                                compact: true
+                                                active: root.optPdfSensitivity === modelData.id
+                                                text: modelData.label
+                                                onClicked: {
+                                                    if (modelData.id === "custom" && root.optPdfSensitivity !== "custom") {
+                                                        if (root.optPdfSensitivity === "conservative") {
+                                                            root.optPdfCustomChangePercent = 27
+                                                            root.optPdfCustomMinDuration = 2.5
+                                                            root.optPdfMergeSmallScrolls = true
+                                                        } else if (root.optPdfSensitivity === "sensitive") {
+                                                            root.optPdfCustomChangePercent = 14
+                                                            root.optPdfCustomMinDuration = 1.5
+                                                            root.optPdfMergeSmallScrolls = false
+                                                        } else {
+                                                            root.optPdfCustomChangePercent = 22
+                                                            root.optPdfCustomMinDuration = 2.0
+                                                            root.optPdfMergeSmallScrolls = true
+                                                        }
+                                                    }
+                                                    if (root.optPdfSensitivity !== modelData.id) {
+                                                        root.optPdfSensitivity = modelData.id
+                                                        if (root.deckPdfExporter && root.hasScanForCurrentSession) {
+                                                            root.deckPdfExporter.clearDetectedSlides()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Manual Calibration Controls (shown when "Custom" sensitivity is selected)
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    visible: root.isPdfCustomCalib
+                                    implicitHeight: calibCol.implicitHeight + 16
+                                    radius: 8
+                                    color: "#090d16"
+                                    border.width: 1
+                                    border.color: "#1e293b"
+
+                                    ColumnLayout {
+                                        id: calibCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 8
+                                        spacing: 8
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: qsTr("Slide change threshold")
+                                                    color: "#e2e8f0"
+                                                    font.pixelSize: 11
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: qsTr("Lower catches smaller scrolls; higher only captures full page turns")
+                                                    color: "#94a3b8"
+                                                    font.pixelSize: 10
+                                                    wrapMode: Text.Wrap
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                spacing: 4
+                                                LayoutMirroring.enabled: false
+                                                LayoutMirroring.childrenInherit: false
+
+                                                AppButton {
+                                                    compact: true
+                                                    enabled: !root.anyBusy && root.optPdfCustomChangePercent > 10
+                                                    text: "-"
+                                                    Accessible.name: qsTr("Decrease slide change threshold")
+                                                    onClicked: { root.optPdfCustomChangePercent = Math.max(10, root.optPdfCustomChangePercent - 2); if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                                }
+
+                                                Label {
+                                                    Layout.preferredWidth: 42
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    text: "⁦" + root.optPdfCustomChangePercent + "%⁩"
+                                                    color: "#93c5fd"
+                                                    font.family: "monospace"
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                }
+
+                                                AppButton {
+                                                    compact: true
+                                                    enabled: !root.anyBusy && root.optPdfCustomChangePercent < 44
+                                                    text: "+"
+                                                    Accessible.name: qsTr("Increase slide change threshold")
+                                                    onClicked: { root.optPdfCustomChangePercent = Math.min(44, root.optPdfCustomChangePercent + 2); if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                                }
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: qsTr("Minimum slide duration")
+                                                    color: "#e2e8f0"
+                                                    font.pixelSize: 11
+                                                }
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: qsTr("Ignores brief page flips or fast scrolling shorter than this time")
+                                                    color: "#94a3b8"
+                                                    font.pixelSize: 10
+                                                    wrapMode: Text.Wrap
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                spacing: 4
+                                                LayoutMirroring.enabled: false
+                                                LayoutMirroring.childrenInherit: false
+
+                                                AppButton {
+                                                    compact: true
+                                                    enabled: !root.anyBusy && root.optPdfCustomMinDuration > 1.0
+                                                    text: "-"
+                                                    Accessible.name: qsTr("Decrease minimum slide duration")
+                                                    onClicked: { root.optPdfCustomMinDuration = Math.max(1.0, Math.round((root.optPdfCustomMinDuration - 0.5) * 10) / 10); if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                                }
+
+                                                Label {
+                                                    Layout.preferredWidth: 42
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    text: "⁦" + root.optPdfCustomMinDuration.toFixed(1) + "s⁩"
+                                                    color: "#93c5fd"
+                                                    font.family: "monospace"
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                }
+
+                                                AppButton {
+                                                    compact: true
+                                                    enabled: !root.anyBusy && root.optPdfCustomMinDuration < 6.0
+                                                    text: "+"
+                                                    Accessible.name: qsTr("Increase minimum slide duration")
+                                                    onClicked: { root.optPdfCustomMinDuration = Math.min(6.0, Math.round((root.optPdfCustomMinDuration + 0.5) * 10) / 10); if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                                }
+                                            }
+                                        }
+
+                                        OptionToggle {
+                                            title: qsTr("Merge small vertical scrolls (PDF / OneNote)")
+                                            subtitle: qsTr("Combines consecutive 1–3 line scrolls on the same page into the latest annotated view")
+                                            checked: root.optPdfMergeSmallScrolls
+                                            controlEnabled: !root.anyBusy
+                                            onToggled: (v) => { root.optPdfMergeSmallScrolls = v; if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                        }
+                                    }
+                                }
+
+                                OptionToggle {
+                                    title: qsTr("Remove duplicate slides (revisits)")
+                                    subtitle: qsTr("Merges repeated slides and keeps the version with more handwriting or detail")
+                                    checked: root.optPdfDeduplicate
+                                    controlEnabled: !root.anyBusy
+                                    onToggled: (v) => { root.optPdfDeduplicate = v; if (root.deckPdfExporter && root.hasScanForCurrentSession) root.deckPdfExporter.clearDetectedSlides() }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.anyScanning
+                                              ? (root.deckPdfExporter ? root.deckPdfExporter.scanStageText : "")
+                                              : (root.hasScanForCurrentSession
+                                                 ? qsTr("Review detected slides below — uncheck any slide to skip it")
+                                                 : qsTr("Scan video to preview and select slides, or click Start Export directly"))
+                                        color: root.anyScanning ? "#93c5fd" : "#94a3b8"
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+
+                                    AppButton {
+                                        compact: true
+                                        primary: !root.anyScanning && !root.hasScanForCurrentSession
+                                        enabled: root.timelineEngine.loaded
+                                                 && !root.anyExporting
+                                                 && Boolean(root.deckPdfExporter && root.deckPdfExporter.ffmpegAvailable)
+                                        text: root.anyScanning
+                                              ? qsTr("Cancel Scan")
+                                              : (root.hasScanForCurrentSession ? qsTr("Rescan Slides") : qsTr("Scan Slides"))
+                                        onClicked: {
+                                            if (!root.deckPdfExporter) {
+                                                return
+                                            }
+                                            if (root.anyScanning) {
+                                                root.deckPdfExporter.cancelScan()
+                                            } else {
+                                                root.deckPdfExporter.scanScreenshareSlides(
+                                                    root.timelineEngine,
+                                                    root.isPdfCustomCalib ? "balanced" : root.optPdfSensitivity,
+                                                    root.optPdfDeduplicate,
+                                                    root.isPdfCustomCalib ? (root.optPdfCustomChangePercent / 100.0) : -1.0,
+                                                    root.isPdfCustomCalib ? root.optPdfCustomMinDuration : -1.0,
+                                                    root.isPdfCustomCalib ? (root.optPdfMergeSmallScrolls ? 1 : 0) : -1,
+                                                    root.optPdfCropRect
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Inline Scan Progress Bar
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: root.anyScanning
+                                    spacing: 4
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Item { Layout.fillWidth: true }
+                                        Label {
+                                            text: "⁦" + Math.round((root.deckPdfExporter ? root.deckPdfExporter.scanProgress : 0) * 100) + "%⁩"
+                                            color: "#93c5fd"
+                                            font.family: "monospace"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 6
+                                        radius: 3
+                                        color: "#1e293b"
+                                        LayoutMirroring.enabled: false
+                                        LayoutMirroring.childrenInherit: false
+
+                                        Rectangle {
+                                            width: parent.width * Math.max(0.03, Math.min(1.0, root.deckPdfExporter ? root.deckPdfExporter.scanProgress : 0.0))
+                                            height: parent.height
+                                            radius: 3
+                                            color: "#3b82f6"
+                                            Behavior on width { NumberAnimation { duration: 150 } }
+                                        }
+                                    }
+                                }
+
+                                // Scan Error Banner
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    visible: !root.anyScanning && Boolean(root.deckPdfExporter && root.deckPdfExporter.scanErrorMessage !== "")
+                                    implicitHeight: scanErrLbl.implicitHeight + 12
+                                    radius: 6
+                                    color: "#2a1215"
+                                    border.width: 1
+                                    border.color: "#7f1d1d"
+
+                                    Label {
+                                        id: scanErrLbl
+                                        anchors.fill: parent
+                                        anchors.margins: 6
+                                        text: root.deckPdfExporter ? root.deckPdfExporter.scanErrorMessage : ""
+                                        color: "#fca5a5"
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                // Horizontal Thumbnail Preview Strip
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: root.hasScanForCurrentSession && !root.anyScanning
+                                    spacing: 6
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Detected slides (%1 / %2 selected)")
+                                                  .arg(root.deckPdfExporter ? root.deckPdfExporter.selectedDetectedSlideCount : 0)
+                                                  .arg(root.deckPdfExporter ? root.deckPdfExporter.detectedSlides.length : 0)
+                                            color: "#cbd5e1"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            enabled: !root.anyBusy
+                                            text: qsTr("Select All")
+                                            onClicked: if (root.deckPdfExporter) root.deckPdfExporter.setAllDetectedSlidesSelected(true)
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            enabled: !root.anyBusy
+                                            text: qsTr("Select None")
+                                            onClicked: if (root.deckPdfExporter) root.deckPdfExporter.setAllDetectedSlidesSelected(false)
+                                        }
+                                    }
+
+                                    ListView {
+                                        id: detectedStrip
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 118
+                                        orientation: ListView.Horizontal
+                                        spacing: 8
+                                        clip: true
+                                        boundsBehavior: Flickable.StopAtBounds
+                                        model: root.deckPdfExporter ? root.deckPdfExporter.detectedSlides : []
+
+                                        delegate: Rectangle {
+                                            id: slideCard
+                                            required property var modelData
+                                            readonly property bool isChecked: Boolean(modelData.selected)
+                                            readonly property bool consumesSpaceKey: true
+
+                                            width: 144
+                                            height: 112
+                                            radius: 8
+                                            activeFocusOnTab: !root.anyBusy
+                                            color: isChecked ? "#101b30" : "#0b0f17"
+                                            border.width: slideCard.activeFocus ? 2 : (isChecked ? 1.5 : 1)
+                                            border.color: slideCard.activeFocus
+                                                          ? "#93c5fd"
+                                                          : (isChecked ? "#3b82f6" : "#1e293b")
+                                            opacity: isChecked ? 1.0 : 0.55
+
+                                            Accessible.role: Accessible.CheckBox
+                                            Accessible.name: qsTr("Slide %1 at %2").arg(modelData.index + 1).arg(modelData.timeText)
+                                            Accessible.description: isChecked ? qsTr("Included in PDF export") : qsTr("Excluded from PDF export")
+                                            Accessible.checkable: true
+                                            Accessible.checked: isChecked
+                                            Accessible.focusable: !root.anyBusy
+                                            Accessible.focused: slideCard.activeFocus
+
+                                            Keys.onSpacePressed: (event) => {
+                                                if (!root.anyBusy && root.deckPdfExporter) {
+                                                    root.deckPdfExporter.toggleDetectedSlide(modelData.index)
+                                                    event.accepted = true
+                                                }
+                                            }
+                                            Keys.onReturnPressed: (event) => {
+                                                if (!root.anyBusy && root.deckPdfExporter) {
+                                                    root.deckPdfExporter.toggleDetectedSlide(modelData.index)
+                                                    event.accepted = true
+                                                }
+                                            }
+                                            Keys.onEnterPressed: (event) => {
+                                                if (!root.anyBusy && root.deckPdfExporter) {
+                                                    root.deckPdfExporter.toggleDetectedSlide(modelData.index)
+                                                    event.accepted = true
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: 4
+                                                spacing: 3
+
+                                                Item {
+                                                    Layout.fillWidth: true
+                                                    Layout.fillHeight: true
+
+                                                    Rectangle {
+                                                        anchors.fill: parent
+                                                        radius: 5
+                                                        color: "#020617"
+                                                        clip: true
+
+                                                        Image {
+                                                            anchors.fill: parent
+                                                            source: slideCard.modelData.thumbnailUrl || ""
+                                                            fillMode: Image.PreserveAspectFit
+                                                            asynchronous: true
+                                                            cache: false
+                                                            Accessible.ignored: true
+                                                        }
+
+                                                        Rectangle {
+                                                            anchors.top: parent.top
+                                                            anchors.right: parent.right
+                                                            anchors.margins: 4
+                                                            width: 18
+                                                            height: 18
+                                                            radius: 4
+                                                            color: slideCard.isChecked ? "#2563eb" : "#0f172a"
+                                                            border.width: 1
+                                                            border.color: slideCard.isChecked ? "#60a5fa" : "#475569"
+
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: slideCard.isChecked ? "✓" : ""
+                                                                color: "#ffffff"
+                                                                font.pixelSize: 11
+                                                                font.bold: true
+                                                                Accessible.ignored: true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
+
+                                                    Label {
+                                                        text: "#" + (slideCard.modelData.index + 1)
+                                                        color: "#cbd5e1"
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                    }
+
+                                                    Item { Layout.fillWidth: true }
+
+                                                    Label {
+                                                        text: "⁦" + modelData.timeText + "⁩"
+                                                        color: "#94a3b8"
+                                                        font.family: "monospace"
+                                                        font.pixelSize: 10
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                enabled: !root.anyBusy
+                                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                onClicked: {
+                                                    slideCard.forceActiveFocus(Qt.MouseFocusReason)
+                                                    if (root.deckPdfExporter) {
+                                                        root.deckPdfExporter.toggleDetectedSlide(modelData.index)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -822,7 +1488,7 @@ Rectangle {
 
                             AppButton {
                                 compact: true
-                                enabled: !root.anyExporting
+                                enabled: !root.anyBusy
                                 text: qsTr("Change Path")
                                 onClicked: saveFileDialog.open()
                             }
@@ -1014,10 +1680,10 @@ Rectangle {
                         primary: true
                         visible: !root.activeExporting
                         enabled: root.timelineEngine.loaded
-                                 && !root.anyExporting
+                                 && !root.anyBusy
                                  && (root.isPdfPreset
                                      ? (root.deckPdfExporter !== null
-                                        && root.pdfPreviewCount > 0
+                                        && (root.pdfPreviewCount > 0 || root.pdfCanAutoScanOnExport)
                                         && (!root.pdfNeedsFfmpeg || root.deckPdfExporter.ffmpegAvailable))
                                      : root.exporter.ffmpegAvailable)
                         text: root.activeCompleted ? qsTr("Export Again") : qsTr("Start Export")
@@ -1030,7 +1696,13 @@ Rectangle {
                                     root.optPdfSourceMode,
                                     root.optPdfIncludeAnnotations,
                                     root.optPdfIncludeFooter,
-                                    root.optPdfDarkBoard
+                                    root.optPdfDarkBoard,
+                                    root.isPdfCustomCalib ? "balanced" : root.optPdfSensitivity,
+                                    root.optPdfDeduplicate,
+                                    root.isPdfCustomCalib ? (root.optPdfCustomChangePercent / 100.0) : -1.0,
+                                    root.isPdfCustomCalib ? root.optPdfCustomMinDuration : -1.0,
+                                    root.isPdfCustomCalib ? (root.optPdfMergeSmallScrolls ? 1 : 0) : -1,
+                                    root.optPdfCropRect
                                 )
                             } else {
                                 root.exporter.startExport(
@@ -1048,6 +1720,32 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    Loader {
+        id: slideCropLoader
+        anchors.fill: parent
+        z: 20
+        active: root.cropDialogOpen && root.deckPdfExporter !== null
+
+        sourceComponent: SlideCropDialog {
+            deckPdfExporter: root.deckPdfExporter
+            timelineEngine: root.timelineEngine
+            Component.onCompleted: openWithCrop(root.optPdfCropRect)
+            onCropApplied: (newRect) => {
+                const changed = Math.abs(newRect.x - root.optPdfCropRect.x) > 0.002
+                                || Math.abs(newRect.y - root.optPdfCropRect.y) > 0.002
+                                || Math.abs(newRect.width - root.optPdfCropRect.width) > 0.002
+                                || Math.abs(newRect.height - root.optPdfCropRect.height) > 0.002
+                root.optPdfCropRect = newRect
+                if (changed && root.deckPdfExporter) {
+                    root.deckPdfExporter.clearDetectedSlides()
+                }
+            }
+            onClosed: {
+                root.cropDialogOpen = false
             }
         }
     }

@@ -22,6 +22,7 @@
 #include "FfmpegLocator.h"
 #include "FfmpegPlanBuilder.h"
 #include "FfmpegProgressParser.h"
+#include "ScreenshareSlideDetector.h"
 #include "SrtSubtitleWriter.h"
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
@@ -144,6 +145,9 @@ private slots:
     void testSpeechSrtFormattingAndPlanBuilder();
     void testDeckSlideExtractorNativeBookmarksAndMerge();
     void testDeckPdfExporterCleanAnnotatedAndScreenshare();
+    void testScreenshareSlideDetectorAlgorithm();
+    void testScreenshareSlideDetectorFfmpegAndPdfEndToEnd();
+    void testScreenshareCropRegionAndAdaptivePdf();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -889,6 +893,498 @@ void ExportTests::testDeckPdfExporterCleanAnnotatedAndScreenshare()
                  qPrintable(QStringLiteral("Expected ~16:9 aspect ratio, got %1").arg(aspect)));
 #endif
     }
+}
+
+
+void ExportTests::testScreenshareSlideDetectorAlgorithm()
+{
+    using namespace LibreConnect;
+
+    constexpr int W = 160;
+    constexpr int H = 90;
+
+    auto makeCanvas = [&](std::uint8_t bg) {
+        return std::vector<std::uint8_t>(static_cast<std::size_t>(W * H), bg);
+    };
+
+    auto fillRect = [&](std::vector<std::uint8_t> &pix, int x0, int y0, int rw, int rh, std::uint8_t val) {
+        for (int y = std::max(0, y0); y < std::min(H, y0 + rh); ++y) {
+            for (int x = std::max(0, x0); x < std::min(W, x0 + rw); ++x) {
+                pix[static_cast<std::size_t>(y * W + x)] = val;
+            }
+        }
+    };
+
+    auto makeSlide = [&](int variant) {
+        std::vector<std::uint8_t> pix;
+        if (variant == 1) {
+            // Light slide with top dark header and 3 horizontal bullet bars on left
+            pix = makeCanvas(240);
+            fillRect(pix, 0, 0, W, 18, 35);
+            fillRect(pix, 12, 28, 90, 8, 50);
+            fillRect(pix, 12, 44, 110, 8, 55);
+            fillRect(pix, 12, 60, 80, 8, 60);
+        } else if (variant == 2) {
+            // Dark-left / light-right two-column diagram slide
+            pix = makeCanvas(220);
+            fillRect(pix, 0, 0, 72, H, 30);
+            fillRect(pix, 82, 14, 64, 28, 45);
+            fillRect(pix, 82, 52, 64, 24, 90);
+        } else if (variant == 3) {
+            // Dark theme code/terminal slide with bright bottom band
+            pix = makeCanvas(25);
+            fillRect(pix, 10, 12, 130, 10, 210);
+            fillRect(pix, 10, 30, 95, 8, 180);
+            fillRect(pix, 10, 46, 115, 8, 170);
+            fillRect(pix, 0, 68, W, 22, 235);
+        } else {
+            // Alt-Tab flash (completely different mid-gray window)
+            pix = makeCanvas(120);
+            fillRect(pix, 20, 10, 120, 70, 20);
+        }
+        return pix;
+    };
+
+    auto addMovingWebcamPip = [&](std::vector<std::uint8_t> &pix, int tick) {
+        // 36x24 corner webcam (~6% of screen, <= 4 blocks out of 48) changing every second
+        const std::uint8_t base = static_cast<std::uint8_t>((tick * 53) % 240);
+        fillRect(pix, W - 36, H - 24, 36, 24, base);
+        fillRect(pix, W - 28, H - 18, 18, 12, static_cast<std::uint8_t>(255 - base));
+    };
+
+    auto addProfessorInk = [&](std::vector<std::uint8_t> &pix, int strokeLevel) {
+        // Gradual handwriting strokes added to Slide 1 without replacing the slide
+        if (strokeLevel >= 1) {
+            fillRect(pix, 106, 28, 22, 3, 20);
+            fillRect(pix, 106, 34, 18, 3, 20);
+        }
+        if (strokeLevel >= 2) {
+            fillRect(pix, 100, 56, 28, 3, 15);
+            fillRect(pix, 100, 62, 24, 3, 15);
+            fillRect(pix, 100, 68, 26, 3, 15);
+        }
+    };
+
+    // Build a 32-second synthetic lecture at 1 fps:
+    // t=0..7:   Slide 1 with moving webcam PiP + gradual ink at t=4,6 (must NOT split, capture near t=7)
+    // t=8..14:  Slide 2 with moving webcam PiP + 1-second Alt-Tab flash at t=11 (must NOT split!)
+    // t=15..16: Smooth scroll transition from Slide 2 -> Slide 3
+    // t=17..22: Slide 3 with moving webcam PiP
+    // t=23..26: Revisit Slide 1 with NO new ink (deduplicated)
+    // t=27..31: Revisit Slide 1 with HEAVY new ink (deduplicated, upgrades Slide 1 captureSec!)
+    QVector<GrayFrame> frames;
+    for (int t = 0; t <= 31; ++t) {
+        std::vector<std::uint8_t> pix;
+        if (t <= 7) {
+            pix = makeSlide(1);
+            if (t >= 4) {
+                addProfessorInk(pix, 1);
+            }
+            addMovingWebcamPip(pix, t);
+        } else if (t <= 14) {
+            if (t == 11) {
+                pix = makeSlide(4); // 1-second Alt-Tab flash
+            } else {
+                pix = makeSlide(2);
+                addMovingWebcamPip(pix, t);
+            }
+        } else if (t == 15 || t == 16) {
+            // Smooth blend / scroll transition between Slide 2 and Slide 3
+            auto s2 = makeSlide(2);
+            auto s3 = makeSlide(3);
+            const double alpha = (t == 15) ? 0.35 : 0.70;
+            pix.resize(static_cast<std::size_t>(W * H));
+            for (std::size_t i = 0; i < pix.size(); ++i) {
+                pix[i] = static_cast<std::uint8_t>(std::round((1.0 - alpha) * s2[i] + alpha * s3[i]));
+            }
+        } else if (t <= 22) {
+            pix = makeSlide(3);
+            addMovingWebcamPip(pix, t);
+        } else if (t <= 26) {
+            pix = makeSlide(1);
+            addProfessorInk(pix, 1);
+            addMovingWebcamPip(pix, t);
+        } else {
+            pix = makeSlide(1);
+            addProfessorInk(pix, 2);
+            // Add crisp margin underline strokes (2 blocks) so edge density clearly increases (>1.08x)
+            fillRect(pix, 102, 42, 24, 2, 15);
+            fillRect(pix, 102, 47, 24, 2, 15);
+            addMovingWebcamPip(pix, t);
+        }
+        frames.push_back(buildGrayFrame(static_cast<double>(t), W, H, std::move(pix)));
+    }
+
+    // 1) Balanced with deduplication ON -> exactly 3 unique slides, sorted chronologically with sequential titles
+    const ScreenshareDetectConfig cfgDedup = makeScreenshareDetectConfig(ScreenshareSensitivity::Balanced, true, 32.0);
+    const QVector<DetectedSlideCandidate> dedupSlides = detectSlidesFromGrayFrames(frames, 32.0, cfgDedup);
+    QCOMPARE(dedupSlides.size(), 3);
+    QVERIFY2(dedupSlides.at(0).slide.captureSec >= 12.0 && dedupSlides.at(0).slide.captureSec <= 14.0,
+             qPrintable(QStringLiteral("Expected first chronological slide (12..14s), got %1").arg(dedupSlides.at(0).slide.captureSec)));
+    QVERIFY2(dedupSlides.at(1).slide.captureSec >= 20.0 && dedupSlides.at(1).slide.captureSec <= 22.0,
+             qPrintable(QStringLiteral("Expected second chronological slide (20..22s), got %1").arg(dedupSlides.at(1).slide.captureSec)));
+    QVERIFY2(dedupSlides.at(2).slide.captureSec >= 27.0,
+             qPrintable(QStringLiteral("Expected upgraded annotated revisit (>=27s) sorted last, got %1").arg(dedupSlides.at(2).slide.captureSec)));
+    QVERIFY(dedupSlides.at(0).slide.captureSec < dedupSlides.at(1).slide.captureSec);
+    QVERIFY(dedupSlides.at(1).slide.captureSec < dedupSlides.at(2).slide.captureSec);
+    QVERIFY(dedupSlides.at(0).slide.title.endsWith(QStringLiteral("1")));
+    QVERIFY(dedupSlides.at(1).slide.title.endsWith(QStringLiteral("2")));
+    QVERIFY(dedupSlides.at(2).slide.title.endsWith(QStringLiteral("3")));
+
+    // 1b) Small vertical PDF scroll merging + custom calibration overrides
+    auto makeScrolledPdfFrame = [&](int shiftY) {
+        auto pix = makeCanvas(245);
+        // Simulate static browser gray margins + top toolbar
+        fillRect(pix, 0, 0, W, 12, 210);
+        fillRect(pix, 0, 12, 24, H - 12, 225);
+        fillRect(pix, W - 24, 12, 24, H - 12, 225);
+        // Draw 8 horizontal handwritten text rows inside the central white page shifted by shiftY
+        for (int line = 0; line < 8; ++line) {
+            const int y = 16 + line * 9 - shiftY;
+            if (y >= 13 && y + 3 < H - 4) {
+                fillRect(pix, 30, y, 96, 3, 30);
+            }
+        }
+        return pix;
+    };
+    QVector<GrayFrame> scrollFrames;
+    for (int t = 0; t < 4; ++t) {
+        scrollFrames.push_back(buildGrayFrame(static_cast<double>(t), W, H, makeScrolledPdfFrame(0)));
+    }
+    for (int t = 4; t < 8; ++t) {
+        scrollFrames.push_back(buildGrayFrame(static_cast<double>(t), W, H, makeScrolledPdfFrame(5)));
+    }
+    const ScreenshareDetectConfig cfgMergeOn = makeScreenshareDetectConfig(
+        ScreenshareSensitivity::Balanced, true, 8.0, 0.14, 1.5, 1);
+    const ScreenshareDetectConfig cfgMergeOff = makeScreenshareDetectConfig(
+        ScreenshareSensitivity::Balanced, true, 8.0, 0.14, 1.5, 0);
+    QVERIFY(qAbs(cfgMergeOn.changedBlockRatioThreshold - 0.14) < 0.0001);
+    QVERIFY(qAbs(cfgMergeOn.minSlideDurationSec - 1.5) < 0.0001);
+    QCOMPARE(detectSlidesFromGrayFrames(scrollFrames, 8.0, cfgMergeOn).size(), 1);
+    QCOMPARE(detectSlidesFromGrayFrames(scrollFrames, 8.0, cfgMergeOff).size(), 2);
+
+    // 1c) Cropped continuous-scroll PDF: 20px (~22%) wheel scroll merges, while cumulative downward
+    // scrolling across >50% of frame height stays split thanks to anchor-preserving merge.
+    auto makeCroppedLongPdfFrame = [&](int shiftY) {
+        auto pix = makeCanvas(245);
+        // Distinct non-periodic formula/diagram bands along a tall virtual page (0..180px).
+        struct Band { int y; int x; int w; int h; std::uint8_t val; };
+        const Band bands[] = {
+            {  6,  14,  88, 5, 25 },
+            { 16,  24, 112, 4, 30 },
+            { 28,  18,  60, 8, 20 },
+            { 42,  40, 100, 5, 35 },
+            { 54,  12, 128, 4, 25 },
+            { 66,  32,  76, 7, 20 },
+            { 80,  16, 118, 5, 30 },
+            { 94,  48,  84, 6, 25 },
+            {108,  14, 130, 5, 20 },
+            {122,  26,  70, 8, 35 },
+            {136,  18, 116, 5, 25 },
+            {150,  36,  92, 6, 30 }
+        };
+        for (const Band &b : bands) {
+            const int y = b.y - shiftY;
+            if (y + b.h > 0 && y < H) {
+                fillRect(pix, b.x, y, b.w, b.h, b.val);
+            }
+        }
+        return pix;
+    };
+
+    QVector<GrayFrame> wheelNotchFrames;
+    for (int t = 0; t < 4; ++t) {
+        wheelNotchFrames.push_back(buildGrayFrame(static_cast<double>(t), W, H, makeCroppedLongPdfFrame(0)));
+    }
+    for (int t = 4; t < 8; ++t) {
+        wheelNotchFrames.push_back(buildGrayFrame(static_cast<double>(t), W, H, makeCroppedLongPdfFrame(20)));
+    }
+    const ScreenshareDetectConfig cfgBalancedMerge = makeScreenshareDetectConfig(
+        ScreenshareSensitivity::Balanced, true, 8.0, 0.14, 1.5, 1);
+    const ScreenshareDetectConfig cfgBalancedNoMerge = makeScreenshareDetectConfig(
+        ScreenshareSensitivity::Balanced, true, 8.0, 0.14, 1.5, 0);
+    QCOMPARE(detectSlidesFromGrayFrames(wheelNotchFrames, 8.0, cfgBalancedMerge).size(), 1);
+    QCOMPARE(detectSlidesFromGrayFrames(wheelNotchFrames, 8.0, cfgBalancedNoMerge).size(), 2);
+
+    // Continuous 5-step downward scroll (0, 14, 28, 42, 56 px): anchor-preserving merge keeps
+    // multiple distinct slides (anchor 0 absorbs 14, anchor 28 absorbs 42, anchor 56 starts slide 3).
+    QVector<GrayFrame> continuousScrollFrames;
+    const int scrollSteps[] = { 0, 14, 28, 42, 56 };
+    for (int s = 0; s < 5; ++s) {
+        for (int k = 0; k < 4; ++k) {
+            const double t = static_cast<double>(s * 4 + k);
+            continuousScrollFrames.push_back(buildGrayFrame(t, W, H, makeCroppedLongPdfFrame(scrollSteps[s])));
+        }
+    }
+    const ScreenshareDetectConfig cfgContinuous = makeScreenshareDetectConfig(
+        ScreenshareSensitivity::Balanced, true, 20.0, 0.14, 1.5, 1);
+    const QVector<DetectedSlideCandidate> continuousSlides =
+        detectSlidesFromGrayFrames(continuousScrollFrames, 20.0, cfgContinuous);
+    QVERIFY2(continuousSlides.size() >= 2 && continuousSlides.size() <= 3,
+             qPrintable(QStringLiteral("Expected 2-3 slides for 56px continuous scroll, got %1")
+                            .arg(continuousSlides.size())));
+    QVERIFY2(continuousSlides.at(0).slide.captureSec <= 3.5,
+             qPrintable(QStringLiteral("Anchor slide should keep its initial captureSec (<=3.5s) instead of drifting, got %1")
+                            .arg(continuousSlides.at(0).slide.captureSec)));
+
+    // 2) Deduplication OFF -> revisit is preserved as a 4th slide
+    const ScreenshareDetectConfig cfgNoDedup = makeScreenshareDetectConfig(ScreenshareSensitivity::Balanced, false, 32.0);
+    const QVector<DetectedSlideCandidate> noDedupSlides = detectSlidesFromGrayFrames(frames, 32.0, cfgNoDedup);
+    QVERIFY2(noDedupSlides.size() >= 4,
+             qPrintable(QStringLiteral("Expected >=4 slides with deduplication disabled, got %1").arg(noDedupSlides.size())));
+}
+
+void ExportTests::testScreenshareSlideDetectorFfmpegAndPdfEndToEnd()
+{
+    using namespace LibreConnect;
+
+    const QString ffmpegExe = FfmpegLocator::findFfmpegExecutable();
+    if (ffmpegExe.isEmpty()) {
+        QSKIP("FFmpeg not available on PATH; skipping screenshare FFmpeg end-to-end test.");
+    }
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // Generate a real 12-second 3-slide synthetic FLV (4s each with visually distinct layouts)
+    const QString flvPath = tmpDir.filePath(QStringLiteral("screenshare_0_1.flv"));
+    QProcess mkFlv;
+    mkFlv.start(ffmpegExe, {
+        QStringLiteral("-y"),
+        QStringLiteral("-hide_banner"),
+        QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-f"), QStringLiteral("lavfi"),
+        QStringLiteral("-i"), QStringLiteral("color=c=white:s=320x180:d=4:r=5,drawbox=x=0:y=0:w=320:h=36:color=navy:t=fill,drawbox=x=24:y=60:w=180:h=16:color=black:t=fill"),
+        QStringLiteral("-f"), QStringLiteral("lavfi"),
+        QStringLiteral("-i"), QStringLiteral("color=c=black:s=320x180:d=4:r=5,drawbox=x=160:y=0:w=160:h=180:color=white:t=fill,drawbox=x=20:y=40:w=120:h=80:color=yellow:t=fill"),
+        QStringLiteral("-f"), QStringLiteral("lavfi"),
+        QStringLiteral("-i"), QStringLiteral("color=c=0x1e293b:s=320x180:d=4:r=5,drawbox=x=0:y=130:w=320:h=50:color=white:t=fill,drawbox=x=30:y=20:w=260:h=24:color=cyan:t=fill"),
+        QStringLiteral("-filter_complex"), QStringLiteral("[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]"),
+        QStringLiteral("-map"), QStringLiteral("[v]"),
+        QStringLiteral("-c:v"), QStringLiteral("flv1"),
+        flvPath
+    });
+    QVERIFY(mkFlv.waitForFinished(20000));
+    QCOMPARE(mkFlv.exitCode(), 0);
+
+    QFile flvFile(flvPath);
+    QVERIFY(flvFile.open(QIODevice::ReadOnly));
+    const QByteArray flvBytes = flvFile.readAll();
+    QVERIFY(!flvBytes.isEmpty());
+
+    const QByteArray indexStreamXml = QByteArrayLiteral(
+        "<root><Message time=\"0\" type=\"string\"><String><![CDATA[screenshare_0_1.flv]]></String></Message>"
+        "<Message time=\"12000\" type=\"string\"><String><![CDATA[done]]></String></Message></root>");
+
+    const QByteArray zipBytes = LibreConnectTest::makeStoredZip({
+        {QByteArrayLiteral("indexstream.xml"), indexStreamXml},
+        {QByteArrayLiteral("screenshare_0_1.flv"), flvBytes}
+    });
+    const QString zipPath = tmpDir.filePath(QStringLiteral("جلسه_اسلاید_خودکار.zip"));
+    {
+        QFile zf(zipPath);
+        QVERIFY(zf.open(QIODevice::WriteOnly));
+        QCOMPARE(zf.write(zipBytes), zipBytes.size());
+    }
+
+    TimelineEngine engine;
+    engine.openZip(zipPath);
+    QTRY_VERIFY_WITH_TIMEOUT(engine.loaded(), 10000);
+    QVERIFY(engine.hasScreenshare());
+
+    AppSettings settings;
+    DeckPdfExporter exporter;
+
+    // 1) Scan screenshare slides & verify preview thumbnails
+    QSignalSpy scanFinishedSpy(&exporter, &DeckPdfExporter::scanFinished);
+    QSignalSpy scanFailedSpy(&exporter, &DeckPdfExporter::scanFailed);
+    exporter.scanScreenshareSlides(&engine, QStringLiteral("balanced"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(scanFinishedSpy.count() == 1 || scanFailedSpy.count() == 1, 20000);
+    QVERIFY2(scanFailedSpy.isEmpty(), qPrintable(exporter.scanErrorMessage()));
+    QCOMPARE(scanFinishedSpy.count(), 1);
+
+    const QVariantList detected = exporter.detectedSlides();
+    QCOMPARE(detected.size(), 3);
+    QCOMPARE(exporter.selectedDetectedSlideCount(), 3);
+    QCOMPARE(exporter.countAvailableSlides(&engine, &settings, QStringLiteral("auto")), 3);
+
+    for (const QVariant &v : detected) {
+        const QVariantMap row = v.toMap();
+        const QString thumbLocal = exporter.urlToLocalPath(row.value(QStringLiteral("thumbnailUrl")).toString());
+        QVERIFY2(QFileInfo::exists(thumbLocal), qPrintable(QStringLiteral("Missing thumbnail: %1").arg(thumbLocal)));
+        QImage img(thumbLocal);
+        QVERIFY(!img.isNull());
+        QVERIFY(img.width() > 0 && img.width() <= 320);
+    }
+
+    // 2) Uncheck Slide #2 -> export only 2 selected slides to PDF
+    exporter.toggleDetectedSlide(1);
+    QCOMPARE(exporter.selectedDetectedSlideCount(), 2);
+    QCOMPARE(exporter.countAvailableSlides(&engine, &settings, QStringLiteral("auto")), 2);
+
+    const QString selectedPdf = tmpDir.filePath(QStringLiteral("خروجی_انتخابی.pdf"));
+    QSignalSpy exportFinishedSpy(&exporter, &DeckPdfExporter::exportFinished);
+    QSignalSpy exportFailedSpy(&exporter, &DeckPdfExporter::exportFailed);
+    exporter.startExport(&engine, &settings, selectedPdf, QStringLiteral("auto"), true, true, false, QStringLiteral("balanced"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(exportFinishedSpy.count() == 1 || exportFailedSpy.count() == 1, 20000);
+    QVERIFY2(exportFailedSpy.isEmpty(), qPrintable(exporter.errorMessage()));
+    QCOMPARE(exportFinishedSpy.count(), 1);
+    QCOMPARE(exporter.exportedSlideCount(), 2);
+#ifdef LIBRECONNECT_HAS_QTPDF
+    {
+        QPdfDocument pdfDoc;
+        QCOMPARE(pdfDoc.load(selectedPdf), QPdfDocument::Error::None);
+        QCOMPARE(pdfDoc.pageCount(), 2);
+    }
+#endif
+
+    // 2b) Deselecting all slides must fail cleanly without creating an empty PDF
+    exporter.setAllDetectedSlidesSelected(false);
+    QCOMPARE(exporter.selectedDetectedSlideCount(), 0);
+    {
+        const QString zeroPdf = tmpDir.filePath(QStringLiteral("empty_selected.pdf"));
+        QSignalSpy zeroFailSpy(&exporter, &DeckPdfExporter::exportFailed);
+        exporter.startExport(&engine, &settings, zeroPdf, QStringLiteral("auto"), true, true, false, QStringLiteral("balanced"), true);
+        QCOMPARE(zeroFailSpy.count(), 1);
+        QVERIFY(!QFileInfo::exists(zeroPdf));
+    }
+
+    // 3) Clear scan cache & run one-click direct export (auto-detect inside worker) -> 3-page PDF
+    exporter.clearDetectedSlides();
+    QCOMPARE(exporter.detectedSlides().size(), 0);
+    const QString directPdf = tmpDir.filePath(QStringLiteral("خروجی_مستقیم.pdf"));
+    exportFinishedSpy.clear();
+    exportFailedSpy.clear();
+    exporter.startExport(&engine, &settings, directPdf, QStringLiteral("auto"), true, true, false, QStringLiteral("balanced"), true);
+    QTRY_VERIFY_WITH_TIMEOUT(exportFinishedSpy.count() == 1 || exportFailedSpy.count() == 1, 20000);
+    QVERIFY2(exportFailedSpy.isEmpty(), qPrintable(exporter.errorMessage()));
+    QCOMPARE(exportFinishedSpy.count(), 1);
+    QCOMPARE(exporter.exportedSlideCount(), 3);
+#ifdef LIBRECONNECT_HAS_QTPDF
+    {
+        QPdfDocument pdfDoc;
+        QCOMPARE(pdfDoc.load(directPdf), QPdfDocument::Error::None);
+        QCOMPARE(pdfDoc.pageCount(), 3);
+    }
+#endif
+}
+
+void ExportTests::testScreenshareCropRegionAndAdaptivePdf()
+{
+    using namespace LibreConnect;
+
+    // 1) Normalization & boundary invariants
+    QVERIFY(!hasActiveCropRect(QRectF()));
+    QVERIFY(!hasActiveCropRect(QRectF(0.0, 0.0, 1.0, 1.0)));
+    QVERIFY(!hasActiveCropRect(QRectF(0.0005, 0.0005, 0.9995, 0.9995)));
+    QVERIFY(hasActiveCropRect(QRectF(0.15, 0.12, 0.65, 0.80)));
+
+    const QRectF clampedTiny = normalizeCropRect(QRectF(0.95, 0.95, 0.01, 0.01));
+    QVERIFY(clampedTiny.width() >= 0.0999 && clampedTiny.height() >= 0.0999);
+    QVERIFY(clampedTiny.right() <= 1.0001 && clampedTiny.bottom() <= 1.0001);
+
+    // 2) Exact pixel crop on QImage
+    QImage sample(200, 100, QImage::Format_RGB32);
+    sample.fill(Qt::black);
+    for (int y = 20; y < 80; ++y) {
+        for (int x = 40; x < 160; ++x) {
+            sample.setPixelColor(x, y, QColor(0x22, 0x88, 0xee));
+        }
+    }
+    const QImage cropped = DeckPdfExporter::applyNormalizedCrop(sample, QRectF(0.20, 0.20, 0.60, 0.60));
+    QCOMPARE(cropped.width(), 120);
+    QCOMPARE(cropped.height(), 60);
+    QCOMPARE(cropped.pixelColor(60, 30), QColor(0x22, 0x88, 0xee));
+    QCOMPARE(cropped.pixelColor(0, 0), QColor(0x22, 0x88, 0xee));
+
+    const QString ffmpegExe = FfmpegLocator::findFfmpegExecutable();
+    if (ffmpegExe.isEmpty()) {
+        QSKIP("FFmpeg not available on PATH; skipping FFmpeg crop preview and PDF integration test.");
+    }
+
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    // Build an 8s 320x180 video: top/center slide is static white with blue title, while bottom 20% flashes heavily between 4s-8s.
+    // Cropping to top 75% (h=0.75) must ignore the flashing bottom taskbar and detect 1 slide; full-frame detects 2.
+    const QString flvPath = tmpDir.filePath(QStringLiteral("screenshare_0_1.flv"));
+    QProcess mkFlv;
+    mkFlv.start(ffmpegExe, {
+        QStringLiteral("-y"),
+        QStringLiteral("-hide_banner"),
+        QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-f"), QStringLiteral("lavfi"),
+        QStringLiteral("-i"), QStringLiteral("color=c=white:s=320x180:d=4:r=5,drawbox=x=40:y=20:w=240:h=80:color=navy:t=fill,drawbox=x=0:y=144:w=320:h=36:color=black:t=fill"),
+        QStringLiteral("-f"), QStringLiteral("lavfi"),
+        QStringLiteral("-i"), QStringLiteral("color=c=white:s=320x180:d=4:r=5,drawbox=x=40:y=20:w=240:h=80:color=navy:t=fill,drawbox=x=0:y=144:w=320:h=36:color=yellow:t=fill"),
+        QStringLiteral("-filter_complex"), QStringLiteral("[0:v][1:v]concat=n=2:v=1:a=0[v]"),
+        QStringLiteral("-map"), QStringLiteral("[v]"),
+        QStringLiteral("-c:v"), QStringLiteral("flv1"),
+        flvPath
+    });
+    QVERIFY(mkFlv.waitForFinished(20000));
+    QCOMPARE(mkFlv.exitCode(), 0);
+
+    QFile flvFile(flvPath);
+    QVERIFY(flvFile.open(QIODevice::ReadOnly));
+    const QByteArray flvBytes = flvFile.readAll();
+
+    const QByteArray indexStreamXml = QByteArrayLiteral(
+        "<root><Message time=\"0\" type=\"string\"><String><![CDATA[screenshare_0_1.flv]]></String></Message>"
+        "<Message time=\"8000\" type=\"string\"><String><![CDATA[done]]></String></Message></root>");
+
+    const QByteArray zipBytes = LibreConnectTest::makeStoredZip({
+        {QByteArrayLiteral("indexstream.xml"), indexStreamXml},
+        {QByteArrayLiteral("screenshare_0_1.flv"), flvBytes}
+    });
+    const QString zipPath = tmpDir.filePath(QStringLiteral("crop_test.zip"));
+    {
+        QFile zf(zipPath);
+        QVERIFY(zf.open(QIODevice::WriteOnly));
+        QCOMPARE(zf.write(zipBytes), zipBytes.size());
+    }
+
+    TimelineEngine engine;
+    engine.openZip(zipPath);
+    QTRY_VERIFY_WITH_TIMEOUT(engine.loaded(), 10000);
+
+    AppSettings settings;
+    DeckPdfExporter exporter;
+
+    // 3) Sample frame extraction for the interactive crop picker
+    QSignalSpy previewSpy(&exporter, &DeckPdfExporter::cropPreviewChanged);
+    exporter.loadCropPreviewFrame(&engine, 2.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!exporter.cropPreviewLoading() && !exporter.cropPreviewUrl().isEmpty(), 15000);
+    QVERIFY2(exporter.cropPreviewError().isEmpty(), qPrintable(exporter.cropPreviewError()));
+    const QString previewLocal = exporter.urlToLocalPath(exporter.cropPreviewUrl());
+    QVERIFY(QFileInfo::exists(previewLocal));
+    QVERIFY(!QImage(previewLocal).isNull());
+
+    // 4) Cropped scan ignores bottom taskbar flash -> 1 slide, and thumbnail is cropped
+    const QRectF cropRect(0.10, 0.05, 0.80, 0.72);
+    QSignalSpy scanDoneSpy(&exporter, &DeckPdfExporter::scanFinished);
+    QSignalSpy scanFailSpy(&exporter, &DeckPdfExporter::scanFailed);
+    exporter.scanScreenshareSlides(&engine, QStringLiteral("sensitive"), true, -1.0, -1.0, -1, cropRect);
+    QTRY_VERIFY_WITH_TIMEOUT(scanDoneSpy.count() == 1 || scanFailSpy.count() == 1, 20000);
+    QVERIFY2(scanFailSpy.isEmpty(), qPrintable(exporter.scanErrorMessage()));
+    QCOMPARE(exporter.detectedSlides().size(), 1);
+
+    // 5) Export cropped PDF -> valid 1-page PDF
+    const QString croppedPdf = tmpDir.filePath(QStringLiteral("cropped_slides.pdf"));
+    QSignalSpy expDoneSpy(&exporter, &DeckPdfExporter::exportFinished);
+    QSignalSpy expFailSpy(&exporter, &DeckPdfExporter::exportFailed);
+    exporter.startExport(&engine, &settings, croppedPdf, QStringLiteral("auto"),
+                         true, true, false, QStringLiteral("sensitive"), true, -1.0, -1.0, -1, cropRect);
+    QTRY_VERIFY_WITH_TIMEOUT(expDoneSpy.count() == 1 || expFailSpy.count() == 1, 20000);
+    QVERIFY2(expFailSpy.isEmpty(), qPrintable(exporter.errorMessage()));
+    QCOMPARE(exporter.exportedSlideCount(), 1);
+#ifdef LIBRECONNECT_HAS_QTPDF
+    {
+        QPdfDocument pdfDoc;
+        QCOMPARE(pdfDoc.load(croppedPdf), QPdfDocument::Error::None);
+        QCOMPARE(pdfDoc.pageCount(), 1);
+    }
+#endif
 }
 
 QTEST_MAIN(ExportTests)

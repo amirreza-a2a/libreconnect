@@ -77,8 +77,8 @@ ApplicationWindow {
         if (!videoExporter.exporting) {
             videoExporter.resetStatus()
         }
-        if (!deckPdfExporter.exporting) {
-            deckPdfExporter.resetStatus()
+        if (!deckPdfStore.exporting) {
+            deckPdfStore.resetStatus()
         }
         root.showExportDialog = true
     }
@@ -362,7 +362,7 @@ ApplicationWindow {
     }
 
     DeckPdfExporter {
-        id: deckPdfExporter
+        id: deckPdfStore
     }
 
     LibraryModel {
@@ -474,7 +474,7 @@ ApplicationWindow {
         exporter: videoExporter
         libraryModel: libraryStore
         appSettings: settingsStore
-        hasActiveExport: videoExporter.exporting || deckPdfExporter.exporting
+        hasActiveExport: videoExporter.exporting || deckPdfStore.exporting || deckPdfStore.scanning
 
         onRequestOpenZip: zipDialog.open()
         onRequestOpenSettings: root.showSettings = !root.showSettings
@@ -718,7 +718,7 @@ ApplicationWindow {
             sourceComponent: Component {
                 ExportDialog {
                     exporter: videoExporter
-                    deckPdfExporter: deckPdfExporter
+                    deckPdfExporter: deckPdfStore
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore

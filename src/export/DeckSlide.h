@@ -13,7 +13,8 @@ enum class DeckSourceKind {
 enum class DeckExportSourceMode {
     NativeSlides,
     Bookmarks,
-    Combined
+    Combined,
+    AutoScreenshare
 };
 
 struct DeckSlide {
@@ -32,6 +33,9 @@ struct DeckSlide {
 inline DeckExportSourceMode parseDeckExportSourceMode(const QString &modeId)
 {
     const QString key = modeId.trimmed().toLower();
+    if (key == QLatin1String("auto") || key == QLatin1String("screenshare") || key == QLatin1String("auto_screenshare")) {
+        return DeckExportSourceMode::AutoScreenshare;
+    }
     if (key == QLatin1String("bookmarks") || key == QLatin1String("bookmark")) {
         return DeckExportSourceMode::Bookmarks;
     }
