@@ -377,6 +377,19 @@ void MpvItem::setLiveMode(bool live)
     emit liveModeChanged();
 }
 
+void MpvItem::setVideoOnlyFollower(bool follower)
+{
+    if (m_videoOnlyFollower == follower) {
+        return;
+    }
+    m_videoOnlyFollower = follower;
+    if (m_videoOnlyFollower) {
+        m_tickTimer.stop();
+        destroyAudioTracks();
+    }
+    emit videoOnlyFollowerChanged();
+}
+
 void MpvItem::loadLiveVideo(const QString &url)
 {
     setLiveMode(true);
@@ -539,6 +552,7 @@ void MpvItem::loadFromTimeline(TimelineEngine *engine)
         return;
     }
 
+    setVideoOnlyFollower(false);
     setLiveMode(false);
     m_liveVideoUrl.clear();
     m_tickTimer.stop();
@@ -586,6 +600,82 @@ void MpvItem::loadFromTimeline(TimelineEngine *engine)
     syncAllTracks(true);
 }
 
+void MpvItem::loadWebcamFromTimeline(TimelineEngine *engine)
+{
+    setVideoOnlyFollower(true);
+    setLiveMode(false);
+    m_liveVideoUrl.clear();
+    m_tickTimer.stop();
+    destroyAudioTracks();
+
+    if (m_videoMpv) {
+        const char *stopCmd[] = {"stop", nullptr};
+        mpv_command(m_videoMpv.get(), stopCmd);
+    }
+
+    m_activeVideoIndex = -1;
+    m_videoPaused = true;
+    m_lastVideoSeekMs = 0;
+    m_videoAppliedSpeed = m_speed;
+    m_videoSpeedNudged = false;
+    m_playing = false;
+    m_position = 0.0;
+
+    if (!engine || engine->webcamSegments().isEmpty()) {
+        m_tempDir.reset();
+        m_videoSegments.clear();
+        m_duration = 0.0;
+        if (m_videoActive) {
+            m_videoActive = false;
+            emit videoActiveChanged();
+        }
+        emit durationChanged();
+        emit positionChanged();
+        emit playingChanged();
+        return;
+    }
+
+    m_tempDir = engine->tempDirHandle();
+    m_videoSegments = engine->webcamSegments();
+    m_duration = engine->totalDuration();
+
+    emit durationChanged();
+    emit positionChanged();
+    emit playingChanged();
+
+    syncAllTracks(true);
+}
+
+void MpvItem::syncExternalClock(double positionSec, bool playing, double speed, bool forceSeek)
+{
+    if (!m_videoOnlyFollower || m_liveMode || m_videoSegments.isEmpty()) {
+        return;
+    }
+
+    const double clampedPos = std::clamp(positionSec, 0.0, (std::max)(0.0, m_duration));
+    const double clampedSpeed = std::clamp(speed, 0.5, 3.0);
+    const bool jumped = std::abs(clampedPos - m_position) > 0.35;
+    const bool playStateChanged = (playing != m_playing);
+    const bool speedChangedNow = (std::abs(clampedSpeed - m_speed) >= 0.01);
+
+    m_position = clampedPos;
+    if (speedChangedNow) {
+        m_speed = clampedSpeed;
+        if (m_videoMpv) {
+            setHandleSpeed(m_videoMpv.get(), m_speed);
+        }
+        m_videoAppliedSpeed = m_speed;
+        m_videoSpeedNudged = false;
+        emit speedChanged();
+    }
+    if (playStateChanged) {
+        m_playing = playing;
+        emit playingChanged();
+    }
+
+    syncAllTracks(forceSeek || jumped || (playStateChanged && m_playing));
+}
+
 void MpvItem::togglePlayPause()
 {
     if (m_playing) {
@@ -597,7 +687,7 @@ void MpvItem::togglePlayPause()
 
 void MpvItem::play()
 {
-    if (m_liveMode || m_duration <= 0.0 || m_playing) {
+    if (m_liveMode || m_videoOnlyFollower || m_duration <= 0.0 || m_playing) {
         return;
     }
     if (m_position >= m_duration - 0.1) {
@@ -624,7 +714,7 @@ void MpvItem::pause()
 
 void MpvItem::seek(double seconds)
 {
-    if (m_liveMode || m_duration <= 0.0) {
+    if (m_liveMode || m_videoOnlyFollower || m_duration <= 0.0) {
         return;
     }
     m_position = std::clamp(seconds, 0.0, m_duration);
@@ -770,6 +860,23 @@ void MpvItem::stop()
     m_playing = false;
     m_tickTimer.stop();
     m_position = 0.0;
+    if (m_videoOnlyFollower) {
+        if (m_videoMpv) {
+            const char *stopCmd[] = {"stop", nullptr};
+            mpv_command(m_videoMpv.get(), stopCmd);
+        }
+        m_activeVideoIndex = -1;
+        m_videoPaused = true;
+        if (m_videoActive) {
+            m_videoActive = false;
+            emit videoActiveChanged();
+        }
+        if (wasPlaying) {
+            emit playingChanged();
+        }
+        emit positionChanged();
+        return;
+    }
     if (wasPlaying) {
         emit playingChanged();
     }

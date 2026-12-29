@@ -244,6 +244,7 @@ qt_add_qml_module(libreconnect_lib
         qml/SpinnerRing.qml
         qml/PlayerOsd.qml
         qml/PlayerOverlays.qml
+        qml/WebcamStageOverlay.qml
         qml/LibraryDialogs.qml
         qml/LibraryPanel.qml
         qml/PlayerView.qml

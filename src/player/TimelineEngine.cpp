@@ -192,6 +192,7 @@ struct AsyncZipResult {
     std::shared_ptr<QTemporaryDir> tempDir;
     QVector<LibreConnect::MediaSegment> audios;
     QVector<LibreConnect::MediaSegment> videos;
+    QVector<LibreConnect::MediaSegment> webcams;
     QVector<LibreConnect::ChatEntry> chats;
     LibreConnect::ParsedWhiteboardData wbData;
     double totalDuration = 1.0;
@@ -325,9 +326,17 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     if (isScreen && hasVideo) {
                         seg.isVideo = true;
                         result->videos.push_back(seg);
-                    } else if (isCamAudio && hasAudio) {
-                        seg.isVideo = false;
-                        result->audios.push_back(seg);
+                    } else if (isCamAudio) {
+                        if (hasAudio) {
+                            LibreConnect::MediaSegment audioSeg = seg;
+                            audioSeg.isVideo = false;
+                            result->audios.push_back(std::move(audioSeg));
+                        }
+                        if (hasVideo) {
+                            LibreConnect::MediaSegment webcamSeg = seg;
+                            webcamSeg.isVideo = true;
+                            result->webcams.push_back(std::move(webcamSeg));
+                        }
                     }
                 }
 
@@ -341,7 +350,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                     updateT0(parseStartTimeFromXml(dir.filePath(activeContentXmls.first())));
                 }
 
-                if (result->audios.isEmpty() && result->videos.isEmpty()) {
+                if (result->audios.isEmpty() && result->videos.isEmpty() && result->webcams.isEmpty()) {
                     result->errorMessage = TimelineEngine::tr("No valid audio or video files were found in this ZIP archive.");
                 } else {
                     const QString mainstreamPath = dir.filePath(QStringLiteral("mainstream.xml"));
@@ -375,6 +384,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                         collectOriginSamples(result->audios, true);
                         collectOriginSamples(result->videos, false);
+                        collectOriginSamples(result->webcams, false);
 
                         double rawOrigin = 0.0;
                         if (!audioImpliedOrigins.isEmpty()) {
@@ -428,6 +438,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                     const double maxAudioEnd = assignTimelineOffsets(result->audios);
                     const double maxVideoEnd = assignTimelineOffsets(result->videos);
+                    const double maxWebcamEnd = assignTimelineOffsets(result->webcams);
 
                     if (!alive->load(std::memory_order_acquire)) {
                         return;
@@ -454,7 +465,7 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
 
                     updateStage(TimelineEngine::tr("Step 4 of 4: Analyzing whiteboard and PDF pages..."));
                     result->wbData = WhiteboardEngine::parseFromDirectory(contentRoot, globalT0);
-                    result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxChatTime, 1.0});
+                    result->totalDuration = std::max({maxAudioEnd, maxVideoEnd, maxWebcamEnd, maxChatTime, 1.0});
                     result->elapsedSec = static_cast<double>(timer.elapsed()) / 1000.0;
                     result->ok = true;
                 }
@@ -487,8 +498,10 @@ void TimelineEngine::openZip(const QString &zipPathOrUrl)
                 self->m_totalDuration = result->totalDuration;
                 self->m_audioSegments = std::move(result->audios);
                 self->m_videoSegments = std::move(result->videos);
+                self->m_webcamSegments = std::move(result->webcams);
                 self->m_audioMarkers = buildMarkers(self->m_audioSegments, self->m_totalDuration);
                 self->m_videoMarkers = buildMarkers(self->m_videoSegments, self->m_totalDuration);
+                self->m_webcamMarkers = buildMarkers(self->m_webcamSegments, self->m_totalDuration);
 
                 self->m_whiteboardEngine.applyParsedData(std::move(result->wbData), result->sourceZipDir);
                 self->m_chatModel.setMessages(std::move(result->chats));

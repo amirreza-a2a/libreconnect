@@ -48,6 +48,7 @@ private slots:
     void testTranscriptModelAndEngineCache();
     void testSlideAlignedStudyPack();
     void testTranscriptFfmpegPtsAlignmentAndCacheVersion();
+    void testOfflineWebcamSegmentsAndFollowerSync();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -1347,6 +1348,176 @@ void PlayerTests::testTranscriptFfmpegPtsAlignmentAndCacheVersion()
              qPrintable(QStringLiteral("Expected ~7.0s padded PCM, got %1s").arg(lateDurationSec, 0, 'f', 3)));
     QVERIFY(computeWindowRms(latePcm, 0.2, 2.5) < 0.005);
     QVERIFY(computeWindowRms(latePcm, 3.5, 6.5) > 0.03);
+}
+
+void PlayerTests::testOfflineWebcamSegmentsAndFollowerSync()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    auto makeSyntheticFlv = [](bool withAudio, bool withVideo, quint32 startMs, quint32 endMs) -> QByteArray {
+        QByteArray flv;
+        flv.append("FLV", 3);
+        flv.append(char(1));
+        const char flags = static_cast<char>((withVideo ? 0x01 : 0x00) | (withAudio ? 0x04 : 0x00));
+        flv.append(flags);
+        flv.append(QByteArray::fromHex("00000009")); // data offset = 9
+        flv.append(QByteArray::fromHex("00000000")); // PreviousTagSize0
+
+        auto appendTag = [&flv](quint8 tagType, quint32 tsMs, const QByteArray &payload) {
+            const quint32 sz = static_cast<quint32>(payload.size());
+            flv.append(static_cast<char>(tagType));
+            flv.append(static_cast<char>((sz >> 16) & 0xFFu));
+            flv.append(static_cast<char>((sz >> 8) & 0xFFu));
+            flv.append(static_cast<char>(sz & 0xFFu));
+            flv.append(static_cast<char>((tsMs >> 16) & 0xFFu));
+            flv.append(static_cast<char>((tsMs >> 8) & 0xFFu));
+            flv.append(static_cast<char>(tsMs & 0xFFu));
+            flv.append(static_cast<char>((tsMs >> 24) & 0xFFu));
+            flv.append(QByteArray(3, '\0')); // StreamID
+            flv.append(payload);
+            const quint32 prevSize = 11u + sz;
+            flv.append(static_cast<char>((prevSize >> 24) & 0xFFu));
+            flv.append(static_cast<char>((prevSize >> 16) & 0xFFu));
+            flv.append(static_cast<char>((prevSize >> 8) & 0xFFu));
+            flv.append(static_cast<char>(prevSize & 0xFFu));
+        };
+
+        const QByteArray audioPayload = QByteArray::fromHex("AF010000");
+        const QByteArray videoPayload = QByteArray::fromHex("1701000000");
+        for (quint32 ts : {startMs, (startMs + endMs) / 2u, endMs}) {
+            if (withAudio) {
+                appendTag(0x08u, ts, audioPayload);
+            }
+            if (withVideo) {
+                appendTag(0x09u, ts, videoPayload);
+            }
+        }
+        return flv;
+    };
+
+    const QByteArray camAvFlv = makeSyntheticFlv(true, true, 0u, 5000u);      // 5s audio+video webcam
+    const QByteArray camAudioOnlyFlv = makeSyntheticFlv(true, false, 0u, 4000u); // 4s audio-only
+    const QByteArray camVideoOnlyFlv = makeSyntheticFlv(false, true, 0u, 6000u); // 6s video-only webcam
+    const QByteArray screenFlv = makeSyntheticFlv(false, true, 0u, 3000u);    // 3s screenshare
+
+    const QByteArray msXml = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root>\n"
+        "  <Message time=\"0\"><Date>Tue Dec 22 10:42:30 2026</Date></Message>\n"
+        "  <Message time=\"2000\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[2000]]></startTime>\n"
+        "      <streamName><![CDATA[cameraVoip_0_1.flv]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"4000\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[4000]]></startTime>\n"
+        "      <streamName><![CDATA[screenshare_1_4.flv]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"10000\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[10000]]></startTime>\n"
+        "      <streamName><![CDATA[cameraVoip_0_2.flv]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "  <Message time=\"20000\" type=\"data\">\n"
+        "    <Method><![CDATA[playEvent]]></Method>\n"
+        "    <String><![CDATA[streamAdded]]></String>\n"
+        "    <Array><Object>\n"
+        "      <startTime><![CDATA[20000]]></startTime>\n"
+        "      <streamName><![CDATA[cameraVoip_0_3.flv]]></streamName>\n"
+        "    </Object></Array>\n"
+        "  </Message>\n"
+        "</root>\n");
+
+    const QByteArray xmlT0 = QByteArrayLiteral(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<root><Message time=\"0\"><Date>Tue Dec 22 10:42:30 2026</Date></Message></root>\n");
+
+    const QByteArray zipBytes = LibreConnectTest::makeStoredZip({
+        {QByteArrayLiteral("mainstream.xml"), msXml},
+        {QByteArrayLiteral("cameraVoip_0_1.flv"), camAvFlv},
+        {QByteArrayLiteral("cameraVoip_0_1.xml"), xmlT0},
+        {QByteArrayLiteral("cameraVoip_0_2.flv"), camAudioOnlyFlv},
+        {QByteArrayLiteral("cameraVoip_0_2.xml"), xmlT0},
+        {QByteArrayLiteral("cameraVoip_0_3.flv"), camVideoOnlyFlv},
+        {QByteArrayLiteral("cameraVoip_0_3.xml"), xmlT0},
+        {QByteArrayLiteral("screenshare_1_4.flv"), screenFlv},
+        {QByteArrayLiteral("screenshare_1_4.xml"), xmlT0},
+    });
+
+    const QString zipPath = QDir(tmpDir.path()).filePath(QStringLiteral("webcam_session.zip"));
+    {
+        QFile f(zipPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(zipBytes), zipBytes.size());
+    }
+
+    TimelineEngine tl;
+    QSignalSpy readySpy(&tl, &TimelineEngine::timelineReady);
+    tl.openZip(zipPath);
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 10000);
+    QVERIFY2(tl.loaded(), qPrintable(tl.errorMessage()));
+
+    // Audio tracks: cameraVoip_0_1 (A+V) and cameraVoip_0_2 (A-only)
+    QCOMPARE(tl.audioSegmentCount(), 2);
+    // Screenshare tracks: screenshare_1_4 only (strictly isolated from webcam!)
+    QCOMPARE(tl.videoSegmentCount(), 1);
+    QVERIFY(tl.hasScreenshare());
+    // Webcam tracks: cameraVoip_0_1 (A+V) and cameraVoip_0_3 (V-only)
+    QVERIFY(tl.hasWebcam());
+    QCOMPARE(tl.webcamSegmentCount(), 2);
+    QCOMPARE(tl.webcamTimelineMarkers().size(), 2);
+    QCOMPARE(tl.webcamSegments().at(0).fileName, QStringLiteral("cameraVoip_0_1.flv"));
+    QCOMPARE(tl.webcamSegments().at(1).fileName, QStringLiteral("cameraVoip_0_3.flv"));
+    QVERIFY(tl.webcamSegments().at(0).isVideo);
+    QVERIFY(tl.webcamSegments().at(1).isVideo);
+
+    // Relative mainstream.xml offsets preserved across webcam, audio, and screenshare
+    const double cam1Off = tl.webcamSegments().at(0).recordingOffsetSec;
+    const double cam3Off = tl.webcamSegments().at(1).recordingOffsetSec;
+    const double screenOff = tl.videoSegments().at(0).recordingOffsetSec;
+    QVERIFY(qAbs((screenOff - cam1Off) - 2.0) < 0.01);
+    QVERIFY(qAbs((cam3Off - cam1Off) - 18.0) < 0.01);
+    // Video-only webcam segment extends totalDuration cleanly
+    QVERIFY(tl.totalDuration() >= cam3Off + tl.webcamSegments().at(1).durationSec - 0.05);
+
+    // Verify MpvItem videoOnlyFollower lifecycle & external clock sync
+    MpvItem follower;
+    follower.loadWebcamFromTimeline(&tl);
+    QVERIFY(follower.videoOnlyFollower());
+    QVERIFY(!follower.playing());
+    QVERIFY(qAbs(follower.duration() - tl.totalDuration()) < 0.01);
+
+    // Sync into gap before cam1 -> inactive
+    if (cam1Off > 0.5) {
+        follower.syncExternalClock(0.1, true, 1.0, true);
+        QVERIFY(!follower.videoActive());
+    }
+    // Sync into cam1 -> active when mpv handle is available
+    follower.syncExternalClock(cam1Off + 1.0, true, 1.25, true);
+    if (follower.mpvHandle()) {
+        QVERIFY(follower.videoActive());
+    }
+    QVERIFY(qAbs(follower.speed() - 1.25) < 0.01);
+
+    // Sync into gap between cam1 and cam3 -> inactive
+    follower.syncExternalClock(cam1Off + 10.0, true, 1.25, true);
+    QVERIFY(!follower.videoActive());
+
+    // Stop cleanly
+    follower.stop();
+    QVERIFY(!follower.videoActive());
+    QVERIFY(!follower.playing());
 }
 
 void PlayerTests::testTranscriptEngineRealNativeAudio()

@@ -65,8 +65,13 @@ Item {
     property bool showRemainingTime: false
     property bool followPdfZoom: root.appSettings.defaultFollowPdfZoom
     property bool darkBoard: root.appSettings.defaultDarkBoard
+    property bool webcamVisible: true
+    property bool webcamExpanded: false
 
     readonly property bool mediaReady: root.timelineEngine.loaded && !root.timelineEngine.loading
+    readonly property bool hasPrimaryStageContent: mpv.videoActive || root.timelineEngine.whiteboardEngine.hasContent
+    readonly property bool webcamAvailable: root.mediaReady && root.timelineEngine.hasWebcam
+    readonly property bool webcamInMainStage: webcamLoader.item ? webcamLoader.item.inMainStage : false
     readonly property bool compactControls: root.width < 920
     readonly property bool ultraCompactControls: root.width < 640
     readonly property double effectiveDuration: Math.max(1.0, mpv.duration > 0 ? mpv.duration : root.timelineEngine.totalDuration)
@@ -117,6 +122,8 @@ Item {
         mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
         root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
         root.darkBoard = root.appSettings.defaultDarkBoard
+        root.webcamVisible = true
+        root.webcamExpanded = false
         root.timelineEngine.whiteboardEngine.updatePosition(0.0)
         root.reloadBookmarks()
 
@@ -129,6 +136,31 @@ Item {
                 root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
             }
         }
+        if (webcamLoader.item) {
+            webcamLoader.item.reloadFromTimeline()
+        }
+        root.wakeHud()
+    }
+
+    function toggleWebcam() {
+        if (!root.webcamAvailable) {
+            return
+        }
+        root.webcamVisible = !root.webcamVisible
+        if (!root.webcamVisible) {
+            root.webcamExpanded = false
+        }
+        root.showOsd("📷", root.webcamVisible ? qsTr("Webcam: On") : qsTr("Webcam: Hidden"))
+        root.wakeHud()
+    }
+
+    function toggleWebcamExpanded() {
+        if (!root.webcamAvailable || !root.webcamVisible || !root.hasPrimaryStageContent) {
+            return
+        }
+        root.webcamExpanded = !root.webcamExpanded
+        root.showOsd(root.webcamExpanded ? "⤢" : "⤡",
+                     root.webcamExpanded ? qsTr("Webcam: Main stage") : qsTr("Webcam: Picture-in-picture"))
         root.wakeHud()
     }
 
@@ -376,15 +408,27 @@ Item {
                     if (root.transcriptModel) {
                         root.transcriptModel.updatePosition(position)
                     }
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(position, mpv.playing, mpv.speed, false)
+                    }
                 }
 
                 onPlayingChanged: {
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(mpv.position, playing, mpv.speed, false)
+                    }
                     if (!playing) {
                         root.saveCurrentProgress()
                         root.hudVisible = true
                         hudHideTimer.stop()
                     } else if (root.fullscreenMode) {
                         hudHideTimer.restart()
+                    }
+                }
+
+                onSpeedChanged: {
+                    if (webcamLoader.item) {
+                        webcamLoader.item.syncClock(mpv.position, mpv.playing, speed, false)
                     }
                 }
             }
@@ -825,11 +869,33 @@ Item {
                 }
             }
 
+            // Lazy Instructor Webcam Stage / Picture-in-Picture Overlay (zero overhead when absent)
+            Loader {
+                id: webcamLoader
+                anchors.fill: parent
+                active: root.webcamAvailable
+                z: item ? item.z : 0
+                sourceComponent: Component {
+                    WebcamStageOverlay {
+                        timelineEngine: root.timelineEngine
+                        webcamVisible: root.webcamVisible
+                        expanded: root.webcamExpanded
+                        hasPrimaryStageContent: root.hasPrimaryStageContent
+                        fullscreenMode: root.fullscreenMode
+                        masterPosition: mpv.position
+                        masterPlaying: mpv.playing
+                        masterSpeed: mpv.speed
+                        onToggleExpandRequested: root.toggleWebcamExpanded()
+                        onHideRequested: root.toggleWebcam()
+                    }
+                }
+            }
+
             // Loader-gated Stage Overlays (Empty State, Audio-Only Fallback, ZIP Loading)
             PlayerOverlays {
                 anchors.fill: parent
                 timelineEngine: root.timelineEngine
-                videoActive: mpv.videoActive
+                videoActive: mpv.videoActive || root.webcamInMainStage
                 activeTracksText: mpv.activeTracksText
                 onOpenZipRequested: root.openZipRequested()
             }
@@ -1159,6 +1225,20 @@ Item {
                         ToolTip.text: qsTr("Cycle voice enhancement (V): Off → Clear → Studio — current: %1")
                                           .arg(root.appSettings.voiceEnhanceModeLabel(mpv.voiceEnhanceMode))
                         onClicked: root.toggleVoiceBoost()
+                    }
+
+                    // Instructor Webcam Toggle (visible only when class has cameraVoip video tracks)
+                    AppButton {
+                        compact: true
+                        visible: root.webcamAvailable
+                        active: root.webcamVisible
+                        text: root.compactControls ? "📷" : qsTr("📷 Webcam")
+                        Accessible.name: root.webcamVisible ? qsTr("Hide instructor webcam") : qsTr("Show instructor webcam")
+                        Accessible.checkable: true
+                        Accessible.checked: root.webcamVisible
+                        ToolTip.visible: hovered
+                        ToolTip.text: root.webcamVisible ? qsTr("Hide instructor webcam") : qsTr("Show instructor webcam")
+                        onClicked: root.toggleWebcam()
                     }
 
                     // Quick Bookmark Button

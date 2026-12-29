@@ -63,6 +63,7 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(bool deepFilterEnabled READ deepFilterEnabled WRITE setDeepFilterEnabled NOTIFY deepFilterChanged)
     Q_PROPERTY(QString activeTracksText READ activeTracksText NOTIFY activeTracksTextChanged)
     Q_PROPERTY(bool liveMode READ liveMode WRITE setLiveMode NOTIFY liveModeChanged)
+    Q_PROPERTY(bool videoOnlyFollower READ videoOnlyFollower WRITE setVideoOnlyFollower NOTIFY videoOnlyFollowerChanged)
 
 public:
     struct MpvHandleDeleter {
@@ -95,8 +96,12 @@ public:
     QString activeTracksText() const { return m_activeTracksText; }
     bool liveMode() const { return m_liveMode; }
     void setLiveMode(bool live);
+    bool videoOnlyFollower() const { return m_videoOnlyFollower; }
+    void setVideoOnlyFollower(bool follower);
 
     Q_INVOKABLE void loadFromTimeline(TimelineEngine *engine);
+    Q_INVOKABLE void loadWebcamFromTimeline(TimelineEngine *engine);
+    Q_INVOKABLE void syncExternalClock(double positionSec, bool playing, double speed, bool forceSeek = false);
     Q_INVOKABLE void loadLiveVideo(const QString &url);
     Q_INVOKABLE void syncLiveAudioUrls(const QStringList &urls);
     Q_INVOKABLE void stopLive();
@@ -134,6 +139,7 @@ signals:
     void deepFilterChanged();
     void activeTracksTextChanged();
     void liveModeChanged();
+    void videoOnlyFollowerChanged();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -225,6 +231,7 @@ private:
     bool m_ladspaRuntimeFailed = false;
     qint64 m_lastFallbackMs = -10000;
     bool m_liveMode = false;
+    bool m_videoOnlyFollower = false;
     bool m_liveVideoOptionsApplied = false;
     QString m_liveVideoUrl;
     QString m_activeTracksText;
