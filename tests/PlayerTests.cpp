@@ -6,9 +6,15 @@
 #include <QFile>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QProcess>
 #include <QTemporaryDir>
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
 #include "AudioFilterChain.h"
+#include "FfmpegLocator.h"
 #include "ChatModel.h"
 #include "LiveFlvMuxer.h"
 #include "MpvItem.h"
@@ -41,6 +47,7 @@ private slots:
     void testMainstreamXmlMillisecondOffsets();
     void testTranscriptModelAndEngineCache();
     void testSlideAlignedStudyPack();
+    void testTranscriptFfmpegPtsAlignmentAndCacheVersion();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -1176,6 +1183,170 @@ void PlayerTests::testSlideAlignedStudyPack()
     const QUrl suggestedMd = exportModel.suggestExportFileUrl(nullptr, QStringLiteral(".md"), QStringLiteral("_study"));
     QVERIFY(suggestedMd.isLocalFile());
     QCOMPARE(QFileInfo(suggestedMd.toLocalFile()).fileName(), QStringLiteral("libreconnect_transcript_study.md"));
+}
+
+void PlayerTests::testTranscriptFfmpegPtsAlignmentAndCacheVersion()
+{
+    using namespace LibreConnect;
+
+    // 1) Verify FFmpeg decode arguments include PTS-preserving async resampling.
+    const QStringList args = TranscriptEngine::buildFfmpegDecodeArgs(QStringLiteral("/tmp/cameraVoip_0_1.flv"));
+    const qsizetype afIdx = args.indexOf(QStringLiteral("-af"));
+    QVERIFY(afIdx >= 0 && afIdx + 1 < args.size());
+    QCOMPARE(args.at(afIdx + 1), QStringLiteral("aresample=16000:async=1:first_pts=0"));
+    QVERIFY(args.contains(QStringLiteral("-vn")));
+    QVERIFY(args.contains(QStringLiteral("f32le")));
+    QVERIFY(args.contains(QStringLiteral("pipe:1")));
+
+    // 2) Verify legacy v1 transcript caches (generated without PTS alignment) are rejected.
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString legacyCachePath = tmpDir.filePath(QStringLiteral("legacy_v1.transcript.json"));
+    {
+        QFile f(legacyCachePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QByteArray v1Json = QByteArrayLiteral(
+            R"({"version":1,"model":"en-fa","words":[{"t":"سلام","s":1.0,"e":1.5}]})");
+        QCOMPARE(f.write(v1Json), v1Json.size());
+    }
+    QString loadedModel;
+    QVector<TranscriptWord> loadedWords;
+    QVERIFY(!TranscriptEngine::loadCacheFile(legacyCachePath, &loadedModel, &loadedWords));
+    QVERIFY(loadedWords.isEmpty());
+
+    // 3) End-to-end FFmpeg decode check on synthetic Adobe Connect FLV streams:
+    //    (a) mid-stream 5s PTS gap (VoIP DTX / mic mute-unmute)
+    //    (b) audio starting 3s after container start_time (webcam on before mic unmute)
+    const QString ffmpegExe = FfmpegLocator::findFfmpegExecutable();
+    if (ffmpegExe.isEmpty()) {
+        QSKIP("FFmpeg executable not found; skipping live PTS-gap decode verification.");
+    }
+
+    auto computeWindowRms = [](const QByteArray &pcmBytes, double startSec, double endSec) -> double {
+        constexpr int kRate = 16000;
+        const qsizetype totalSamples = pcmBytes.size() / static_cast<qsizetype>(sizeof(float));
+        const qsizetype s0 = std::clamp(static_cast<qsizetype>(std::llround(startSec * kRate)),
+                                        qsizetype{0}, totalSamples);
+        const qsizetype s1 = std::clamp(static_cast<qsizetype>(std::llround(endSec * kRate)),
+                                        s0, totalSamples);
+        if (s1 <= s0) {
+            return 0.0;
+        }
+        double sumSq = 0.0;
+        const char *raw = pcmBytes.constData();
+        for (qsizetype i = s0; i < s1; ++i) {
+            float sample = 0.0f;
+            std::memcpy(&sample, raw + i * static_cast<qsizetype>(sizeof(float)), sizeof(float));
+            sumSq += static_cast<double>(sample) * static_cast<double>(sample);
+        }
+        return std::sqrt(sumSq / static_cast<double>(s1 - s0));
+    };
+
+    auto decodeWithEngineArgs = [&ffmpegExe](const QString &flvPath) -> QByteArray {
+        QProcess proc;
+        proc.start(ffmpegExe, TranscriptEngine::buildFfmpegDecodeArgs(flvPath), QIODevice::ReadOnly);
+        if (!proc.waitForStarted(5000) || !proc.waitForFinished(15000)) {
+            return {};
+        }
+        if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            return {};
+        }
+        return proc.readAllStandardOutput();
+    };
+
+    // (a) Generate 4s AAC-in-FLV tone, then shift FLV audio tags at >= 2000 ms by +5000 ms.
+    const QString rawFlv = tmpDir.filePath(QStringLiteral("raw.flv"));
+    {
+        QProcess gen;
+        gen.start(ffmpegExe, {
+            QStringLiteral("-y"), QStringLiteral("-v"), QStringLiteral("error"),
+            QStringLiteral("-f"), QStringLiteral("lavfi"),
+            QStringLiteral("-i"), QStringLiteral("sine=frequency=440:sample_rate=44100:duration=4"),
+            QStringLiteral("-c:a"), QStringLiteral("aac"),
+            QStringLiteral("-ar"), QStringLiteral("44100"),
+            QStringLiteral("-ac"), QStringLiteral("1"),
+            rawFlv
+        });
+        QVERIFY(gen.waitForStarted(5000));
+        QVERIFY(gen.waitForFinished(15000));
+        if (gen.exitStatus() != QProcess::NormalExit || gen.exitCode() != 0) {
+            QSKIP("FFmpeg lavfi/aac FLV synthesis unavailable in this environment.");
+        }
+    }
+
+    QByteArray flvBytes;
+    {
+        QFile f(rawFlv);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        flvBytes = f.readAll();
+    }
+    int shiftedTags = 0;
+    qsizetype pos = 9 + 4; // FLV header (9 bytes) + PreviousTagSize0 (4 bytes)
+    while (pos + 11 <= flvBytes.size()) {
+        const auto u8 = [&](qsizetype idx) -> quint32 {
+            return static_cast<quint8>(flvBytes.at(idx));
+        };
+        const quint32 tagType = u8(pos);
+        const quint32 dataSize = (u8(pos + 1) << 16) | (u8(pos + 2) << 8) | u8(pos + 3);
+        quint32 ts = (u8(pos + 7) << 24) | (u8(pos + 4) << 16) | (u8(pos + 5) << 8) | u8(pos + 6);
+        if (tagType == 8u && ts >= 2000u) {
+            ts += 5000u;
+            flvBytes[pos + 4] = static_cast<char>((ts >> 16) & 0xFFu);
+            flvBytes[pos + 5] = static_cast<char>((ts >> 8) & 0xFFu);
+            flvBytes[pos + 6] = static_cast<char>(ts & 0xFFu);
+            flvBytes[pos + 7] = static_cast<char>((ts >> 24) & 0xFFu);
+            ++shiftedTags;
+        }
+        pos += 11 + static_cast<qsizetype>(dataSize) + 4;
+    }
+    QVERIFY(shiftedTags > 10);
+
+    const QString gapFlv = tmpDir.filePath(QStringLiteral("gap.flv"));
+    {
+        QFile f(gapFlv);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QCOMPARE(f.write(flvBytes), flvBytes.size());
+    }
+
+    const QByteArray gapPcm = decodeWithEngineArgs(gapFlv);
+    const double gapDurationSec = static_cast<double>(gapPcm.size() / static_cast<qsizetype>(sizeof(float))) / 16000.0;
+    QVERIFY2(gapDurationSec >= 8.7 && gapDurationSec <= 9.5,
+             qPrintable(QStringLiteral("Expected ~9.0s padded PCM, got %1s").arg(gapDurationSec, 0, 'f', 3)));
+    QVERIFY(computeWindowRms(gapPcm, 0.3, 1.7) > 0.03);
+    QVERIFY(computeWindowRms(gapPcm, 3.0, 6.5) < 0.005);
+    QVERIFY(computeWindowRms(gapPcm, 7.3, 8.7) > 0.03);
+
+    // (b) Generate FLV with video at 0..7s and audio starting at 3..7s.
+    const QString lateAudioFlv = tmpDir.filePath(QStringLiteral("late_audio.flv"));
+    {
+        QProcess gen;
+        gen.start(ffmpegExe, {
+            QStringLiteral("-y"), QStringLiteral("-v"), QStringLiteral("error"),
+            QStringLiteral("-f"), QStringLiteral("lavfi"),
+            QStringLiteral("-i"), QStringLiteral("color=c=black:s=160x120:r=5:d=7"),
+            QStringLiteral("-f"), QStringLiteral("lavfi"),
+            QStringLiteral("-i"), QStringLiteral("sine=frequency=440:sample_rate=44100:duration=4"),
+            QStringLiteral("-filter_complex"), QStringLiteral("[1:a]asetpts=PTS+3/TB[a]"),
+            QStringLiteral("-map"), QStringLiteral("0:v"),
+            QStringLiteral("-map"), QStringLiteral("[a]"),
+            QStringLiteral("-c:v"), QStringLiteral("flv"),
+            QStringLiteral("-c:a"), QStringLiteral("aac"),
+            QStringLiteral("-ar"), QStringLiteral("44100"),
+            QStringLiteral("-ac"), QStringLiteral("1"),
+            lateAudioFlv
+        });
+        QVERIFY(gen.waitForStarted(5000));
+        QVERIFY(gen.waitForFinished(15000));
+        QCOMPARE(gen.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(gen.exitCode(), 0);
+    }
+
+    const QByteArray latePcm = decodeWithEngineArgs(lateAudioFlv);
+    const double lateDurationSec = static_cast<double>(latePcm.size() / static_cast<qsizetype>(sizeof(float))) / 16000.0;
+    QVERIFY2(lateDurationSec >= 6.7 && lateDurationSec <= 7.5,
+             qPrintable(QStringLiteral("Expected ~7.0s padded PCM, got %1s").arg(lateDurationSec, 0, 'f', 3)));
+    QVERIFY(computeWindowRms(latePcm, 0.2, 2.5) < 0.005);
+    QVERIFY(computeWindowRms(latePcm, 3.5, 6.5) > 0.03);
 }
 
 void PlayerTests::testTranscriptEngineRealNativeAudio()

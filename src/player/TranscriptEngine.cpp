@@ -174,6 +174,24 @@ QString TranscriptEngine::buildContextHint(const QString &archiveName,
     return terms.join(QLatin1Char(' '));
 }
 
+QStringList TranscriptEngine::buildFfmpegDecodeArgs(const QString &inputPath)
+{
+    // Preserve container PTS discontinuities (Adobe Connect VoIP DTX silence
+    // suppression, mic mute/unmute pauses, packet drops, and late audio start
+    // relative to container start_time) by padding digital silence so decoded
+    // 16 kHz PCM samples stay 1:1 with mpv's playback clock.
+    return {
+        QStringLiteral("-v"), QStringLiteral("error"),
+        QStringLiteral("-i"), inputPath,
+        QStringLiteral("-vn"),
+        QStringLiteral("-af"), QStringLiteral("aresample=%1:async=1:first_pts=0").arg(kSampleRate),
+        QStringLiteral("-ac"), QStringLiteral("1"),
+        QStringLiteral("-ar"), QString::number(kSampleRate),
+        QStringLiteral("-f"), QStringLiteral("f32le"),
+        QStringLiteral("pipe:1")
+    };
+}
+
 QString TranscriptEngine::cacheFilePathFor(const QString &archivePath,
                                            const QString &modelId,
                                            const QString &overrideCacheDir)
@@ -222,7 +240,7 @@ bool TranscriptEngine::saveCacheFile(const QString &cachePath,
     }
 
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), kCacheFormatVersion);
     root.insert(QStringLiteral("model"), TinyAsrManager::normalizeModelId(modelId));
     root.insert(QStringLiteral("words"), wordsArr);
 
@@ -258,7 +276,7 @@ bool TranscriptEngine::loadCacheFile(const QString &cachePath,
     }
 
     const QJsonObject root = doc.object();
-    if (root.value(QStringLiteral("version")).toInt() != 1) {
+    if (root.value(QStringLiteral("version")).toInt() != kCacheFormatVersion) {
         return false;
     }
 
@@ -517,15 +535,7 @@ void TranscriptEngine::startTranscription(TimelineEngine *timeline,
 
             QProcess ffmpeg;
             ffmpeg.setProcessChannelMode(QProcess::SeparateChannels);
-            const QStringList args{
-                QStringLiteral("-v"), QStringLiteral("error"),
-                QStringLiteral("-i"), seg.filePath,
-                QStringLiteral("-vn"),
-                QStringLiteral("-ac"), QStringLiteral("1"),
-                QStringLiteral("-ar"), QString::number(kSampleRate),
-                QStringLiteral("-f"), QStringLiteral("f32le"),
-                QStringLiteral("pipe:1")
-            };
+            const QStringList args = buildFfmpegDecodeArgs(seg.filePath);
             ffmpeg.start(ffmpegExe, args, QIODevice::ReadOnly);
             if (!ffmpeg.waitForStarted(5000)) {
                 postFail(tr("Failed to start FFmpeg for audio decoding."));

@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QThread>
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
@@ -68,6 +69,12 @@ public:
     static bool saveCacheFile(const QString &cachePath,
                               const QString &modelId,
                               const QVector<LibreConnect::TranscriptWord> &words);
+
+    // Cache format version 2 invalidates legacy v1 transcripts decoded without
+    // PTS-preserving silence padding (aresample=async=1:first_pts=0).
+    static constexpr int kCacheFormatVersion = 2;
+
+    static QStringList buildFfmpegDecodeArgs(const QString &inputPath);
 
     static bool loadCacheFile(const QString &cachePath,
                               QString *modelIdOut,
