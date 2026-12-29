@@ -19,7 +19,7 @@ flowchart LR
         PLAYER["src/player/<br/>TimelineEngine, MpvItem, Whiteboard, ChatModel"]
         LIVE["src/live/<br/>LiveRoomClient, LiveProtocolCodec, Relay, Recorder"]
         WEB["src/web/<br/>WebSessionManager, Profiles, Cookies, Queue"]
-        EXPORT["src/export/<br/>VideoExporter, FfmpegPlanBuilder, SRT, Progress"]
+        EXPORT["src/export/<br/>VideoExporter, DeckPdfExporter, DeckSlideExtractor, SRT"]
     end
 
     subgraph EXT["External engines & OS services"]
@@ -88,7 +88,7 @@ Classes:
 - `TimelineEngine` (`QML_ELEMENT`): Background `.zip` extraction, XML metadata parsing (`creationTime`, chat, whiteboard/PDF), duration probing, and timeline marker generation.
 - `WhiteboardCanvas` (`QML_ELEMENT`, `QQuickPaintedItem`): QML surface that delegates painting to `WhiteboardRenderer`.
 - `WhiteboardEngine` (`QML_ELEMENT`, `QML_UNCREATABLE`): Parses `ftcontent*.xml` (`setPdfContentSo`, `setWBSo`, `setPointerSo`), manages PDF view state and vector strokes, caches up to 12 rendered pages (bounded at 1920 px), renders via `Qt6::Pdf` PDFium (when `LIBRECONNECT_HAS_QTPDF` is defined) or async `pdftoppm`, and creates immutable snapshots (`WhiteboardExportSnapshot`) for offline export.
-- `WhiteboardRenderer` (inside `namespace LibreConnect`): Stateless `QPainter` renderer shared between live playback (`WhiteboardCanvas`) and offline export (`VideoExporter`).
+- `WhiteboardRenderer`: Stateless `QPainter` renderer shared between live playback (`WhiteboardCanvas`), video export (`VideoExporter`), and clean/annotated PDF slide export (`DeckPdfExporter` via `paintSlidePage()`).
 
 Data-only namespace:
 
@@ -125,17 +125,19 @@ Free-function namespace:
 
 - `namespace LibreConnect::LiveProtocolCodec` ([`LiveProtocolCodec.h`](../src/live/LiveProtocolCodec.h)): SO/user/chat classifiers, `unwrapArg0()` JSON helpers, SOSync event extraction, chat cleaning and parsing, FLV payload guards, outbound video chunking, and JSON command builders (`handshake`, `connect`, `subscribeSo`, `getChatHistory`, `createNetStream`, `play`, `publish`, `sendChat`, `raiseHand`, `closeStream`, `deleteStream`).
 
-### `src/export/` (4 headers, 4 `.cpp`)
+### `src/export/` (7 headers, 6 `.cpp`)
 
 Classes:
 
 - `FfmpegProgressParser` (inside `namespace LibreConnect`): Incremental parser for FFmpeg `-progress pipe:1` output plus `computeProgress()` rate/ETA estimation.
 - `VideoExporter` (`QML_ELEMENT`): Worker-thread export orchestrator handling temporary `chat.srt` generation, optional `DeepFilterNet3` CLI pre-pass, screenshare/audio-only FFmpeg runs, offscreen `QImage` whiteboard/PDF frame piping, and atomic `.libreconnect.part` replacement.
+- `DeckPdfExporter` (`QML_ELEMENT`): Worker-thread multi-page PDF exporter using `QPdfWriter` + `WhiteboardRenderer::paintSlidePage()` (clean or annotated Type B slides/whiteboards) and FFmpeg frame extraction (Type A screenshare bookmarks), with atomic `.libreconnect.part` replacement.
 
 Free-function namespaces:
 
 - `namespace LibreConnect` ([`FfmpegPlanBuilder.h`](../src/export/FfmpegPlanBuilder.h)): `ExportPreset` (`Telegram`, `Hd`, `Audio`), `ExportPipelineKind`, `parseExportPreset()`, `presetSpec()`, `buildAudioFilterGraph()`, `buildFfmpegPlan()`, and `buildDeepFilterCliArgs()`.
 - `namespace LibreConnect` ([`SrtSubtitleWriter.h`](../src/export/SrtSubtitleWriter.h)): `formatSrtTime()`, `formatChatSrt()`, and `writeChatSrtFile()`.
+- `namespace LibreConnect` ([`DeckSlide.h`](../src/export/DeckSlide.h), [`DeckSlideExtractor.h`](../src/export/DeckSlideExtractor.h)): Shared `DeckSlide` model and pure C++20 extractors (`extractNativeSlides()`, `extractBookmarkSlides()`, `mergeDeckSlides()`, `collectDeckSlides()`, `resolveVideoSegmentAt()`).
 
 ### QML layer (`qml/`, 33 files)
 
@@ -257,7 +259,7 @@ In [`src/player/MpvItem.h`](../src/player/MpvItem.h), destruction runs in revers
 ### Pointer and teardown ownership rules
 
 - Async callbacks crossing network replies, WebEngine downloads, or queued worker invocations capture `QPointer` guards (see `LiveRoomClient.cpp`, `WebSessionManager.cpp`, `LiveSessionRecorder.cpp`, `VideoExporter.cpp`).
-- Cross-thread shutdown uses `std::shared_ptr<std::atomic<bool>> m_alive` flags in `MpvItem`, `TimelineEngine`, `WhiteboardEngine`, `VideoExporter`, and `LiveSessionRecorder`.
+- Cross-thread shutdown uses `std::shared_ptr<std::atomic<bool>> m_alive` flags in `MpvItem`, `TimelineEngine`, `WhiteboardEngine`, `VideoExporter`, `DeckPdfExporter`, and `LiveSessionRecorder`.
 - `LiveMediaRelay` stores `std::unique_ptr<LiveFlvMuxer>` (`muxer` and `videoMuxer` inside `StreamEntry`) and always tears them down through `LiveMediaRelay::stopMuxer()`, which calls `stop()`, `disconnect()`, and `reset()`.
 - `LiveRoomClient::disconnectInternal()` unpublishes while the socket is open, disconnects signals from `m_bootstrapReply` and `m_socket`, calls `close()` / `deleteLater()`, and clears the pointers.
 

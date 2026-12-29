@@ -77,6 +77,9 @@ ApplicationWindow {
         if (!videoExporter.exporting) {
             videoExporter.resetStatus()
         }
+        if (!deckPdfExporter.exporting) {
+            deckPdfExporter.resetStatus()
+        }
         root.showExportDialog = true
     }
 
@@ -358,6 +361,10 @@ ApplicationWindow {
         deepFilterEnabled: settingsStore.deepFilterEnabled && deepFilterStore.installed
     }
 
+    DeckPdfExporter {
+        id: deckPdfExporter
+    }
+
     LibraryModel {
         id: libraryStore
         downloadsDir: sessionManager.downloadsDir
@@ -467,7 +474,7 @@ ApplicationWindow {
         exporter: videoExporter
         libraryModel: libraryStore
         appSettings: settingsStore
-        hasActiveExport: videoExporter.exporting
+        hasActiveExport: videoExporter.exporting || deckPdfExporter.exporting
 
         onRequestOpenZip: zipDialog.open()
         onRequestOpenSettings: root.showSettings = !root.showSettings
@@ -711,11 +718,13 @@ ApplicationWindow {
             sourceComponent: Component {
                 ExportDialog {
                     exporter: videoExporter
+                    deckPdfExporter: deckPdfExporter
                     timelineEngine: engine
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
                     transcriptEngine: transcriptStore
                     webSession: sessionManager
+                    announcer: a11y
                     onClosed: root.showExportDialog = false
                 }
             }

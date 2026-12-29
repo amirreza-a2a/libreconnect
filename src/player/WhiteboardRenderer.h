@@ -20,6 +20,12 @@ public:
                            bool darkBoard,
                            bool followPdfZoom);
 
+    static void paintSlidePage(QPainter *painter,
+                               const QRectF &bounds,
+                               const WhiteboardEngine *engine,
+                               bool darkBoard,
+                               bool includeAnnotations);
+
 private:
     static QColor adaptStrokeColor(const QColor &c, bool darkBoard);
     static void drawShapes(QPainter *painter,

@@ -7,11 +7,26 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <QImage>
+#include <QPainter>
+#include <QProcess>
+#include <QSignalSpy>
+#ifdef LIBRECONNECT_HAS_QTPDF
+#include <QPdfDocument>
+#endif
+
+#include "AppSettings.h"
 #include "AudioFilterChain.h"
+#include "DeckPdfExporter.h"
+#include "DeckSlideExtractor.h"
+#include "FfmpegLocator.h"
 #include "FfmpegPlanBuilder.h"
 #include "FfmpegProgressParser.h"
 #include "SrtSubtitleWriter.h"
 #include "TestHelpers.h"
+#include "TimelineEngine.h"
+#include "WhiteboardEngine.h"
+#include "WhiteboardRenderer.h"
 
 namespace {
 
@@ -127,6 +142,8 @@ private slots:
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
     void testVideoEncoderSelectionAndFallbackPlans();
     void testSpeechSrtFormattingAndPlanBuilder();
+    void testDeckSlideExtractorNativeBookmarksAndMerge();
+    void testDeckPdfExporterCleanAnnotatedAndScreenshare();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -580,6 +597,298 @@ void ExportTests::testSpeechSrtFormattingAndPlanBuilder()
     QVERIFY(plan.arguments.contains(QStringLiteral("title=Speech")));
     QVERIFY(plan.arguments.contains(QStringLiteral("-metadata:s:s:0")));
     QVERIFY(plan.arguments.contains(QStringLiteral("-metadata:s:s:1")));
+}
+
+void ExportTests::testDeckSlideExtractorNativeBookmarksAndMerge()
+{
+    using namespace LibreConnect;
+
+    WhiteboardExportSnapshot snap;
+    ContentInfo pdfInfo;
+    pdfInfo.ctId = 1;
+    pdfInfo.name = QStringLiteral("Lecture01.pdf");
+    pdfInfo.type = QStringLiteral("pdf2swf");
+    snap.catalog.insert(1, pdfInfo);
+    snap.pdfCtIds.append(1);
+
+    ContentInfo wbInfo;
+    wbInfo.ctId = 2;
+    wbInfo.name = QStringLiteral("Class Board");
+    wbInfo.type = QStringLiteral("whiteboard");
+    snap.catalog.insert(2, wbInfo);
+
+    auto addSwitch = [&](double t, int ctId) {
+        ContentEvent ev;
+        ev.timeSec = t;
+        ev.kind = ContentEvent::Kind::SwitchContent;
+        ev.ctId = ctId;
+        snap.events.push_back(ev);
+    };
+    auto addPdfPage = [&](double t, int ctId, int pageIdx, const QString &title = QString()) {
+        ContentEvent ev;
+        ev.timeSec = t;
+        ev.kind = ContentEvent::Kind::PdfState;
+        ev.ctId = ctId;
+        ev.pdfState.valid = true;
+        ev.pdfState.pageNum = pageIdx;
+        ev.slideTitle = title;
+        snap.events.push_back(ev);
+    };
+    auto addShape = [&](double t, int ctId, int pageIdx) {
+        ContentEvent ev;
+        ev.timeSec = t;
+        ev.kind = ContentEvent::Kind::WbShapeUpsert;
+        ev.ctId = ctId;
+        ev.pageIdx = pageIdx;
+        ev.shapeId = QStringLiteral("s_%1").arg(static_cast<int>(t * 10));
+        ev.shape.type = QStringLiteral("rectangle");
+        ev.shape.x = 100.0;
+        ev.shape.y = 100.0;
+        ev.shape.width = 200.0;
+        ev.shape.height = 120.0;
+        ev.shape.strokeColor = QColor(Qt::red);
+        ev.shape.strokeWeight = 4.0;
+        snap.events.push_back(ev);
+    };
+
+    // Slide 1 (0..15s) with professor ink at 12s
+    addSwitch(0.0, 1);
+    addPdfPage(0.0, 1, 0, QStringLiteral("Intro"));
+    addShape(12.0, 1, 0);
+    // Rapid transient flip through Slide 2 (15.0..15.2s, no ink) -> should be filtered out
+    addPdfPage(15.0, 1, 1);
+    // Slide 3 (15.2..40.0s) with an extra scroll event at 20.0s on the same page -> merged into 1 slide
+    addPdfPage(15.2, 1, 2, QStringLiteral("Maxwell Equations"));
+    addPdfPage(20.0, 1, 2);
+    // Switch to Whiteboard (40.0..60.0s) with drawing at 55.0s
+    addSwitch(40.0, 2);
+    addShape(55.0, 2, 0);
+
+    const QVector<DeckSlide> native = extractNativeSlides(snap, 60.0);
+    QCOMPARE(native.size(), 3);
+
+    // Slide 1 captured right before switching at 15.0s so 12.0s ink is complete
+    QCOMPARE(native.at(0).ctId, 1);
+    QCOMPARE(native.at(0).pageIndex, 0);
+    QVERIFY(native.at(0).captureSec > 14.5 && native.at(0).captureSec < 15.0);
+    QVERIFY(native.at(0).title.contains(QStringLiteral("Intro")));
+    QVERIFY(!native.at(0).isWhiteboard);
+
+    // Slide 3 merged
+    QCOMPARE(native.at(1).ctId, 1);
+    QCOMPARE(native.at(1).pageIndex, 2);
+    QVERIFY(native.at(1).captureSec > 39.5 && native.at(1).captureSec < 40.0);
+    QVERIFY(native.at(1).title.contains(QStringLiteral("Maxwell Equations")));
+
+    // Whiteboard page
+    QCOMPARE(native.at(2).ctId, 2);
+    QCOMPARE(native.at(2).pageIndex, 0);
+    QVERIFY(native.at(2).isWhiteboard);
+    QVERIFY(native.at(2).captureSec > 59.0 && native.at(2).captureSec <= 60.0);
+
+    // Bookmarks: unsorted + near-duplicate within 0.25s + empty label
+    QVariantList bookmarks;
+    bookmarks << QVariantMap{{QStringLiteral("timeSec"), 45.0}, {QStringLiteral("label"), QStringLiteral("نکته امتحانی")}};
+    bookmarks << QVariantMap{{QStringLiteral("timeSec"), 14.8}, {QStringLiteral("label"), QStringLiteral("مقدمه مهم")}};
+    bookmarks << QVariantMap{{QStringLiteral("timeSec"), 14.9}, {QStringLiteral("label"), QString()}};
+    bookmarks << QVariantMap{{QStringLiteral("timeSec"), 5.0}, {QStringLiteral("label"), QString()}};
+
+    const QVector<DeckSlide> bmSlides = extractBookmarkSlides(bookmarks, 60.0, true);
+    QCOMPARE(bmSlides.size(), 3);
+    QCOMPARE(bmSlides.at(0).captureSec, 5.0);
+    QVERIFY(bmSlides.at(0).isScreenshare);
+    QVERIFY(!bmSlides.at(0).title.isEmpty());
+    QCOMPARE(bmSlides.at(1).captureSec, 14.8);
+    QCOMPARE(bmSlides.at(1).title, QStringLiteral("مقدمه مهم"));
+    QCOMPARE(bmSlides.at(2).captureSec, 45.0);
+
+    // Merge native + bookmarks: 14.8s is within 1s of Slide 1 capture (14.95s) so it adopts custom title without duplicating
+    const QVector<DeckSlide> merged = mergeDeckSlides(native, bmSlides);
+    QCOMPARE(merged.size(), 5);
+    QCOMPARE(merged.at(0).captureSec, 5.0);
+    QCOMPARE(merged.at(1).title, QStringLiteral("مقدمه مهم"));
+    QCOMPARE(merged.at(3).captureSec, 45.0);
+
+    // Screenshare segment lookup
+    QVector<MediaSegment> segs;
+    segs.push_back({QStringLiteral("/tmp/s0.flv"), QStringLiteral("s0.flv"), true, QDateTime(), 10.0, 20.0});
+    segs.push_back({QStringLiteral("/tmp/s1.flv"), QStringLiteral("s1.flv"), true, QDateTime(), 35.0, 25.0});
+
+    const auto hit0 = resolveVideoSegmentAt(segs, 15.0);
+    QVERIFY(hit0.has_value());
+    QCOMPARE(hit0->first, QStringLiteral("/tmp/s0.flv"));
+    QCOMPARE(hit0->second, 5.0);
+
+    const auto hit1 = resolveVideoSegmentAt(segs, 40.0);
+    QVERIFY(hit1.has_value());
+    QCOMPARE(hit1->first, QStringLiteral("/tmp/s1.flv"));
+    QCOMPARE(hit1->second, 5.0);
+
+    const auto preStart = resolveVideoSegmentAt(segs, 2.0);
+    QVERIFY(preStart.has_value());
+    QCOMPARE(preStart->first, QStringLiteral("/tmp/s0.flv"));
+    QCOMPARE(preStart->second, 0.0);
+}
+
+void ExportTests::testDeckPdfExporterCleanAnnotatedAndScreenshare()
+{
+    using namespace LibreConnect;
+
+    // 1) Verify WhiteboardRenderer::paintSlidePage distinguishes Clean vs Annotated PDF slides at pixel level
+    WhiteboardExportSnapshot snap;
+    ContentInfo pdfInfo;
+    pdfInfo.ctId = 1;
+    pdfInfo.name = QStringLiteral("Slides.pdf");
+    pdfInfo.type = QStringLiteral("pdf2swf");
+    snap.catalog.insert(1, pdfInfo);
+    snap.pdfCtIds.append(1);
+
+    QImage blankSlide(800, 600, QImage::Format_ARGB32);
+    blankSlide.fill(Qt::white);
+    snap.pdfCachedImages[1].insert(0, blankSlide);
+    snap.pdfPageCounts.insert(1, 1);
+
+    ContentEvent swEv;
+    swEv.timeSec = 0.0;
+    swEv.kind = ContentEvent::Kind::SwitchContent;
+    swEv.ctId = 1;
+    snap.events.push_back(swEv);
+
+    ContentEvent pgEv;
+    pgEv.timeSec = 0.0;
+    pgEv.kind = ContentEvent::Kind::PdfState;
+    pgEv.ctId = 1;
+    pgEv.pdfState.valid = true;
+    pgEv.pdfState.pageNum = 0;
+    snap.events.push_back(pgEv);
+
+    ContentEvent inkEv;
+    inkEv.timeSec = 5.0;
+    inkEv.kind = ContentEvent::Kind::WbShapeUpsert;
+    inkEv.ctId = 1;
+    inkEv.pageIdx = 0;
+    inkEv.shapeId = QStringLiteral("ink_1");
+    inkEv.shape.type = QStringLiteral("rectangle");
+    inkEv.shape.x = 100.0;
+    inkEv.shape.y = 100.0;
+    inkEv.shape.width = 600.0;
+    inkEv.shape.height = 400.0;
+    inkEv.shape.hasFill = true;
+    inkEv.shape.fillColor = QColor(220, 38, 38);
+    inkEv.shape.strokeColor = QColor(220, 38, 38);
+    inkEv.shape.strokeWeight = 8.0;
+    snap.events.push_back(inkEv);
+
+    WhiteboardEngine wb;
+    wb.loadFromExportSnapshot(snap);
+    wb.updatePosition(10.0);
+
+    QImage cleanImg(400, 300, QImage::Format_ARGB32);
+    {
+        QPainter p(&cleanImg);
+        WhiteboardRenderer::paintSlidePage(&p, QRectF(0, 0, 400, 300), &wb, false, /*includeAnnotations=*/false);
+    }
+    QImage annotatedImg(400, 300, QImage::Format_ARGB32);
+    {
+        QPainter p(&annotatedImg);
+        WhiteboardRenderer::paintSlidePage(&p, QRectF(0, 0, 400, 300), &wb, false, /*includeAnnotations=*/true);
+    }
+
+    const QColor cleanCenter = cleanImg.pixelColor(200, 150);
+    const QColor annotatedCenter = annotatedImg.pixelColor(200, 150);
+    QVERIFY2(cleanCenter.red() > 240 && cleanCenter.green() > 240 && cleanCenter.blue() > 240,
+             "Clean slide should remain white without professor annotation");
+    QVERIFY2(annotatedCenter.red() > 180 && annotatedCenter.green() < 80 && annotatedCenter.blue() < 80,
+             "Annotated slide must render professor red ink overlay");
+
+    // 2) End-to-end DeckPdfExporter test with synthetic Type A screenshare ZIP + Bookmarks (if FFmpeg is available)
+    const QString ffmpegExe = FfmpegLocator::findFfmpegExecutable();
+    if (!ffmpegExe.isEmpty()) {
+        QTemporaryDir tmpDir;
+        QVERIFY(tmpDir.isValid());
+
+        const QString flvPath = tmpDir.filePath(QStringLiteral("screenshare_0_1.flv"));
+        QProcess mkFlv;
+        mkFlv.start(ffmpegExe, {
+            QStringLiteral("-y"),
+            QStringLiteral("-hide_banner"),
+            QStringLiteral("-loglevel"), QStringLiteral("error"),
+            QStringLiteral("-f"), QStringLiteral("lavfi"),
+            QStringLiteral("-i"), QStringLiteral("color=c=blue:s=320x180:d=4:r=5"),
+            QStringLiteral("-c:v"), QStringLiteral("flv1"),
+            flvPath
+        });
+        QVERIFY(mkFlv.waitForFinished(15000));
+        QCOMPARE(mkFlv.exitCode(), 0);
+
+        QFile flvFile(flvPath);
+        QVERIFY(flvFile.open(QIODevice::ReadOnly));
+        const QByteArray flvBytes = flvFile.readAll();
+        QVERIFY(!flvBytes.isEmpty());
+
+        const QByteArray indexStreamXml = QByteArrayLiteral(
+            "<root><Message time=\"0\" type=\"string\"><String><![CDATA[screenshare_0_1.flv]]></String></Message>"
+            "<Message time=\"4000\" type=\"string\"><String><![CDATA[done]]></String></Message></root>");
+
+        const QByteArray zipBytes = LibreConnectTest::makeStoredZip({
+            {QByteArrayLiteral("indexstream.xml"), indexStreamXml},
+            {QByteArrayLiteral("screenshare_0_1.flv"), flvBytes}
+        });
+        const QString zipPath = tmpDir.filePath(QStringLiteral("جلسه_اسکرین.zip"));
+        {
+            QFile zf(zipPath);
+            QVERIFY(zf.open(QIODevice::WriteOnly));
+            QCOMPARE(zf.write(zipBytes), zipBytes.size());
+        }
+
+        TimelineEngine engine;
+        engine.openZip(zipPath);
+        QTRY_VERIFY_WITH_TIMEOUT(engine.loaded(), 10000);
+        QVERIFY(engine.hasScreenshare());
+
+        AppSettings settings;
+        DeckPdfExporter emptyExporter;
+        QSignalSpy emptyFailSpy(&emptyExporter, &DeckPdfExporter::exportFailed);
+        const QString missingOutPdf = tmpDir.filePath(QStringLiteral("empty_fail.pdf"));
+        emptyExporter.startExport(&engine, &settings, missingOutPdf, QStringLiteral("bookmarks"), true, true, false);
+        QCOMPARE(emptyFailSpy.count(), 1);
+        QVERIFY(!emptyExporter.errorMessage().isEmpty());
+        QVERIFY(!QFileInfo::exists(missingOutPdf));
+
+        settings.addBookmark(zipPath, 0.5, QStringLiteral("اسلاید اول"));
+        settings.addBookmark(zipPath, 3.0, QStringLiteral("اسلاید دوم"));
+
+        DeckPdfExporter exporter;
+        QCOMPARE(exporter.countAvailableSlides(&engine, &settings, QStringLiteral("bookmarks")), 2);
+
+        const QString outPdf = tmpDir.filePath(QStringLiteral("خروجی_اسلایدها.pdf"));
+        QSignalSpy finishedSpy(&exporter, &DeckPdfExporter::exportFinished);
+        QSignalSpy failedSpy(&exporter, &DeckPdfExporter::exportFailed);
+
+        exporter.startExport(&engine, &settings, outPdf, QStringLiteral("bookmarks"), true, true, false);
+        QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1 || failedSpy.count() == 1, 15000);
+        QVERIFY2(failedSpy.isEmpty(), qPrintable(exporter.errorMessage()));
+        QCOMPARE(finishedSpy.count(), 1);
+        QCOMPARE(exporter.exportedSlideCount(), 2);
+        QVERIFY(exporter.completed());
+
+        QFile pdfFile(outPdf);
+        QVERIFY(pdfFile.open(QIODevice::ReadOnly));
+        const QByteArray pdfBytes = pdfFile.readAll();
+        QVERIFY(pdfBytes.startsWith("%PDF-"));
+        QVERIFY(pdfBytes.size() > 1000);
+#ifdef LIBRECONNECT_HAS_QTPDF
+        QPdfDocument pdfDoc;
+        QCOMPARE(pdfDoc.load(outPdf), QPdfDocument::Error::None);
+        QCOMPARE(pdfDoc.pageCount(), 2);
+        const QSizeF pagePts = pdfDoc.pagePointSize(0);
+        QVERIFY2(pagePts.width() > pagePts.height(),
+                 qPrintable(QStringLiteral("Expected widescreen PDF page, got %1x%2").arg(pagePts.width()).arg(pagePts.height())));
+        const double aspect = pagePts.width() / std::max(1.0, pagePts.height());
+        QVERIFY2(std::abs(aspect - (16.0 / 9.0)) < 0.05,
+                 qPrintable(QStringLiteral("Expected ~16:9 aspect ratio, got %1").arg(aspect)));
+#endif
+    }
 }
 
 QTEST_MAIN(ExportTests)

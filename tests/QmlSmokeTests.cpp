@@ -40,6 +40,7 @@
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
 #include "TranslationManager.h"
+#include "DeckPdfExporter.h"
 #include "VideoExporter.h"
 #include "WebSessionManager.h"
 #include "WhiteboardEngine.h"
@@ -319,6 +320,7 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
     WebSessionManager webSession;
     webSession.setDownloadsDir(dlDir.path());
     VideoExporter exporter;
+    DeckPdfExporter deckPdfExporter;
 
     QQmlEngine engine;
 
@@ -408,6 +410,7 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("width"), 1024},
         {QStringLiteral("height"), 760},
         {QStringLiteral("exporter"), QVariant::fromValue(&exporter)},
+        {QStringLiteral("deckPdfExporter"), QVariant::fromValue(&deckPdfExporter)},
         {QStringLiteral("timelineEngine"), QVariant::fromValue(&timelineEngine)},
         {QStringLiteral("appSettings"), QVariant::fromValue(&appSettings)},
         {QStringLiteral("deepFilterManager"), QVariant::fromValue(&deepFilterManager)},
@@ -1830,6 +1833,7 @@ void QmlSmokeTests::testLanguagePickerAndLiveSwitch()
             QCoreApplication::translate("Main", "All files (*)"),
             QCoreApplication::translate("ExportDialog", "M4A audio (*.m4a)"),
             QCoreApplication::translate("ExportDialog", "MP4 video (*.mp4)"),
+            QCoreApplication::translate("ExportDialog", "PDF document (*.pdf)"),
             QCoreApplication::translate("ExportDialog", "All files (*)")
         };
         for (const QString &flt : faFileFilters) {
@@ -2252,6 +2256,12 @@ void QmlSmokeTests::testAccessibilityControlsAndKeyboardNavigation()
         }
     }
     QVERIFY2(isChildOfDlg, qPrintable(QStringLiteral("ExportDialog did not move focus inside dialog on open; focused=%1 text=%2").arg(QString::fromLatin1(focusedInDlg->metaObject()->className()), focusedInDlg->property("text").toString())));
+
+    // 8) Switch ExportDialog to PDF preset and verify PDF options render cleanly without runtime errors
+    QVERIFY(QMetaObject::invokeMethod(exportDlg, "selectPreset", Q_ARG(QVariant, QStringLiteral("pdf"))));
+    QCoreApplication::processEvents();
+    QCOMPARE(exportDlg->property("selectedPreset").toString(), QStringLiteral("pdf"));
+    QVERIFY(exportDlg->property("isPdfPreset").toBool());
 
     QMutexLocker locker(&capturedLog().mutex);
     QVERIFY2(capturedLog().runtimeErrors.isEmpty(),

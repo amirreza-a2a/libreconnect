@@ -302,3 +302,117 @@ void WhiteboardRenderer::paintFrame(QPainter *painter,
 
     painter->restore();
 }
+
+void WhiteboardRenderer::paintSlidePage(QPainter *painter,
+                                        const QRectF &bounds,
+                                        const WhiteboardEngine *engine,
+                                        bool darkBoard,
+                                        bool includeAnnotations)
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    const QColor pageBg = darkBoard ? QColor(QStringLiteral("#131922")) : QColor(Qt::white);
+    painter->fillRect(bounds, pageBg);
+
+    if (!engine || !engine->hasContent()) {
+        painter->restore();
+        return;
+    }
+
+    const bool isPdf = engine->currentContentIsPdf();
+    const auto &pdfSt = engine->currentPdfState();
+    const QImage topPdfImg = engine->pdfPageImage(pdfSt.pageNum);
+    const bool hasPdfImage = isPdf && !topPdfImg.isNull();
+    const bool shouldDrawShapes = includeAnnotations || !isPdf;
+
+    const double margin = std::max(8.0, std::min(bounds.width(), bounds.height()) * 0.015);
+    const double availW = std::max(1.0, bounds.width() - margin * 2.0);
+    const double availH = std::max(1.0, bounds.height() - margin * 2.0);
+
+    const auto &shapes = engine->activeShapes();
+    double logicalW = std::max(100.0, engine->nativeWidth());
+    double logicalH = std::max(100.0, engine->nativeHeight());
+    if (hasPdfImage) {
+        const double imgAr = static_cast<double>(topPdfImg.width()) / std::max(1, topPdfImg.height());
+        logicalH = logicalW / std::max(0.25, imgAr);
+    }
+    if (shouldDrawShapes) {
+        for (const auto &s : shapes) {
+            logicalW = std::max(logicalW, s.x + std::max(0.0, s.width) + 24.0);
+            logicalH = std::max(logicalH, s.y + std::max(0.0, s.height) + 24.0);
+        }
+    }
+
+    const double scale = std::min(availW / logicalW, availH / logicalH);
+    const double stageW = logicalW * scale;
+    const double stageH = logicalH * scale;
+    const QRectF stageRect(bounds.left() + (bounds.width() - stageW) * 0.5,
+                           bounds.top() + (bounds.height() - stageH) * 0.5,
+                           stageW,
+                           stageH);
+
+    painter->setClipRect(stageRect);
+
+    if (hasPdfImage) {
+        painter->fillRect(stageRect, Qt::white);
+        painter->drawImage(stageRect, topPdfImg);
+    } else {
+        const QColor boardBg = darkBoard ? QColor(QStringLiteral("#131922")) : QColor(QStringLiteral("#ffffff"));
+        painter->fillRect(stageRect, boardBg);
+
+        if (!isPdf) {
+            const QColor gridCol = darkBoard ? QColor(255, 255, 255, 14) : QColor(15, 23, 42, 16);
+            painter->setPen(QPen(gridCol, 1.0));
+            const double step = 32.0 * scale;
+            if (step >= 10.0) {
+                for (double gx = stageRect.left() + step; gx < stageRect.right(); gx += step) {
+                    painter->drawLine(QPointF(gx, stageRect.top()), QPointF(gx, stageRect.bottom()));
+                }
+                for (double gy = stageRect.top() + step; gy < stageRect.bottom(); gy += step) {
+                    painter->drawLine(QPointF(stageRect.left(), gy), QPointF(stageRect.right(), gy));
+                }
+            }
+        } else if (stageRect.width() >= 220.0 && stageRect.height() >= 120.0) {
+            const bool isPpt = engine->currentContentIsPowerPoint();
+            const QString slideTitle = engine->currentSlideTitle().trimmed();
+            QString headerText = isPpt
+                                     ? WhiteboardEngine::tr("Slide %1").arg(engine->currentPdfPage())
+                                     : WhiteboardEngine::tr("Page %1").arg(engine->currentPdfPage());
+            if (!slideTitle.isEmpty()) {
+                headerText += QStringLiteral("  •  ") + slideTitle;
+            }
+
+            painter->save();
+            QFont badgeFont = painter->font();
+            badgeFont.setPixelSize(std::max(12, static_cast<int>(std::round(stageRect.height() * 0.025))));
+            badgeFont.setBold(true);
+            painter->setFont(badgeFont);
+
+            const QFontMetricsF fm(badgeFont);
+            const double maxTextW = std::max(80.0, stageRect.width() - 56.0);
+            const QString elided = fm.elidedText(headerText, Qt::ElideRight, maxTextW);
+            const double pillW = std::min(stageRect.width() - 24.0, fm.horizontalAdvance(elided) + 28.0);
+            const double pillH = std::max(28.0, fm.height() + 12.0);
+            const QRectF pillRect(stageRect.left() + (stageRect.width() - pillW) * 0.5,
+                                  stageRect.top() + 14.0,
+                                  pillW,
+                                  pillH);
+
+            painter->setPen(QPen(darkBoard ? QColor(59, 130, 246, 110) : QColor(37, 99, 235, 90), 1.0));
+            painter->setBrush(darkBoard ? QColor(15, 23, 42, 195) : QColor(241, 245, 249, 220));
+            painter->drawRoundedRect(pillRect, 8.0, 8.0);
+
+            painter->setPen(darkBoard ? QColor(QStringLiteral("#e2e8f0")) : QColor(QStringLiteral("#1e293b")));
+            painter->drawText(pillRect.adjusted(10.0, 0.0, -10.0, 0.0), Qt::AlignCenter, elided);
+            painter->restore();
+        }
+    }
+
+    if (shouldDrawShapes) {
+        drawShapes(painter, shapes, stageRect, logicalW, logicalH, hasPdfImage, darkBoard);
+    }
+
+    painter->restore();
+}

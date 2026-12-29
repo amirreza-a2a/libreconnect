@@ -223,6 +223,11 @@ qt_add_qml_module(libreconnect_lib
         src/export/FfmpegPlanBuilder.cpp
         src/export/FfmpegProgressParser.h
         src/export/FfmpegProgressParser.cpp
+        src/export/DeckSlide.h
+        src/export/DeckSlideExtractor.h
+        src/export/DeckSlideExtractor.cpp
+        src/export/DeckPdfExporter.h
+        src/export/DeckPdfExporter.cpp
         src/export/VideoExporter.h
         src/export/VideoExporter.cpp
     QML_FILES
