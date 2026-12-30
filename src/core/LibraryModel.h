@@ -96,6 +96,9 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void retranslate();
     Q_INVOKABLE void refreshProgress();
+    const QVector<LibreConnect::LibraryEntry> &allEntries() const { return m_allEntries; }
+    QVector<LibreConnect::LibraryEntry> entriesForCourse(const QString &courseFilter) const;
+    Q_INVOKABLE QStringList sessionPathsForCourse(const QString &courseFilter) const;
     Q_INVOKABLE QString adjacentSessionPath(int delta) const;
     Q_INVOKABLE void openDownloadsFolder() const;
     Q_INVOKABLE void revealInFileManager(const QString &filePath) const;

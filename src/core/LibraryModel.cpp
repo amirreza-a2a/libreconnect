@@ -780,6 +780,44 @@ QVariantMap LibraryModel::trashSession(const QString &filePath)
     return makeResult(true);
 }
 
+QVector<LibreConnect::LibraryEntry> LibraryModel::entriesForCourse(const QString &courseFilter) const
+{
+    const QString trimmed = courseFilter.trimmed();
+    CourseFilterKind kind = CourseFilterKind::NamedFolder;
+    QString folderName;
+    if (trimmed.isEmpty() || isAllCoursesAlias(trimmed)) {
+        kind = CourseFilterKind::All;
+    } else if (isGeneralCourseAlias(trimmed)) {
+        kind = CourseFilterKind::General;
+    } else {
+        folderName = trimmed;
+    }
+
+    QVector<LibreConnect::LibraryEntry> out;
+    out.reserve(m_allEntries.size());
+    for (const LibreConnect::LibraryEntry &e : m_allEntries) {
+        if (kind == CourseFilterKind::General && !e.isGeneralCourse) {
+            continue;
+        }
+        if (kind == CourseFilterKind::NamedFolder && (e.isGeneralCourse || e.courseName != folderName)) {
+            continue;
+        }
+        out.push_back(e);
+    }
+    return out;
+}
+
+QStringList LibraryModel::sessionPathsForCourse(const QString &courseFilter) const
+{
+    const QVector<LibreConnect::LibraryEntry> entries = entriesForCourse(courseFilter);
+    QStringList paths;
+    paths.reserve(entries.size());
+    for (const LibreConnect::LibraryEntry &e : entries) {
+        paths.append(e.filePath);
+    }
+    return paths;
+}
+
 QString LibraryModel::adjacentSessionPath(int delta) const
 {
     if (m_filtered.isEmpty() || m_currentFilePath.isEmpty()) {

@@ -33,6 +33,8 @@
 #include "ChatModel.h"
 #include "DeepFilterManager.h"
 #include "TinyAsrManager.h"
+#include "BatchTranscriptQueue.h"
+#include "LibraryTranscriptSearchModel.h"
 #include "TranscriptEngine.h"
 #include "LibraryModel.h"
 #include "LiveRoomClient.h"
@@ -321,6 +323,9 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
     webSession.setDownloadsDir(dlDir.path());
     VideoExporter exporter;
     DeckPdfExporter deckPdfExporter;
+    LibraryTranscriptSearchModel transcriptSearchModel;
+    transcriptSearchModel.setLibraryModel(&libraryModel);
+    BatchTranscriptQueue batchTranscriptQueue;
 
     QQmlEngine engine;
 
@@ -363,6 +368,16 @@ void QmlSmokeTests::testAllComponentsOffscreenSmoke()
         {QStringLiteral("value"), 80.0}
     });
     auto spinnerRing = instantiate(QStringLiteral("SpinnerRing.qml"), {});
+    auto libraryBatchBar = instantiate(QStringLiteral("LibraryBatchBar.qml"), {
+        {QStringLiteral("width"), 280},
+        {QStringLiteral("batchQueue"), QVariant::fromValue(&batchTranscriptQueue)}
+    });
+    auto libraryTranscriptSearchView = instantiate(QStringLiteral("LibraryTranscriptSearchView.qml"), {
+        {QStringLiteral("width"), 280},
+        {QStringLiteral("height"), 400},
+        {QStringLiteral("searchModel"), QVariant::fromValue(&transcriptSearchModel)},
+        {QStringLiteral("canBatchTranscribe"), true}
+    });
     auto downloadBanner = instantiate(QStringLiteral("DownloadBanner.qml"), {
         {QStringLiteral("width"), 800},
         {QStringLiteral("webSession"), QVariant::fromValue(&webSession)}

@@ -27,6 +27,8 @@ ApplicationWindow {
     property bool fullscreenMode: false
     property int preFullscreenVisibility: Window.Windowed
     property int pendingManualPdfCtId: -1
+    property string pendingSeekPath: ""
+    property double pendingSeekSec: -1.0
 
     // Responsive layout breakpoints for split-screen & narrow windows
     readonly property bool compactHeader: root.width < 1060
@@ -59,10 +61,14 @@ ApplicationWindow {
                                                    && !root.anyLibrarySearchFocused
                                                    && !root.focusedControlConsumesText
 
-    function openArchiveSafely(pathOrUrl) {
+    function openArchiveSafely(pathOrUrl, keepPendingSeek) {
         const target = String(pathOrUrl || "").trim()
         if (target === "") {
             return
+        }
+        if (!keepPendingSeek) {
+            root.pendingSeekPath = ""
+            root.pendingSeekSec = -1.0
         }
         playerView.saveCurrentProgress()
         root.currentTab = 0
@@ -71,6 +77,25 @@ ApplicationWindow {
         }
         libraryStore.refresh()
         engine.openZip(target)
+    }
+
+    function openArchiveAt(pathOrUrl, startSec) {
+        const target = String(pathOrUrl || "").trim()
+        const sec = Math.max(0.0, Number(startSec || 0.0))
+        if (target === "") {
+            return
+        }
+        if (engine.loaded && !engine.loading && engine.archivePath === target) {
+            root.currentTab = 0
+            if (root.overlayDrawerMode) {
+                settingsStore.libraryPanelVisible = false
+            }
+            playerView.seekToSeconds(sec)
+            return
+        }
+        root.pendingSeekPath = target
+        root.pendingSeekSec = sec
+        root.openArchiveSafely(target, true)
     }
 
     function openExportDialog() {
@@ -258,6 +283,9 @@ ApplicationWindow {
         if (videoExporter.exporting) {
             videoExporter.cancelExport()
         }
+        if (batchTranscriptStore.running) {
+            batchTranscriptStore.cancel()
+        }
     }
 
     width: 1380
@@ -308,6 +336,7 @@ ApplicationWindow {
             _wasTranscribing = transcribing
         }
         onTranscriptionCompleted: {
+            transcriptSearchStore.invalidateCache()
             a11y.announcePolite(qsTr("Speech transcription completed"))
         }
         onTranscriptionFailed: (message) => {
@@ -320,12 +349,21 @@ ApplicationWindow {
     TimelineEngine {
         id: engine
         onTimelineReady: {
-            playerView.loadTimeline()
+            let seekTarget = -1.0
+            if (root.pendingSeekSec >= 0.0
+                && (root.pendingSeekPath === "" || root.pendingSeekPath === engine.archivePath)) {
+                seekTarget = root.pendingSeekSec
+            }
+            root.pendingSeekPath = ""
+            root.pendingSeekSec = -1.0
+            playerView.loadTimeline(seekTarget >= 0.0 ? seekTarget : undefined)
             transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
             a11y.announcePolite(qsTr("Class loaded: %1").arg(engine.archiveName))
         }
         onErrorMessageChanged: {
             if (errorMessage !== "") {
+                root.pendingSeekPath = ""
+                root.pendingSeekSec = -1.0
                 a11y.announceAssertive(errorMessage)
             }
         }
@@ -371,8 +409,35 @@ ApplicationWindow {
         currentFilePath: engine.archivePath
         uiLanguage: root.translationStore ? root.translationStore.currentLanguage : "fa"
         onSessionPathMigrated: (oldPath, newPath) => {
+            transcriptStore.migrateCacheForSession(oldPath, newPath)
             engine.updateArchivePathIfMatching(oldPath, newPath)
             settingsStore.refreshRememberedPdfCount()
+            transcriptSearchStore.invalidateCache()
+        }
+    }
+
+    LibraryTranscriptSearchModel {
+        id: transcriptSearchStore
+        libraryModel: libraryStore
+        activeModelId: settingsStore.tinyAsrModel
+    }
+
+    BatchTranscriptQueue {
+        id: batchTranscriptStore
+        onSessionTranscribed: (filePath, modelId) => {
+            transcriptSearchStore.invalidateCache()
+            if (engine.loaded && engine.archivePath === filePath) {
+                transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
+            }
+        }
+        onQueueFinished: (completed, skipped, failed) => {
+            transcriptSearchStore.invalidateCache()
+            if (batchTranscriptStore.statusText !== "") {
+                root.showToast(batchTranscriptStore.statusText, failed > 0 && completed === 0)
+            }
+        }
+        onQueueCancelled: {
+            a11y.announcePolite(qsTr("Batch transcription cancelled"))
         }
     }
 
@@ -515,7 +580,12 @@ ApplicationWindow {
                     SplitView.maximumWidth: 420
                     SplitView.fillHeight: true
                     libraryModel: libraryStore
+                    transcriptSearchModel: transcriptSearchStore
+                    batchQueue: batchTranscriptStore
+                    tinyAsrManager: tinyAsrStore
+                    appSettings: settingsStore
                     onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
+                    onOpenSessionAtRequested: (filePath, startSec) => root.openArchiveAt(filePath, startSec)
                     onCloseRequested: settingsStore.libraryPanelVisible = false
                 }
 
@@ -633,7 +703,12 @@ ApplicationWindow {
                         LibraryPanel {
                             clip: true
                             libraryModel: libraryStore
+                            transcriptSearchModel: transcriptSearchStore
+                            batchQueue: batchTranscriptStore
+                            tinyAsrManager: tinyAsrStore
+                            appSettings: settingsStore
                             onOpenSessionRequested: (filePath) => root.openArchiveSafely(filePath)
+                            onOpenSessionAtRequested: (filePath, startSec) => root.openArchiveAt(filePath, startSec)
                             onCloseRequested: settingsStore.libraryPanelVisible = false
                         }
                     }

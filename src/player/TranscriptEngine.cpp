@@ -192,11 +192,14 @@ QStringList TranscriptEngine::buildFfmpegDecodeArgs(const QString &inputPath)
     };
 }
 
-QString TranscriptEngine::cacheFilePathFor(const QString &archivePath,
-                                           const QString &modelId,
-                                           const QString &overrideCacheDir)
+namespace {
+
+QString cacheFilePathForKey(const QString &resolvedPath,
+                            qint64 fileSize,
+                            const QString &modelId,
+                            const QString &overrideCacheDir)
 {
-    if (archivePath.isEmpty()) {
+    if (resolvedPath.isEmpty()) {
         return {};
     }
     const QString baseDir = overrideCacheDir.isEmpty() ? defaultCacheDir() : overrideCacheDir;
@@ -204,14 +207,27 @@ QString TranscriptEngine::cacheFilePathFor(const QString &archivePath,
         return {};
     }
 
-    const QFileInfo fi(archivePath);
-    const QByteArray keyInput = (fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath()).toUtf8()
-        + '|' + QByteArray::number(fi.size())
+    const QByteArray keyInput = resolvedPath.toUtf8()
+        + '|' + QByteArray::number(fileSize)
         + '|' + TinyAsrManager::normalizeModelId(modelId).toUtf8();
     const QString hashHex = QString::fromLatin1(
         QCryptographicHash::hash(keyInput, QCryptographicHash::Sha256).toHex().left(24));
 
     return QDir(baseDir).filePath(hashHex + QStringLiteral(".transcript.json"));
+}
+
+} // namespace
+
+QString TranscriptEngine::cacheFilePathFor(const QString &archivePath,
+                                           const QString &modelId,
+                                           const QString &overrideCacheDir)
+{
+    if (archivePath.isEmpty()) {
+        return {};
+    }
+    const QFileInfo fi(archivePath);
+    const QString resolved = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+    return cacheFilePathForKey(resolved, fi.size(), modelId, overrideCacheDir);
 }
 
 bool TranscriptEngine::saveCacheFile(const QString &cachePath,
@@ -313,6 +329,60 @@ bool TranscriptEngine::loadCacheFile(const QString &cachePath,
     }
     *wordsOut = std::move(loaded);
     return true;
+}
+
+bool TranscriptEngine::hasCachedTranscript(const QString &archivePath,
+                                           const QString &modelId,
+                                           const QString &overrideCacheDir)
+{
+    const QString cachePath = cacheFilePathFor(archivePath, modelId, overrideCacheDir);
+    if (cachePath.isEmpty() || !QFileInfo::exists(cachePath)) {
+        return false;
+    }
+    QString cachedModel;
+    QVector<LibreConnect::TranscriptWord> cachedWords;
+    return loadCacheFile(cachePath, &cachedModel, &cachedWords) && !cachedWords.isEmpty();
+}
+
+bool TranscriptEngine::migrateCacheFiles(const QString &oldArchivePath,
+                                         const QString &newArchivePath,
+                                         const QString &overrideCacheDir)
+{
+    if (oldArchivePath.trimmed().isEmpty() || newArchivePath.trimmed().isEmpty()) {
+        return false;
+    }
+    const QFileInfo newInfo(newArchivePath);
+    if (!newInfo.exists() || !newInfo.isFile()) {
+        return false;
+    }
+    const qint64 fileSize = newInfo.size();
+    const QFileInfo oldInfo(oldArchivePath);
+    const QString oldParentCanonical = QFileInfo(oldInfo.absolutePath()).canonicalFilePath();
+    const QString oldResolved = oldParentCanonical.isEmpty()
+        ? oldInfo.absoluteFilePath()
+        : QDir(oldParentCanonical).filePath(oldInfo.fileName());
+
+    bool migrated = false;
+    for (const QString &modelId : {QStringLiteral("en-fa"), QStringLiteral("fa")}) {
+        const QString oldCache = cacheFilePathForKey(oldResolved, fileSize, modelId, overrideCacheDir);
+        const QString newCache = cacheFilePathFor(newArchivePath, modelId, overrideCacheDir);
+        if (oldCache.isEmpty() || newCache.isEmpty() || oldCache == newCache) {
+            continue;
+        }
+        if (!QFileInfo::exists(oldCache)) {
+            continue;
+        }
+        if (QFileInfo::exists(newCache)) {
+            QFile::remove(newCache);
+        }
+        if (QFile::rename(oldCache, newCache)) {
+            migrated = true;
+        } else if (QFile::copy(oldCache, newCache)) {
+            QFile::remove(oldCache);
+            migrated = true;
+        }
+    }
+    return migrated;
 }
 
 void TranscriptEngine::loadSession(TimelineEngine *timeline, const QString &modelId)
@@ -503,6 +573,8 @@ void TranscriptEngine::startTranscription(TimelineEngine *timeline,
 
         QVector<LibreConnect::TranscriptWord> allWords;
         double completedAudioSec = 0.0;
+        int decodedSegmentCount = 0;
+        QString lastFfmpegError;
 
         for (qsizetype segIdx = 0; segIdx < audioSegments.size(); ++segIdx) {
             if (cancelToken->load() || !alive->load()) {
@@ -632,19 +704,35 @@ void TranscriptEngine::startTranscription(TimelineEngine *timeline,
             }
             if ((ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) && segPushedSec <= 0.0) {
                 const QString detail = QString::fromUtf8(ffmpegStderr).trimmed();
-                postFail(detail.isEmpty()
+                lastFfmpegError = detail.isEmpty()
                     ? tr("FFmpeg failed to decode class audio.")
-                    : tr("FFmpeg failed to decode class audio: %1").arg(detail));
-                return;
+                    : tr("FFmpeg failed to decode class audio: %1").arg(detail);
+                // Adobe Connect archives often contain tiny header-only or corrupt
+                // trailing cameraVoip FLV segments; skip unreadable segments so the
+                // remaining lecture tracks and disk cache are preserved.
+                completedAudioSec += (std::max)(0.0, seg.durationSec);
+                continue;
             }
 
+            ++decodedSegmentCount;
             tinyasr_file_finish(asrFile.get());
             drainReadyWords();
+
+            // Atomically checkpoint completed segments to disk so multi-track
+            // progress is never lost if a later segment fails or the app closes.
+            if (!cachePath.isEmpty() && !allWords.isEmpty()) {
+                saveCacheFile(cachePath, effectiveModelId, allWords);
+            }
 
             completedAudioSec += (std::max)(seg.durationSec, segPushedSec);
         }
 
         if (cancelToken->load() || !alive->load()) {
+            return;
+        }
+
+        if (decodedSegmentCount == 0 && allWords.isEmpty() && !lastFfmpegError.isEmpty()) {
+            postFail(lastFfmpegError);
             return;
         }
 
@@ -736,6 +824,11 @@ void TranscriptEngine::clearCacheForSession(TimelineEngine *timeline, const QStr
             QFile::remove(path);
         }
     }
+}
+
+bool TranscriptEngine::migrateCacheForSession(const QString &oldArchivePath, const QString &newArchivePath)
+{
+    return migrateCacheFiles(oldArchivePath, newArchivePath, m_overrideCacheDir);
 }
 
 bool TranscriptEngine::writeSpeechSrtTo(const QString &srtPath, double totalDuration) const

@@ -1,5 +1,6 @@
 #include "TranscriptModel.h"
 #include "AppSettings.h"
+#include "LibraryTranscriptSearchModel.h"
 #include "DeckPdfExporter.h"
 #include "DeckSlideExtractor.h"
 #include "TimelineEngine.h"
@@ -307,13 +308,14 @@ void TranscriptModel::rebuildFilter()
     m_filteredIndices.clear();
     m_filteredIndices.reserve(m_segments.size());
 
-    if (m_searchQuery.isEmpty()) {
+    const QString normQuery = LibraryTranscriptSearchModel::normalizeForSearch(m_searchQuery);
+    if (normQuery.isEmpty()) {
         for (int i = 0; i < static_cast<int>(m_segments.size()); ++i) {
             m_filteredIndices.append(i);
         }
     } else {
         for (int i = 0; i < static_cast<int>(m_segments.size()); ++i) {
-            if (m_segments.at(i).text.contains(m_searchQuery, Qt::CaseInsensitive)) {
+            if (LibraryTranscriptSearchModel::normalizeForSearch(m_segments.at(i).text).contains(normQuery)) {
                 m_filteredIndices.append(i);
             }
         }

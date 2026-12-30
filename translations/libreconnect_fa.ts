@@ -277,6 +277,74 @@
     </message>
 </context>
 <context>
+    <name>BatchTranscriptQueue</name>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="144"/>
+        <source>No audio segments available in this class.</source>
+        <translation>هیچ بخش صوتی‌ای در این کلاس وجود ندارد.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="148"/>
+        <source>Transcription engine is unavailable.</source>
+        <translation>موتور رونویسی در دسترس نیست.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="202"/>
+        <source>TinyASR offline transcription is not enabled in this build.</source>
+        <translation>رونویسی آفلاین TinyASR در این نسخه فعال نیست.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="211"/>
+        <source>Download the TinyASR speech model first in Settings or the Transcript tab.</source>
+        <translation>ابتدا مدل گفتار TinyASR را از تنظیمات یا تب رونویسی دانلود کنید.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="255"/>
+        <source>No valid sessions selected for transcription.</source>
+        <translation>هیچ جلسهٔ معتبری برای رونویسی انتخاب نشده است.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="294"/>
+        <source>No sessions found in this course folder.</source>
+        <translation>هیچ جلسه‌ای در این پوشهٔ درس پیدا نشد.</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="442"/>
+        <source>Batch transcription cancelled</source>
+        <translation>رونویسی گروهی لغو شد</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="481"/>
+        <source>Transcribing %1/%2: %3</source>
+        <translation>در حال رونویسی %1 از %2: %3</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="486"/>
+        <source>Preparing batch transcription (%1/%2)...</source>
+        <translation>در حال آماده‌سازی رونویسی گروهی (%1 از %2)...</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="492"/>
+        <source>Done: %1 transcribed, %2 skipped, %3 failed</source>
+        <translation>انجام شد: %1 رونویسی شد، %2 رد شد، %3 ناموفق</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="497"/>
+        <source>All %1 sessions already transcribed</source>
+        <translation>هر %1 جلسه قبلاً رونویسی شده‌اند</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="499"/>
+        <source>Done: %1 transcribed, %2 skipped</source>
+        <translation>انجام شد: %1 رونویسی شد، %2 رد شد</translation>
+    </message>
+    <message>
+        <location filename="../src/player/BatchTranscriptQueue.cpp" line="503"/>
+        <source>Done: %1 session(s) transcribed</source>
+        <translation>انجام شد: %1 جلسه رونویسی شد</translation>
+    </message>
+</context>
+<context>
     <name>ChatPanel</name>
     <message>
         <location filename="../qml/ChatPanel.qml" line="33"/>
@@ -1432,6 +1500,29 @@
     </message>
 </context>
 <context>
+    <name>LibraryBatchBar</name>
+    <message>
+        <location filename="../qml/LibraryBatchBar.qml" line="24"/>
+        <source>Batch transcription status</source>
+        <translation>وضعیت رونویسی گروهی</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryBatchBar.qml" line="83"/>
+        <source>Cancel</source>
+        <translation>لغو</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryBatchBar.qml" line="84"/>
+        <source>Cancel batch transcription</source>
+        <translation>لغو رونویسی گروهی</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryBatchBar.qml" line="99"/>
+        <source>Dismiss batch summary</source>
+        <translation>بستن خلاصهٔ رونویسی گروهی</translation>
+    </message>
+</context>
+<context>
     <name>LibraryDialogs</name>
     <message>
         <location filename="../qml/LibraryDialogs.qml" line="43"/>
@@ -1776,191 +1867,341 @@
 <context>
     <name>LibraryPanel</name>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="47"/>
-        <location filename="../qml/LibraryPanel.qml" line="155"/>
+        <location filename="../qml/LibraryPanel.qml" line="60"/>
+        <location filename="../qml/LibraryPanel.qml" line="260"/>
         <source>Name</source>
         <translation>نام</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="50"/>
-        <location filename="../qml/LibraryPanel.qml" line="159"/>
+        <location filename="../qml/LibraryPanel.qml" line="63"/>
+        <location filename="../qml/LibraryPanel.qml" line="264"/>
         <source>Unwatched</source>
         <translation>دیده‌نشده‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="52"/>
-        <location filename="../qml/LibraryPanel.qml" line="151"/>
+        <location filename="../qml/LibraryPanel.qml" line="65"/>
+        <location filename="../qml/LibraryPanel.qml" line="256"/>
         <source>Newest</source>
         <translation>جدیدترین</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="177"/>
+        <location filename="../qml/LibraryPanel.qml" line="288"/>
         <source>Rename Folder</source>
         <translation>تغییر نام پوشه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="182"/>
+        <location filename="../qml/LibraryPanel.qml" line="293"/>
         <source>Delete Folder</source>
         <translation>حذف پوشه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="202"/>
+        <location filename="../qml/LibraryPanel.qml" line="331"/>
         <source>Rename Session</source>
         <translation>تغییر نام جلسه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="206"/>
+        <location filename="../qml/LibraryPanel.qml" line="335"/>
         <source>Move to Folder...</source>
         <translation>انتقال به پوشه...</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="213"/>
+        <location filename="../qml/LibraryPanel.qml" line="342"/>
         <source>Show in Folder</source>
         <translation>نمایش در پوشه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="218"/>
+        <location filename="../qml/LibraryPanel.qml" line="347"/>
         <source>Move to Trash</source>
         <translation>انتقال به سطل زباله</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="241"/>
+        <location filename="../qml/LibraryPanel.qml" line="370"/>
         <source>Course Library</source>
         <translation>کتابخانهٔ دروس</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="269"/>
-        <location filename="../qml/LibraryPanel.qml" line="271"/>
+        <location filename="../qml/LibraryPanel.qml" line="398"/>
+        <location filename="../qml/LibraryPanel.qml" line="400"/>
         <source>Open library folder</source>
         <translation>باز کردن پوشهٔ کتابخانه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="318"/>
-        <location filename="../qml/LibraryPanel.qml" line="320"/>
+        <location filename="../qml/LibraryPanel.qml" line="447"/>
+        <location filename="../qml/LibraryPanel.qml" line="449"/>
         <source>Refresh sessions list</source>
         <translation>به‌روزرسانی فهرست جلسات</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="330"/>
+        <location filename="../qml/LibraryPanel.qml" line="459"/>
         <source>Close library</source>
         <translation>بستن کتابخانه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="332"/>
+        <location filename="../qml/LibraryPanel.qml" line="461"/>
         <source>Close library (K)</source>
         <translation>بستن کتابخانه (K)</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="378"/>
+        <location filename="../qml/LibraryPanel.qml" line="507"/>
         <source>Dismiss notification</source>
         <translation>بستن اعلان</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="412"/>
+        <location filename="../qml/LibraryPanel.qml" line="543"/>
         <source>Search sessions and courses</source>
         <translation>جست‌وجوی جلسه‌ها و درس‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="423"/>
+        <location filename="../qml/LibraryPanel.qml" line="574"/>
         <source>Search sessions and courses...</source>
         <translation>جست‌وجو در جلسات و دروس...</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="438"/>
+        <location filename="../qml/LibraryPanel.qml" line="589"/>
         <source>Clear search</source>
         <translation>پاک کردن جست‌وجو</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="454"/>
+        <location filename="../qml/LibraryPanel.qml" line="606"/>
         <source>Sort sessions: %1</source>
         <translation>مرتب‌سازی جلسه‌ها: %1</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="456"/>
+        <location filename="../qml/LibraryPanel.qml" line="608"/>
         <source>Sort sessions</source>
         <translation>مرتب‌سازی جلسات</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="500"/>
+        <location filename="../qml/LibraryPanel.qml" line="765"/>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="501"/>
+        <location filename="../qml/LibraryPanel.qml" line="695"/>
+        <location filename="../qml/LibraryPanel.qml" line="766"/>
         <source>All</source>
         <translation>همه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="504"/>
+        <location filename="../qml/LibraryPanel.qml" line="769"/>
         <source>Right-click to rename or delete folder</source>
         <translation>راست‌کلیک برای تغییر نام یا حذف پوشه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="533"/>
+        <location filename="../qml/LibraryPanel.qml" line="798"/>
         <source>+ New Folder</source>
         <translation>+ پوشهٔ جدید</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="535"/>
+        <location filename="../qml/LibraryPanel.qml" line="800"/>
         <source>Create new course folder</source>
         <translation>ساخت پوشهٔ درس جدید</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="563"/>
+        <location filename="../qml/LibraryPanel.qml" line="852"/>
         <source>Recorded sessions</source>
         <translation>جلسه‌های ضبط‌شده</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="601"/>
-        <location filename="../qml/LibraryPanel.qml" line="678"/>
+        <location filename="../qml/LibraryPanel.qml" line="895"/>
+        <location filename="../qml/LibraryPanel.qml" line="1005"/>
         <source>Watched</source>
         <translation>دیده‌شده</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="600"/>
-        <location filename="../qml/LibraryPanel.qml" line="695"/>
+        <location filename="../qml/LibraryPanel.qml" line="894"/>
+        <location filename="../qml/LibraryPanel.qml" line="1022"/>
         <source>Playing</source>
         <translation>در حال پخش</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="25"/>
+        <location filename="../qml/LibraryPanel.qml" line="38"/>
         <source>Course library</source>
         <translation>کتابخانهٔ درس‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="605"/>
+        <location filename="../qml/LibraryPanel.qml" line="899"/>
         <source>Press Enter to play, Menu key for session options</source>
         <translation>برای پخش Enter و برای گزینه‌های جلسه کلید منو بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="710"/>
+        <location filename="../qml/LibraryPanel.qml" line="1037"/>
         <source>Session options for %1</source>
         <translation>گزینه‌های جلسه برای %1</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="712"/>
+        <location filename="../qml/LibraryPanel.qml" line="1039"/>
         <source>Session options</source>
         <translation>گزینه‌های جلسه</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="767"/>
+        <location filename="../qml/LibraryPanel.qml" line="1094"/>
         <source>Play</source>
         <translation>پخش</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="811"/>
+        <location filename="../qml/LibraryPanel.qml" line="1138"/>
         <source>No sessions saved in the downloads folder yet</source>
         <translation>هنوز جلسه‌ای در پوشهٔ دانلودها ذخیره نشده است</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="812"/>
+        <location filename="../qml/LibraryPanel.qml" line="1139"/>
         <source>No sessions match this filter</source>
         <translation>هیچ جلسه‌ای با این فیلتر پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/LibraryPanel.qml" line="821"/>
+        <location filename="../qml/LibraryPanel.qml" line="1148"/>
         <source>Open Downloads Folder</source>
         <translation>باز کردن پوشهٔ دانلودها</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="181"/>
+        <location filename="../qml/LibraryPanel.qml" line="197"/>
+        <source>Queued %1 session(s) for offline transcription</source>
+        <translation>%1 جلسه در صف رونویسی آفلاین قرار گرفت</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="284"/>
+        <source>Transcribe Course</source>
+        <translation>رونویسی کل درس</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="315"/>
+        <source>Transcribe Session</source>
+        <translation>رونویسی این جلسه</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="321"/>
+        <source>Select Multiple...</source>
+        <translation>انتخاب چندتایی...</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="542"/>
+        <source>Search cached transcripts across sessions</source>
+        <translation>جستجو در متن کش‌شدهٔ جلسات</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="573"/>
+        <source>Search spoken transcripts...</source>
+        <translation>جستجو در متن صحبت‌های استاد...</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="629"/>
+        <source>Sessions</source>
+        <translation>جلسات</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="642"/>
+        <source>Transcripts</source>
+        <translation>متن کلاس‌ها</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="646"/>
+        <source>Search across cached lecture transcripts</source>
+        <translation>جستجو در متن رونویسی‌شدهٔ کلاس‌ها</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="659"/>
+        <source>Done</source>
+        <translation>پایان</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="659"/>
+        <source>Select</source>
+        <translation>انتخاب</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="661"/>
+        <source>Select multiple sessions for batch transcription</source>
+        <translation>انتخاب چند جلسه برای رونویسی گروهی</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="696"/>
+        <source>Select all sessions in current course</source>
+        <translation>انتخاب همهٔ جلسات این درس</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="706"/>
+        <source>Clear</source>
+        <translation>پاک کردن</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="707"/>
+        <source>Clear selected sessions</source>
+        <translation>لغو انتخاب جلسات</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryPanel.qml" line="720"/>
+        <source>Transcribe (%1)</source>
+        <translation>رونویسی (%1)</translation>
+    </message>
+</context>
+<context>
+    <name>LibraryTranscriptSearchView</name>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="68"/>
+        <source>Searching cached transcripts...</source>
+        <translation>در حال جستجو در متن‌های کش‌شده...</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="71"/>
+        <source>%1 match(es) in %2 session(s)</source>
+        <translation>%1 نتیجه در %2 جلسه</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="76"/>
+        <source>Ready to search %1 transcribed session(s)</source>
+        <translation>آمادهٔ جستجو در %1 جلسهٔ رونویسی‌شده</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="79"/>
+        <source>No cached transcripts in this scope</source>
+        <translation>هیچ متن رونویسی‌شده‌ای در این محدوده نیست</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="106"/>
+        <source>Transcript search results</source>
+        <translation>نتایج جستجوی متن کلاس‌ها</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="134"/>
+        <source>%1 at %2: %3</source>
+        <translation>%1 در %2: %3</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="138"/>
+        <source>Press Enter to open session at this timestamp</source>
+        <translation>برای باز کردن جلسه در این زمان کلید Enter را بزنید</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="242"/>
+        <source>%1 hits in session</source>
+        <translation>%1 مورد در این جلسه</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="268"/>
+        <source>No cached transcripts found yet. Transcribe a session or course to search across lectures.</source>
+        <translation>هنوز هیچ متن کش‌شده‌ای وجود ندارد. برای جستجو در کلاس‌ها، ابتدا یک جلسه یا درس را رونویسی کنید.</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="271"/>
+        <source>Type a keyword above to search across %1 transcribed session(s).</source>
+        <translation>عبارتی را بالا بنویسید تا در %1 جلسهٔ رونویسی‌شده جستجو شود.</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="274"/>
+        <source>No matching transcript snippets found.</source>
+        <translation>هیچ بخش منطبقی در متن کلاس‌ها پیدا نشد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="284"/>
+        <source>Transcribe %1</source>
+        <translation>رونویسی %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/LibraryTranscriptSearchView.qml" line="285"/>
+        <source>Transcribe Course</source>
+        <translation>رونویسی کل درس</translation>
     </message>
 </context>
 <context>
@@ -2609,156 +2850,161 @@
 <context>
     <name>Main</name>
     <message>
-        <location filename="../qml/Main.qml" line="136"/>
+        <location filename="../qml/Main.qml" line="161"/>
         <source>The class link URL is invalid.</source>
         <translation>آدرس لینک کلاس معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="152"/>
+        <location filename="../qml/Main.qml" line="177"/>
         <source>Injected %1 session; opening class...</source>
         <translation>نشست %1 ثبت شد؛ در حال باز کردن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="154"/>
+        <location filename="../qml/Main.qml" line="179"/>
         <source>Opening class on %1...</source>
         <translation>در حال باز کردن کلاس در %1...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="176"/>
+        <location filename="../qml/Main.qml" line="201"/>
         <source>Course library opened</source>
         <translation>کتابخانهٔ درس‌ها باز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="176"/>
+        <location filename="../qml/Main.qml" line="201"/>
         <source>Course library closed</source>
         <translation>کتابخانهٔ درس‌ها بسته شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="185"/>
+        <location filename="../qml/Main.qml" line="210"/>
         <source>Chat and transcript panel opened</source>
         <translation>پنل گفت‌وگو و متن کلاس باز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="185"/>
+        <location filename="../qml/Main.qml" line="210"/>
         <source>Chat and transcript panel closed</source>
         <translation>پنل گفت‌وگو و متن کلاس بسته شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="247"/>
+        <location filename="../qml/Main.qml" line="272"/>
         <source>Offline Player tab</source>
         <translation>تب پخش‌کنندهٔ آفلاین</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="269"/>
+        <location filename="../qml/Main.qml" line="297"/>
         <source>LibreConnect — %1</source>
         <translation>LibreConnect — %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="270"/>
+        <location filename="../qml/Main.qml" line="298"/>
         <source>LibreConnect — Native Client &amp; Offline Player</source>
         <translation>LibreConnect — کلاینت نیتیو و پخش‌کنندهٔ آفلاین</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="306"/>
+        <location filename="../qml/Main.qml" line="334"/>
         <source>Speech transcription started</source>
         <translation>تبدیل گفتار به متن آغاز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="311"/>
+        <location filename="../qml/Main.qml" line="340"/>
         <source>Speech transcription completed</source>
         <translation>تبدیل گفتار به متن کامل شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="315"/>
+        <location filename="../qml/Main.qml" line="344"/>
         <source>Transcription error: %1</source>
         <translation>خطای تبدیل گفتار به متن: %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="325"/>
+        <location filename="../qml/Main.qml" line="361"/>
         <source>Class loaded: %1</source>
         <translation>کلاس بارگذاری شد: %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="400"/>
+        <location filename="../qml/Main.qml" line="465"/>
         <source>Select Adobe Connect Class ZIP</source>
         <translation>انتخاب فایل ⁦ZIP⁩ کلاس ادوبی کانکت</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="401"/>
+        <location filename="../qml/Main.qml" line="466"/>
         <source>ZIP files (*.zip *.ZIP)</source>
         <translation>فایل‌های ZIP (*.zip *.ZIP)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="401"/>
-        <location filename="../qml/Main.qml" line="416"/>
+        <location filename="../qml/Main.qml" line="466"/>
+        <location filename="../qml/Main.qml" line="481"/>
         <source>All files (*)</source>
         <translation>همهٔ فایل‌ها (*)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="410"/>
+        <location filename="../qml/Main.qml" line="475"/>
         <source>Select Instructor PDF (%1)</source>
         <translation>انتخاب فایل ⁦PDF⁩ استاد (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="414"/>
+        <location filename="../qml/Main.qml" line="479"/>
         <source>PDF files (*.pdf *.PDF)</source>
         <translation>فایل‌های PDF (*.pdf *.PDF)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="591"/>
+        <location filename="../qml/Main.qml" line="661"/>
         <source>Class recording saved to library.</source>
         <translation>ضبط کلاس در کتابخانه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="766"/>
+        <location filename="../qml/Main.qml" line="841"/>
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="409"/>
+        <location filename="../qml/Main.qml" line="474"/>
         <source>Select Instructor Slides (%1)</source>
         <translation>انتخاب اسلاید استاد (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="98"/>
+        <location filename="../qml/Main.qml" line="123"/>
         <source>Main navigation toolbar</source>
         <translation>نوار ابزار اصلی ناوبری</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="102"/>
+        <location filename="../qml/Main.qml" line="127"/>
         <source>Course library</source>
         <translation>کتابخانهٔ درس‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="104"/>
+        <location filename="../qml/Main.qml" line="129"/>
         <source>Class player controls</source>
         <translation>کنترل‌های پخش‌کنندهٔ کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="106"/>
+        <location filename="../qml/Main.qml" line="131"/>
         <source>Class chat and transcript</source>
         <translation>گفت‌وگو و متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="123"/>
-        <location filename="../qml/Main.qml" line="247"/>
+        <location filename="../qml/Main.qml" line="148"/>
+        <location filename="../qml/Main.qml" line="272"/>
         <source>Live Class and Portal tab</source>
         <translation>تب کلاس زنده و سامانه</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="411"/>
+        <location filename="../qml/Main.qml" line="476"/>
         <source>Select Instructor Slides</source>
         <translation>انتخاب اسلاید استاد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="413"/>
+        <location filename="../qml/Main.qml" line="478"/>
         <source>Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</source>
         <translation>فایل‌های اسلاید (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="415"/>
+        <location filename="../qml/Main.qml" line="480"/>
         <source>PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)</source>
         <translation>فایل‌های پاورپوینت (*.pptx *.PPTX *.ppt *.PPT)</translation>
+    </message>
+    <message>
+        <location filename="../qml/Main.qml" line="440"/>
+        <source>Batch transcription cancelled</source>
+        <translation>رونویسی گروهی لغو شد</translation>
     </message>
 </context>
 <context>
@@ -3327,72 +3573,72 @@
 <context>
     <name>PlayerView</name>
     <message>
-        <location filename="../qml/PlayerView.qml" line="153"/>
+        <location filename="../qml/PlayerView.qml" line="160"/>
         <source>Webcam: On</source>
         <translation>وب‌کم: روشن</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="153"/>
+        <location filename="../qml/PlayerView.qml" line="160"/>
         <source>Webcam: Hidden</source>
         <translation>وب‌کم: پنهان</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="163"/>
+        <location filename="../qml/PlayerView.qml" line="170"/>
         <source>Webcam: Main stage</source>
         <translation>وب‌کم: نمای تمام‌صحنه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="163"/>
+        <location filename="../qml/PlayerView.qml" line="170"/>
         <source>Webcam: Picture-in-picture</source>
         <translation>وب‌کم: تصویر در تصویر</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1235"/>
+        <location filename="../qml/PlayerView.qml" line="1242"/>
         <source>📷 Webcam</source>
         <translation>📷 وب‌کم</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1236"/>
-        <location filename="../qml/PlayerView.qml" line="1240"/>
+        <location filename="../qml/PlayerView.qml" line="1243"/>
+        <location filename="../qml/PlayerView.qml" line="1247"/>
         <source>Hide instructor webcam</source>
         <translation>پنهان‌کردن وب‌کم استاد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1236"/>
-        <location filename="../qml/PlayerView.qml" line="1240"/>
+        <location filename="../qml/PlayerView.qml" line="1243"/>
+        <location filename="../qml/PlayerView.qml" line="1247"/>
         <source>Show instructor webcam</source>
         <translation>نمایش وب‌کم استاد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="136"/>
+        <location filename="../qml/PlayerView.qml" line="142"/>
         <source>Resumed from %1</source>
         <translation>ادامه از ⁦%1⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="172"/>
-        <location filename="../qml/PlayerView.qml" line="1108"/>
+        <location filename="../qml/PlayerView.qml" line="179"/>
+        <location filename="../qml/PlayerView.qml" line="1115"/>
         <source>Play</source>
         <translation>پخش</translation>
     </message>
     <message>
         <location filename="../qml/PlayerView.qml" line="38"/>
-        <location filename="../qml/PlayerView.qml" line="172"/>
+        <location filename="../qml/PlayerView.qml" line="179"/>
         <source>Paused</source>
         <translation>توقف</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="194"/>
+        <location filename="../qml/PlayerView.qml" line="201"/>
         <source>%1%2s (%3)</source>
         <translation>⁦%1%2⁩ ثانیه (⁦%3⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="204"/>
+        <location filename="../qml/PlayerView.qml" line="211"/>
         <source>%1%  (%2)</source>
         <translation>⁦%1%⁩  (⁦%2⁩)</translation>
     </message>
     <message>
         <location filename="../qml/PlayerView.qml" line="41"/>
-        <location filename="../qml/PlayerView.qml" line="211"/>
+        <location filename="../qml/PlayerView.qml" line="218"/>
         <source>Muted</source>
         <translation>بی‌صدا</translation>
     </message>
@@ -3428,391 +3674,391 @@
     </message>
     <message>
         <location filename="../qml/PlayerView.qml" line="51"/>
-        <location filename="../qml/PlayerView.qml" line="363"/>
+        <location filename="../qml/PlayerView.qml" line="370"/>
         <source>Whiteboard page %1</source>
         <translation>صفحهٔ وایت‌برد %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="211"/>
-        <location filename="../qml/PlayerView.qml" line="1176"/>
+        <location filename="../qml/PlayerView.qml" line="218"/>
+        <location filename="../qml/PlayerView.qml" line="1183"/>
         <source>Volume: %1%</source>
         <translation>صدا: ⁦%1%⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="218"/>
+        <location filename="../qml/PlayerView.qml" line="225"/>
         <source>Voice enhance: Clear (low-cut &amp; speech clarity)</source>
         <translation>بهبود صدا: شفاف (حذف بم و وضوح گفتار)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="220"/>
+        <location filename="../qml/PlayerView.qml" line="227"/>
         <source>Voice enhance: Studio (neural denoising)</source>
         <translation>بهبود صدا: استودیو (حذف نویز عصبی)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="222"/>
+        <location filename="../qml/PlayerView.qml" line="229"/>
         <source>Voice enhance: Off</source>
         <translation>بهبود صدا: خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="232"/>
-        <location filename="../qml/PlayerView.qml" line="241"/>
+        <location filename="../qml/PlayerView.qml" line="239"/>
+        <location filename="../qml/PlayerView.qml" line="248"/>
         <source>Speed: %1x</source>
         <translation>سرعت: ⁦%1x⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="261"/>
+        <location filename="../qml/PlayerView.qml" line="268"/>
         <source>Bookmark</source>
         <translation>نشانک</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="266"/>
+        <location filename="../qml/PlayerView.qml" line="273"/>
         <source>PDF Page %1</source>
         <translation>صفحهٔ %1 ⁦PDF⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="268"/>
+        <location filename="../qml/PlayerView.qml" line="275"/>
         <source>Board %1</source>
         <translation>تختهٔ %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="274"/>
+        <location filename="../qml/PlayerView.qml" line="281"/>
         <source>A bookmark already exists here</source>
         <translation>در این لحظه قبلاً نشانک ثبت شده است</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="276"/>
+        <location filename="../qml/PlayerView.qml" line="283"/>
         <source>Bookmark saved (%1)</source>
         <translation>نشانک ثبت شد (⁦%1⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="286"/>
+        <location filename="../qml/PlayerView.qml" line="293"/>
         <source>Bookmark removed</source>
         <translation>نشانک حذف شد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="349"/>
+        <location filename="../qml/PlayerView.qml" line="356"/>
         <source>PDF page %1</source>
         <translation>صفحهٔ پی‌دی‌اف %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="485"/>
-        <location filename="../qml/PlayerView.qml" line="486"/>
+        <location filename="../qml/PlayerView.qml" line="492"/>
+        <location filename="../qml/PlayerView.qml" line="493"/>
         <source>• Page %1</source>
         <translation>• صفحهٔ %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="494"/>
+        <location filename="../qml/PlayerView.qml" line="501"/>
         <source>%1 whiteboard strokes</source>
         <translation>%1 خط وایت‌برد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="518"/>
+        <location filename="../qml/PlayerView.qml" line="525"/>
         <source>Adobe Connect does not bundle PDFs in the ZIP; load the file if you have it</source>
         <translation>فایل ⁦PDF⁩ در ⁦ZIP⁩ ادوبی کانکت ذخیره نمی‌شود؛ در صورت داشتن فایل، آن را بارگذاری کنید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="538"/>
+        <location filename="../qml/PlayerView.qml" line="545"/>
         <source>Loading PDF...</source>
         <translation>در حال بارگذاری ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="541"/>
+        <location filename="../qml/PlayerView.qml" line="548"/>
         <source>Change PDF</source>
         <translation>تغییر فایل ⁦PDF⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="554"/>
+        <location filename="../qml/PlayerView.qml" line="561"/>
         <source>Full Page View</source>
         <translation>نمای کل صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="554"/>
+        <location filename="../qml/PlayerView.qml" line="561"/>
         <source>Instructor Zoom</source>
         <translation>نمای زوم استاد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="562"/>
+        <location filename="../qml/PlayerView.qml" line="569"/>
         <source>Light Board</source>
         <translation>تخته سفید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="562"/>
+        <location filename="../qml/PlayerView.qml" line="569"/>
         <source>Dark Board</source>
         <translation>تخته سیاه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="621"/>
+        <location filename="../qml/PlayerView.qml" line="628"/>
         <source>Preparing PDF pages</source>
         <translation>در حال آماده‌سازی صفحات ⁦PDF⁩</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="677"/>
+        <location filename="../qml/PlayerView.qml" line="684"/>
         <source>Quick jump:</source>
         <translation>پرش سریع:</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="701"/>
+        <location filename="../qml/PlayerView.qml" line="708"/>
         <source>Bookmark: %1 at %2</source>
         <translation>نشانک: %1 در %2</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="702"/>
+        <location filename="../qml/PlayerView.qml" line="709"/>
         <source>Press Enter to jump, Delete to remove</source>
         <translation>برای پرش Enter و برای حذف Delete بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="748"/>
+        <location filename="../qml/PlayerView.qml" line="755"/>
         <source>Remove bookmark %1</source>
         <translation>حذف نشانک %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1062"/>
+        <location filename="../qml/PlayerView.qml" line="1069"/>
         <source>Remaining time: %1</source>
         <translation>زمان باقی‌مانده: %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1063"/>
+        <location filename="../qml/PlayerView.qml" line="1070"/>
         <source>Total duration: %1</source>
         <translation>مدت کل: %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1064"/>
+        <location filename="../qml/PlayerView.qml" line="1071"/>
         <source>Toggle between remaining time and total duration</source>
         <translation>تغییر نمایش بین زمان باقی‌مانده و مدت کل</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1094"/>
-        <location filename="../qml/PlayerView.qml" line="1097"/>
+        <location filename="../qml/PlayerView.qml" line="1101"/>
+        <location filename="../qml/PlayerView.qml" line="1104"/>
         <source>Previous session in library</source>
         <translation>جلسهٔ قبلی در کتابخانه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1107"/>
+        <location filename="../qml/PlayerView.qml" line="1114"/>
         <source>⏸ Pause</source>
         <translation>⏸ توقف</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1107"/>
+        <location filename="../qml/PlayerView.qml" line="1114"/>
         <source>▶ Play</source>
         <translation>▶ پخش</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1108"/>
+        <location filename="../qml/PlayerView.qml" line="1115"/>
         <source>Pause</source>
         <translation>توقف موقت</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1109"/>
-        <location filename="../qml/PlayerView.qml" line="1111"/>
+        <location filename="../qml/PlayerView.qml" line="1116"/>
+        <location filename="../qml/PlayerView.qml" line="1118"/>
         <source>Pause (Space)</source>
         <translation>توقف (⁦Space⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1109"/>
-        <location filename="../qml/PlayerView.qml" line="1111"/>
+        <location filename="../qml/PlayerView.qml" line="1116"/>
+        <location filename="../qml/PlayerView.qml" line="1118"/>
         <source>Play (Space)</source>
         <translation>پخش (⁦Space⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1120"/>
-        <location filename="../qml/PlayerView.qml" line="1123"/>
+        <location filename="../qml/PlayerView.qml" line="1127"/>
+        <location filename="../qml/PlayerView.qml" line="1130"/>
         <source>Next session in library</source>
         <translation>جلسهٔ بعدی در کتابخانه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1130"/>
+        <location filename="../qml/PlayerView.qml" line="1137"/>
         <source>Back %1 seconds</source>
         <translation>%1 ثانیه به عقب</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1133"/>
+        <location filename="../qml/PlayerView.qml" line="1140"/>
         <source>Back %1s</source>
         <translation>عقب بردن %1 ثانیه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1140"/>
+        <location filename="../qml/PlayerView.qml" line="1147"/>
         <source>Forward %1 seconds</source>
         <translation>%1 ثانیه به جلو</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1143"/>
+        <location filename="../qml/PlayerView.qml" line="1150"/>
         <source>Forward %1s</source>
         <translation>جلو بردن %1 ثانیه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1156"/>
+        <location filename="../qml/PlayerView.qml" line="1163"/>
         <source>Unmute</source>
         <translation>وصل کردن صدا</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1156"/>
+        <location filename="../qml/PlayerView.qml" line="1163"/>
         <source>Mute</source>
         <translation>بی‌صدا کردن</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1158"/>
-        <location filename="../qml/PlayerView.qml" line="1164"/>
+        <location filename="../qml/PlayerView.qml" line="1165"/>
+        <location filename="../qml/PlayerView.qml" line="1171"/>
         <source>Unmute (M)</source>
         <translation>وصل صدا (M)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1159"/>
+        <location filename="../qml/PlayerView.qml" line="1166"/>
         <source>Volume: %1 percent</source>
         <translation>میزان صدا: %1 درصد</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1165"/>
+        <location filename="../qml/PlayerView.qml" line="1172"/>
         <source>Volume: %1% — click to mute, scroll to adjust</source>
         <translation>صدا: ⁦%1%⁩ (کلیک: بی‌صدا، چرخ ماوس: تغییر صدا)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1219"/>
+        <location filename="../qml/PlayerView.qml" line="1226"/>
         <source>🎙 Voice Boost</source>
         <translation>🎙 تقویت صدا</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1220"/>
+        <location filename="../qml/PlayerView.qml" line="1227"/>
         <source>🎙 Clear</source>
         <translation>🎙 شفاف</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1220"/>
+        <location filename="../qml/PlayerView.qml" line="1227"/>
         <source>🎙 Studio</source>
         <translation>🎙 استودیو</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1221"/>
+        <location filename="../qml/PlayerView.qml" line="1228"/>
         <source>Voice enhancement: %1</source>
         <translation>بهبود صدا: %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1222"/>
-        <location filename="../qml/PlayerView.qml" line="1225"/>
+        <location filename="../qml/PlayerView.qml" line="1229"/>
+        <location filename="../qml/PlayerView.qml" line="1232"/>
         <source>Cycle voice enhancement (V): Off → Clear → Studio — current: %1</source>
         <translation>چرخهٔ بهبود صدای استاد (V): خاموش ← شفاف ← استودیو (فعلی: %1)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1248"/>
+        <location filename="../qml/PlayerView.qml" line="1255"/>
         <source>★ Bookmark</source>
         <translation>★ نشانک</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1249"/>
+        <location filename="../qml/PlayerView.qml" line="1256"/>
         <source>Add bookmark</source>
         <translation>افزودن نشانک</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1250"/>
-        <location filename="../qml/PlayerView.qml" line="1252"/>
+        <location filename="../qml/PlayerView.qml" line="1257"/>
+        <location filename="../qml/PlayerView.qml" line="1259"/>
         <source>Add bookmark at current time (B)</source>
         <translation>ثبت نشانک در لحظهٔ فعلی (B)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1261"/>
+        <location filename="../qml/PlayerView.qml" line="1268"/>
         <source>🎬 Export</source>
         <translation>🎬 خروجی</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1262"/>
+        <location filename="../qml/PlayerView.qml" line="1269"/>
         <source>Export video or audio</source>
         <translation>خروجی ویدیو یا صدا</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1263"/>
-        <location filename="../qml/PlayerView.qml" line="1265"/>
+        <location filename="../qml/PlayerView.qml" line="1270"/>
+        <location filename="../qml/PlayerView.qml" line="1272"/>
         <source>Export shareable MP4 video or audio (Ctrl+E)</source>
         <translation>خروجی ویدیو ⁦MP4⁩ یا صدا برای اشتراک‌گذاری (⁦Ctrl+E⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1277"/>
+        <location filename="../qml/PlayerView.qml" line="1284"/>
         <source>Decrease playback speed</source>
         <translation>کاهش سرعت پخش</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1279"/>
+        <location filename="../qml/PlayerView.qml" line="1286"/>
         <source>Decrease speed ([)</source>
         <translation>کاهش سرعت (⁦[⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1289"/>
-        <location filename="../qml/PlayerView.qml" line="1302"/>
+        <location filename="../qml/PlayerView.qml" line="1296"/>
+        <location filename="../qml/PlayerView.qml" line="1309"/>
         <source>Playback speed %1x</source>
         <translation>سرعت پخش %1 برابر</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1291"/>
+        <location filename="../qml/PlayerView.qml" line="1298"/>
         <source>Change playback speed</source>
         <translation>تغییر سرعت پخش</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1316"/>
+        <location filename="../qml/PlayerView.qml" line="1323"/>
         <source>Increase playback speed</source>
         <translation>افزایش سرعت پخش</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1318"/>
+        <location filename="../qml/PlayerView.qml" line="1325"/>
         <source>Increase speed (])</source>
         <translation>افزایش سرعت (⁦]⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1327"/>
+        <location filename="../qml/PlayerView.qml" line="1334"/>
         <source>Exit fullscreen</source>
         <translation>خروج از تمام‌صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1327"/>
+        <location filename="../qml/PlayerView.qml" line="1334"/>
         <source>Enter fullscreen</source>
         <translation>ورود به تمام‌صفحه</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1331"/>
+        <location filename="../qml/PlayerView.qml" line="1338"/>
         <source>Exit fullscreen (F / Esc)</source>
         <translation>خروج از تمام‌صفحه (⁦F / Esc⁩)</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="1331"/>
+        <location filename="../qml/PlayerView.qml" line="1338"/>
         <source>Cinema fullscreen mode (F)</source>
         <translation>حالت سینمایی تمام‌صفحه (F)</translation>
     </message>
     <message>
         <location filename="../qml/PlayerView.qml" line="47"/>
-        <location filename="../qml/PlayerView.qml" line="265"/>
-        <location filename="../qml/PlayerView.qml" line="348"/>
+        <location filename="../qml/PlayerView.qml" line="272"/>
+        <location filename="../qml/PlayerView.qml" line="355"/>
         <source>Slide %1</source>
         <translation>اسلاید %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="484"/>
+        <location filename="../qml/PlayerView.qml" line="491"/>
         <source>• Slide %1</source>
         <translation>• اسلاید %1</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="515"/>
+        <location filename="../qml/PlayerView.qml" line="522"/>
         <source>%1 • Load .pptx or exported PDF to view slides</source>
         <translation>%1 • برای نمایش اسلایدها فایل .pptx یا PDF خروجی را بارگذاری کنید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="516"/>
+        <location filename="../qml/PlayerView.qml" line="523"/>
         <source>Adobe Connect does not bundle PowerPoint files in the ZIP; load the .pptx or exported PDF</source>
         <translation>ادوبی کانکت فایل پاورپوینت را داخل ZIP قرار نمی‌دهد؛ فایل .pptx یا PDF خروجی آن را بارگذاری کنید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="538"/>
+        <location filename="../qml/PlayerView.qml" line="545"/>
         <source>Loading slides...</source>
         <translation>در حال بارگذاری اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="541"/>
+        <location filename="../qml/PlayerView.qml" line="548"/>
         <source>Change Slides</source>
         <translation>تغییر اسلایدها</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="543"/>
+        <location filename="../qml/PlayerView.qml" line="550"/>
         <source>Load Slides</source>
         <translation>بارگذاری اسلاید</translation>
     </message>
     <message>
-        <location filename="../qml/PlayerView.qml" line="543"/>
+        <location filename="../qml/PlayerView.qml" line="550"/>
         <source>Load PDF</source>
         <translation>بارگذاری PDF</translation>
     </message>
@@ -4871,87 +5117,87 @@
 <context>
     <name>TranscriptEngine</name>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="345"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="415"/>
         <source>Loaded cached transcript</source>
         <translation>متن ذخیره‌شدهٔ کلاس بارگذاری شد</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="360"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="430"/>
         <source>No audio segments available in this class.</source>
         <translation>هیچ فایل صوتی در این کلاس یافت نشد.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="369"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="439"/>
         <source>TinyASR offline transcription is not enabled in this build.</source>
         <translation>رونویسی آفلاین TinyASR در این بیلد فعال نیست.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="375"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="445"/>
         <source>TinyASR manager is unavailable.</source>
         <translation>مدیریت مدل TinyASR در دسترس نیست.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="391"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="461"/>
         <source>TinyASR speech model is not downloaded yet.</source>
         <translation>مدل گفتار TinyASR هنوز دانلود نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="399"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="469"/>
         <source>FFmpeg was not found; cannot decode class audio.</source>
         <translation>FFmpeg یافت نشد؛ امکان رمزگشایی صدای کلاس وجود ندارد.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="413"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="483"/>
         <source>Loading speech model...</source>
         <translation>در حال بارگذاری مدل گفتار...</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="477"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="547"/>
         <source>Failed to load TinyASR model: %1</source>
         <translation>بارگذاری مدل TinyASR ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="522"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="594"/>
         <source>Failed to start TinyASR decoder: %1</source>
         <translation>شروع رمزگشای TinyASR ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="541"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="613"/>
         <source>Failed to start FFmpeg for audio decoding.</source>
         <translation>اجرای FFmpeg برای رمزگشایی صدا ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="573"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="645"/>
         <source>Transcribing audio track %1/%2...</source>
         <translation>در حال رونویسی فایل صوتی %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="574"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="646"/>
         <source>Transcribing class audio...</source>
         <translation>در حال رونویسی صدای کلاس...</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="636"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="708"/>
         <source>FFmpeg failed to decode class audio.</source>
         <translation>رمزگشایی صدای کلاس با FFmpeg ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="637"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="709"/>
         <source>FFmpeg failed to decode class audio: %1</source>
         <translation>رمزگشایی صدای کلاس با FFmpeg ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="667"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="755"/>
         <source>Transcript ready</source>
         <translation>متن کلاس آماده است</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="668"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="756"/>
         <source>No speech detected in audio</source>
         <translation>گفتاری در صدای کلاس تشخیص داده نشد</translation>
     </message>
     <message>
-        <location filename="../src/player/TranscriptEngine.cpp" line="703"/>
+        <location filename="../src/player/TranscriptEngine.cpp" line="791"/>
         <source>Transcription cancelled</source>
         <translation>رونویسی لغو شد</translation>
     </message>
@@ -5039,209 +5285,209 @@
         <translation>زیرنویس زندهٔ گفتار</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="205"/>
+        <location filename="../qml/TranscriptPanel.qml" line="229"/>
         <source>Search transcript...</source>
         <translation>جست‌وجو در متن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="206"/>
+        <location filename="../qml/TranscriptPanel.qml" line="218"/>
         <source>Search transcript</source>
         <translation>جست‌وجو در متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="216"/>
-        <location filename="../qml/TranscriptPanel.qml" line="492"/>
+        <location filename="../qml/TranscriptPanel.qml" line="244"/>
+        <location filename="../qml/TranscriptPanel.qml" line="522"/>
         <source>Clear</source>
         <translation>پاک کردن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="239"/>
+        <location filename="../qml/TranscriptPanel.qml" line="269"/>
         <source>Offline transcription is not enabled in this build.</source>
         <translation>رونویسی آفلاین در این بیلد فعال نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="256"/>
+        <location filename="../qml/TranscriptPanel.qml" line="286"/>
         <source>Offline Speech-to-Text (TinyASR)</source>
         <translation>تبدیل گفتار به متن آفلاین (TinyASR)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="267"/>
+        <location filename="../qml/TranscriptPanel.qml" line="297"/>
         <source>Download the ~38 MB on-device Persian-only model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل آفلاین فارسی (حدود ۳۸ مگابایت) را یک بار دانلود کنید تا متن قابل جستجو و زیرنویس SRT کاملاً بدون اینترنت ساخته شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="268"/>
+        <location filename="../qml/TranscriptPanel.qml" line="298"/>
         <source>Download the ~33 MB on-device Persian + English model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل فارسی و انگلیسی (حدود ۳۳ مگابایت) را یک بار دانلود کنید تا متن قابل جست‌وجو و زیرنویس SRT کلاس‌ها را کاملاً آفلاین بسازید.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="284"/>
+        <location filename="../qml/TranscriptPanel.qml" line="314"/>
         <source>Download Model (~38 MB)</source>
         <translation>دانلود مدل (حدود ۳۸ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="285"/>
+        <location filename="../qml/TranscriptPanel.qml" line="315"/>
         <source>Download Model (~33 MB)</source>
         <translation>دانلود مدل (حدود ۳۳ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="292"/>
-        <location filename="../qml/TranscriptPanel.qml" line="531"/>
+        <location filename="../qml/TranscriptPanel.qml" line="322"/>
+        <location filename="../qml/TranscriptPanel.qml" line="561"/>
         <source>Cancel</source>
         <translation>لغو</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="352"/>
+        <location filename="../qml/TranscriptPanel.qml" line="382"/>
         <source>Generate an offline searchable transcript and live subtitles for this class.</source>
         <translation>تولید متن قابل جست‌وجو و زیرنویس زنده برای این کلاس به صورت کاملاً آفلاین.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="353"/>
+        <location filename="../qml/TranscriptPanel.qml" line="383"/>
         <source>Open a class ZIP archive first to generate a transcript.</source>
         <translation>ابتدا فایل ZIP یک کلاس را باز کنید تا متن آن تولید شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="364"/>
+        <location filename="../qml/TranscriptPanel.qml" line="394"/>
         <source>Transcribe Class</source>
         <translation>تولید متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="393"/>
+        <location filename="../qml/TranscriptPanel.qml" line="423"/>
         <source>Transcript segments</source>
         <translation>بخش‌های متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="417"/>
+        <location filename="../qml/TranscriptPanel.qml" line="447"/>
         <source>Press Enter to jump to this segment</source>
         <translation>برای پرش به این بخش Enter بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="482"/>
+        <location filename="../qml/TranscriptPanel.qml" line="512"/>
         <source>No matches found for &quot;%1&quot;</source>
         <translation>نتیجه‌ای برای «%1» پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="521"/>
+        <location filename="../qml/TranscriptPanel.qml" line="551"/>
         <source>%1 (%2x)</source>
         <translation>%1 (%2 برابر)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="572"/>
+        <location filename="../qml/TranscriptPanel.qml" line="602"/>
         <source>Copy for AI ▾</source>
         <translation>کپی برای AI ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="608"/>
+        <location filename="../qml/TranscriptPanel.qml" line="638"/>
         <source>Include timestamps [MM:SS]</source>
         <translation>همراه با زمان‌بندی [MM:SS]</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="619"/>
+        <location filename="../qml/TranscriptPanel.qml" line="649"/>
         <source>Include class chat (%1)</source>
         <translation>شامل چت کلاس (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="620"/>
+        <location filename="../qml/TranscriptPanel.qml" line="650"/>
         <source>Include class chat (none)</source>
         <translation>شامل چت کلاس (خالی)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="649"/>
+        <location filename="../qml/TranscriptPanel.qml" line="679"/>
         <source>Structured Lecture Notes</source>
         <translation>جزوهٔ کامل و ساختارمند</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="650"/>
+        <location filename="../qml/TranscriptPanel.qml" line="680"/>
         <source>Clean headings, LaTeX equations &amp; fixed terms</source>
         <translation>سرفصل‌بندی، فرمول‌های LaTeX و اصلاح اصطلاحات</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="654"/>
+        <location filename="../qml/TranscriptPanel.qml" line="684"/>
         <source>Quick Summary &amp; Timeline</source>
         <translation>فهرست موضوعی و خلاصهٔ سریع</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="655"/>
+        <location filename="../qml/TranscriptPanel.qml" line="685"/>
         <source>1-page overview + timestamped topic map</source>
         <translation>خلاصهٔ یک‌صفحه‌ای + نقشهٔ زمانی مباحث</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="659"/>
+        <location filename="../qml/TranscriptPanel.qml" line="689"/>
         <source>Exam Hints &amp; Practice Questions</source>
         <translation>نکات امتحانی و بانک سوال</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="660"/>
+        <location filename="../qml/TranscriptPanel.qml" line="690"/>
         <source>Emphasized traps + conceptual &amp; problem Q&amp;A</source>
         <translation>نکات مهم استاد + سوالات مفهومی و تحلیلی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="664"/>
+        <location filename="../qml/TranscriptPanel.qml" line="694"/>
         <source>Formula Sheet &amp; Glossary</source>
         <translation>فرمول‌نامه و واژه‌نامهٔ دوزبانه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="665"/>
+        <location filename="../qml/TranscriptPanel.qml" line="695"/>
         <source>Equations, units &amp; bilingual terminology</source>
         <translation>روابط، واحدها و جدول اصطلاحات فارسی/انگلیسی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="669"/>
+        <location filename="../qml/TranscriptPanel.qml" line="699"/>
         <source>Anki Flashcards (TSV)</source>
         <translation>فلش‌کارت Anki (فرمت TSV)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="670"/>
+        <location filename="../qml/TranscriptPanel.qml" line="700"/>
         <source>Ready-to-import active recall cards</source>
         <translation>کارت‌های پرسش و پاسخ آماده برای ایمپورت</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="705"/>
+        <location filename="../qml/TranscriptPanel.qml" line="735"/>
         <source>AI prompt + transcript copied.</source>
         <translation>پرامپت آماده همراه با متن جلسه کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="767"/>
+        <location filename="../qml/TranscriptPanel.qml" line="797"/>
         <source>Copy plain text only</source>
         <translation>فقط کپی متن ساده</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="771"/>
+        <location filename="../qml/TranscriptPanel.qml" line="801"/>
         <source>Transcript copied to clipboard.</source>
         <translation>متن کلاس در کلیپ‌بورد کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="782"/>
+        <location filename="../qml/TranscriptPanel.qml" line="812"/>
         <source>Export ▾</source>
         <translation>خروجی ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="815"/>
+        <location filename="../qml/TranscriptPanel.qml" line="845"/>
         <source>Markdown Study Pack (.md)</source>
         <translation>بستهٔ مطالعه (.md)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="828"/>
+        <location filename="../qml/TranscriptPanel.qml" line="858"/>
         <source>Subtitles (.srt)</source>
         <translation>زیرنویس (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="840"/>
+        <location filename="../qml/TranscriptPanel.qml" line="870"/>
         <source>Plain Text (.txt)</source>
         <translation>متن ساده (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="857"/>
+        <location filename="../qml/TranscriptPanel.qml" line="887"/>
         <source>Re-run</source>
         <translation>اجرای مجدد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="631"/>
+        <location filename="../qml/TranscriptPanel.qml" line="661"/>
         <source>Align by slides &amp; bookmarks (%1)</source>
         <translation>هم‌ترازی با اسلایدها و نشانک‌ها (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="632"/>
+        <location filename="../qml/TranscriptPanel.qml" line="662"/>
         <source>Align by slides &amp; bookmarks (none)</source>
         <translation>هم‌ترازی با اسلایدها و نشانک‌ها (موجود نیست)</translation>
     </message>

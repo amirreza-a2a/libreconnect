@@ -8,13 +8,26 @@ Rectangle {
     id: root
 
     required property LibraryModel libraryModel
+    property var transcriptSearchModel: null
+    property var batchQueue: null
+    property var tinyAsrManager: null
+    property var appSettings: null
+
     readonly property bool searchFocused: searchInput.activeFocus || dialogs.anyOpen
     readonly property bool modalOpen: dialogs.anyOpen
+    readonly property bool transcriptSearchAvailable: root.transcriptSearchModel !== null
+    readonly property bool batchTranscribeAvailable: root.batchQueue !== null && root.tinyAsrManager !== null
+
+    property bool transcriptSearchMode: false
+    property bool multiSelectMode: false
+    property var selectedPaths: ({})
+    property int selectedCount: 0
 
     property string bannerText: ""
     property bool bannerIsError: false
 
     signal openSessionRequested(string filePath)
+    signal openSessionAtRequested(string filePath, double startSec)
     signal closeRequested()
     signal feedbackRequested(string message, bool isError)
 
@@ -90,6 +103,98 @@ Rectangle {
         sessionContextMenu.targetTitle = title
         sessionContextMenu.targetCourse = courseName
         root.popupMenuSafely(sessionContextMenu, anchorItem)
+    }
+
+    function activeAsrModelId() {
+        if (root.appSettings && root.appSettings.tinyAsrModel) {
+            return root.appSettings.tinyAsrModel
+        }
+        if (root.tinyAsrManager && root.tinyAsrManager.selectedModel) {
+            return root.tinyAsrManager.selectedModel
+        }
+        return "en-fa"
+    }
+
+    function setSearchMode(isTranscriptMode) {
+        const next = Boolean(isTranscriptMode) && root.transcriptSearchAvailable
+        if (root.transcriptSearchMode === next) {
+            return
+        }
+        root.transcriptSearchMode = next
+        if (next) {
+            root.multiSelectMode = false
+            root.clearSelection()
+            const q = searchInput.text
+            if (root.transcriptSearchModel) {
+                root.transcriptSearchModel.searchQuery = q
+                root.transcriptSearchModel.searchNow()
+            }
+            root.libraryModel.searchQuery = ""
+        } else {
+            root.libraryModel.searchQuery = searchInput.text
+        }
+    }
+
+    function isPathSelected(filePath) {
+        return Boolean(root.selectedPaths && root.selectedPaths[filePath])
+    }
+
+    function toggleSessionSelected(filePath) {
+        const next = Object.assign({}, root.selectedPaths)
+        if (next[filePath]) {
+            delete next[filePath]
+        } else {
+            next[filePath] = true
+        }
+        root.selectedPaths = next
+        root.selectedCount = Object.keys(next).length
+    }
+
+    function selectAllInScope() {
+        const paths = root.libraryModel.sessionPathsForCourse(root.libraryModel.selectedCourse)
+        const next = {}
+        for (let i = 0; i < paths.length; ++i) {
+            next[paths[i]] = true
+        }
+        root.selectedPaths = next
+        root.selectedCount = Object.keys(next).length
+    }
+
+    function clearSelection() {
+        root.selectedPaths = ({})
+        root.selectedCount = 0
+    }
+
+    function enqueuePathsForTranscription(paths) {
+        if (!root.batchQueue) {
+            return
+        }
+        const added = root.batchQueue.enqueueSessions(paths, root.tinyAsrManager, root.activeAsrModelId())
+        if (added <= 0) {
+            if (root.batchQueue.errorMessage !== "") {
+                root.showBanner(root.batchQueue.errorMessage, true)
+            }
+            return
+        }
+        root.multiSelectMode = false
+        root.clearSelection()
+        root.showBanner(qsTr("Queued %1 session(s) for offline transcription").arg(root.localizeDigits(added)), false)
+    }
+
+    function enqueueCourseForTranscription(courseName) {
+        if (!root.batchQueue) {
+            return
+        }
+        const added = root.batchQueue.enqueueCourse(root.libraryModel, courseName, root.tinyAsrManager, root.activeAsrModelId())
+        if (added <= 0) {
+            if (root.batchQueue.errorMessage !== "") {
+                root.showBanner(root.batchQueue.errorMessage, true)
+            }
+            return
+        }
+        root.multiSelectMode = false
+        root.clearSelection()
+        root.showBanner(qsTr("Queued %1 session(s) for offline transcription").arg(root.localizeDigits(added)), false)
     }
 
     Timer {
@@ -174,6 +279,12 @@ Rectangle {
         }
 
         DarkMenuItem {
+            enabled: root.batchTranscribeAvailable
+            opacity: enabled ? 1.0 : 0.45
+            text: qsTr("Transcribe Course")
+            onTriggered: root.enqueueCourseForTranscription(courseContextMenu.targetCourseName)
+        }
+        DarkMenuItem {
             text: qsTr("Rename Folder")
             onTriggered: dialogs.openRenameFolder(courseContextMenu.targetCourseName)
         }
@@ -198,6 +309,24 @@ Rectangle {
             border.color: "#283244"
         }
 
+        DarkMenuItem {
+            enabled: root.batchTranscribeAvailable
+            opacity: enabled ? 1.0 : 0.45
+            text: qsTr("Transcribe Session")
+            onTriggered: root.enqueuePathsForTranscription([sessionContextMenu.targetFilePath])
+        }
+        DarkMenuItem {
+            enabled: root.batchTranscribeAvailable
+            opacity: enabled ? 1.0 : 0.45
+            text: qsTr("Select Multiple...")
+            onTriggered: {
+                root.transcriptSearchMode = false
+                root.multiSelectMode = true
+                if (!root.isPathSelected(sessionContextMenu.targetFilePath)) {
+                    root.toggleSessionSelected(sessionContextMenu.targetFilePath)
+                }
+            }
+        }
         DarkMenuItem {
             text: qsTr("Rename Session")
             onTriggered: dialogs.openRenameSession(sessionContextMenu.targetFilePath, sessionContextMenu.targetTitle)
@@ -409,18 +538,40 @@ Rectangle {
                         Layout.fillWidth: true
                         activeFocusOnTab: true
                         Accessible.role: Accessible.EditableText
-                        Accessible.name: qsTr("Search sessions and courses")
+                        Accessible.name: root.transcriptSearchMode
+                                         ? qsTr("Search cached transcripts across sessions")
+                                         : qsTr("Search sessions and courses")
                         color: "#e2e8f0"
                         selectionColor: "#2563eb"
                         selectedTextColor: "#ffffff"
                         font.pixelSize: 12
                         clip: true
-                        onTextChanged: root.libraryModel.searchQuery = text
+                        onTextChanged: {
+                            if (root.transcriptSearchMode && root.transcriptSearchModel) {
+                                root.transcriptSearchModel.searchQuery = text
+                            } else {
+                                root.libraryModel.searchQuery = text
+                            }
+                        }
+                        Keys.onReturnPressed: (event) => {
+                            if (root.transcriptSearchMode && root.transcriptSearchModel) {
+                                root.transcriptSearchModel.searchNow()
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onEnterPressed: (event) => {
+                            if (root.transcriptSearchMode && root.transcriptSearchModel) {
+                                root.transcriptSearchModel.searchNow()
+                                event.accepted = true
+                            }
+                        }
 
                         Text {
                             anchors.fill: parent
                             verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Search sessions and courses...")
+                            text: root.transcriptSearchMode
+                                  ? qsTr("Search spoken transcripts...")
+                                  : qsTr("Search sessions and courses...")
                             color: "#475569"
                             font.pixelSize: 11
                             elide: Text.ElideRight
@@ -446,6 +597,7 @@ Rectangle {
 
             AppButton {
                 id: sortButton
+                visible: !root.transcriptSearchMode
                 compact: true
                 implicitHeight: 32
                 leftPadding: 8
@@ -455,6 +607,119 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.text: qsTr("Sort sessions")
                 onClicked: root.popupMenuSafely(sortMenu, sortButton)
+            }
+        }
+
+        // Mode toggle (Sessions / Transcripts) & multi-select trigger
+        RowLayout {
+            visible: root.transcriptSearchAvailable || root.batchTranscribeAvailable
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.bottomMargin: 6
+            spacing: 6
+
+            AppButton {
+                visible: root.transcriptSearchAvailable
+                compact: true
+                implicitHeight: 26
+                leftPadding: 9
+                rightPadding: 9
+                active: !root.transcriptSearchMode
+                text: qsTr("Sessions")
+                Accessible.checkable: true
+                Accessible.checked: !root.transcriptSearchMode
+                onClicked: root.setSearchMode(false)
+            }
+
+            AppButton {
+                visible: root.transcriptSearchAvailable
+                compact: true
+                implicitHeight: 26
+                leftPadding: 9
+                rightPadding: 9
+                active: root.transcriptSearchMode
+                text: qsTr("Transcripts")
+                Accessible.checkable: true
+                Accessible.checked: root.transcriptSearchMode
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Search across cached lecture transcripts")
+                onClicked: root.setSearchMode(true)
+            }
+
+            Item { Layout.fillWidth: true }
+
+            AppButton {
+                visible: !root.transcriptSearchMode && root.batchTranscribeAvailable && root.libraryModel.totalCount > 0
+                compact: true
+                implicitHeight: 26
+                leftPadding: 8
+                rightPadding: 8
+                active: root.multiSelectMode
+                text: root.multiSelectMode ? qsTr("Done") : qsTr("Select")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Select multiple sessions for batch transcription")
+                onClicked: {
+                    root.multiSelectMode = !root.multiSelectMode
+                    if (!root.multiSelectMode) {
+                        root.clearSelection()
+                    }
+                }
+            }
+        }
+
+        // Multi-select batch action bar
+        Rectangle {
+            visible: root.multiSelectMode && !root.transcriptSearchMode && root.batchTranscribeAvailable
+            Layout.fillWidth: true
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            Layout.bottomMargin: 6
+            implicitHeight: multiRow.implicitHeight + 10
+            radius: 8
+            color: "#111c33"
+            border.width: 1
+            border.color: "#1d4ed8"
+
+            RowLayout {
+                id: multiRow
+                anchors.fill: parent
+                anchors.margins: 5
+                spacing: 5
+
+                AppButton {
+                    compact: true
+                    implicitHeight: 24
+                    leftPadding: 7
+                    rightPadding: 7
+                    text: qsTr("All")
+                    Accessible.name: qsTr("Select all sessions in current course")
+                    onClicked: root.selectAllInScope()
+                }
+
+                AppButton {
+                    compact: true
+                    implicitHeight: 24
+                    leftPadding: 7
+                    rightPadding: 7
+                    enabled: root.selectedCount > 0
+                    text: qsTr("Clear")
+                    Accessible.name: qsTr("Clear selected sessions")
+                    onClicked: root.clearSelection()
+                }
+
+                Item { Layout.fillWidth: true }
+
+                AppButton {
+                    compact: true
+                    implicitHeight: 24
+                    leftPadding: 9
+                    rightPadding: 9
+                    primary: true
+                    enabled: root.selectedCount > 0
+                    text: qsTr("Transcribe (%1)").arg(root.localizeDigits(root.selectedCount))
+                    onClicked: root.enqueuePathsForTranscription(Object.keys(root.selectedPaths))
+                }
             }
         }
 
@@ -547,8 +812,32 @@ Rectangle {
             }
         }
 
+        // Non-blocking Batch Transcription status card
+        LibraryBatchBar {
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: visible ? 8 : 0
+            batchQueue: root.batchQueue
+            isRtl: root.isRtl
+        }
+
+        // Cross-session transcript search results view
+        LibraryTranscriptSearchView {
+            visible: root.transcriptSearchMode && root.transcriptSearchAvailable
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            searchModel: root.transcriptSearchModel
+            isRtl: root.isRtl
+            canBatchTranscribe: root.batchTranscribeAvailable && root.libraryModel.totalCount > 0
+            activeScopeLabel: root.libraryModel.selectedCourse
+            onOpenHitRequested: (filePath, startSec) => root.openSessionAtRequested(filePath, startSec)
+            onTranscribeCourseRequested: root.enqueueCourseForTranscription(root.libraryModel.selectedCourse)
+        }
+
         // Sessions list
         Item {
+            visible: !root.transcriptSearchMode || !root.transcriptSearchAvailable
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -579,20 +868,25 @@ Rectangle {
                     required property bool isWatched
                     required property bool isCurrent
 
+                    readonly property bool isSelected: root.multiSelectMode && root.isPathSelected(card.filePath)
                     readonly property bool consumesSpaceKey: true
                     activeFocusOnTab: true
                     width: sessionList.width
                     implicitHeight: cardCol.implicitHeight + (card.resumeProgress > 0.02 ? 22 : 16)
                     radius: 10
-                    color: card.isCurrent
-                           ? "#172554"
-                           : (cardArea.containsMouse ? "#161e2e" : "#111622")
-                    border.width: card.activeFocus ? 2 : 1
+                    color: card.isSelected
+                           ? "#1e293b"
+                           : (card.isCurrent
+                              ? "#172554"
+                              : (cardArea.containsMouse ? "#161e2e" : "#111622"))
+                    border.width: card.activeFocus || card.isSelected ? 2 : 1
                     border.color: card.activeFocus
                                   ? "#93c5fd"
-                                  : (card.isCurrent
-                                     ? "#3b82f6"
-                                     : (cardArea.containsMouse ? "#334155" : "#1e2636"))
+                                  : (card.isSelected
+                                     ? "#38bdf8"
+                                     : (card.isCurrent
+                                        ? "#3b82f6"
+                                        : (cardArea.containsMouse ? "#334155" : "#1e2636")))
 
                     Accessible.role: Accessible.ListItem
                     Accessible.name: {
@@ -607,15 +901,27 @@ Rectangle {
                     Accessible.focused: card.activeFocus
 
                     Keys.onReturnPressed: (event) => {
-                        root.openSessionRequested(card.filePath)
+                        if (root.multiSelectMode) {
+                            root.toggleSessionSelected(card.filePath)
+                        } else {
+                            root.openSessionRequested(card.filePath)
+                        }
                         event.accepted = true
                     }
                     Keys.onEnterPressed: (event) => {
-                        root.openSessionRequested(card.filePath)
+                        if (root.multiSelectMode) {
+                            root.toggleSessionSelected(card.filePath)
+                        } else {
+                            root.openSessionRequested(card.filePath)
+                        }
                         event.accepted = true
                     }
                     Keys.onSpacePressed: (event) => {
-                        root.openSessionRequested(card.filePath)
+                        if (root.multiSelectMode) {
+                            root.toggleSessionSelected(card.filePath)
+                        } else {
+                            root.openSessionRequested(card.filePath)
+                        }
                         event.accepted = true
                     }
                     Keys.onMenuPressed: (event) => {
@@ -632,6 +938,8 @@ Rectangle {
                         onClicked: (mouse) => {
                             if (mouse.button === Qt.RightButton) {
                                 root.openSessionMenu(card, card.filePath, card.title, card.courseName)
+                            } else if (root.multiSelectMode) {
+                                root.toggleSessionSelected(card.filePath)
                             } else {
                                 root.openSessionRequested(card.filePath)
                             }
@@ -651,6 +959,25 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
+
+                            Rectangle {
+                                visible: root.multiSelectMode
+                                implicitWidth: 16
+                                implicitHeight: 16
+                                radius: 4
+                                color: card.isSelected ? "#2563eb" : "#0b0e14"
+                                border.width: 1.5
+                                border.color: card.isSelected ? "#60a5fa" : "#475569"
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    visible: card.isSelected
+                                    text: "✓"
+                                    color: "#ffffff"
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                            }
 
                             Label {
                                 Layout.fillWidth: true

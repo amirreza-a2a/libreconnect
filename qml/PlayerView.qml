@@ -116,7 +116,7 @@ Item {
         root.currentBookmarks = path !== "" ? root.appSettings.loadBookmarks(path) : []
     }
 
-    function loadTimeline() {
+    function loadTimeline(initialSeekSec) {
         mpv.loadFromTimeline(root.timelineEngine)
         mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
         mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
@@ -127,13 +127,20 @@ Item {
         root.timelineEngine.whiteboardEngine.updatePosition(0.0)
         root.reloadBookmarks()
 
-        const path = root.timelineEngine.archivePath
-        if (path !== "") {
-            const savedPos = root.appSettings.loadResumePosition(path)
-            const dur = root.effectiveDuration
-            if (savedPos >= 5.0 && savedPos < dur - 10.0) {
-                mpv.seek(savedPos)
-                root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
+        const dur = root.effectiveDuration
+        if (initialSeekSec !== undefined && initialSeekSec !== null && initialSeekSec >= 0.0) {
+            const targetSec = Math.max(0.0, Math.min(dur, Number(initialSeekSec)))
+            mpv.seek(targetSec)
+            root.timelineEngine.whiteboardEngine.updatePosition(targetSec)
+            root.showOsd("⏱", root.formatTime(targetSec))
+        } else {
+            const path = root.timelineEngine.archivePath
+            if (path !== "") {
+                const savedPos = root.appSettings.loadResumePosition(path)
+                if (savedPos >= 5.0 && savedPos < dur - 10.0) {
+                    mpv.seek(savedPos)
+                    root.showOsd("⏮", qsTr("Resumed from %1").arg(root.formatTime(savedPos)))
+                }
             }
         }
         if (webcamLoader.item) {

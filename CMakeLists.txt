@@ -177,6 +177,10 @@ qt_add_qml_module(libreconnect_lib
         src/player/TranscriptStudyExport.cpp
         src/player/TranscriptEngine.h
         src/player/TranscriptEngine.cpp
+        src/player/LibraryTranscriptSearchModel.h
+        src/player/LibraryTranscriptSearchModel.cpp
+        src/player/BatchTranscriptQueue.h
+        src/player/BatchTranscriptQueue.cpp
         src/player/WhiteboardEngine.h
         src/player/WhiteboardEngine.cpp
         src/player/WhiteboardRenderer.h
@@ -246,6 +250,8 @@ qt_add_qml_module(libreconnect_lib
         qml/PlayerOverlays.qml
         qml/WebcamStageOverlay.qml
         qml/LibraryDialogs.qml
+        qml/LibraryBatchBar.qml
+        qml/LibraryTranscriptSearchView.qml
         qml/LibraryPanel.qml
         qml/PlayerView.qml
         qml/ChatPanel.qml

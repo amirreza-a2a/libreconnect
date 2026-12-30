@@ -8,6 +8,7 @@
 #include <QSignalSpy>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,9 @@
 #include "TestHelpers.h"
 #include "TimelineEngine.h"
 #include "WhiteboardEngine.h"
+#include "BatchTranscriptQueue.h"
+#include "LibraryModel.h"
+#include "LibraryTranscriptSearchModel.h"
 #include "TranscriptEngine.h"
 #include "TranscriptModel.h"
 #include "DeckPdfExporter.h"
@@ -49,6 +53,9 @@ private slots:
     void testSlideAlignedStudyPack();
     void testTranscriptFfmpegPtsAlignmentAndCacheVersion();
     void testOfflineWebcamSegmentsAndFollowerSync();
+    void testCrossSessionTranscriptSearchAndNormalization();
+    void testBatchTranscriptQueueSkipCancelAndFailure();
+    void testTranscriptCacheMigrationAfterFileMove();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -1518,6 +1525,318 @@ void PlayerTests::testOfflineWebcamSegmentsAndFollowerSync()
     follower.stop();
     QVERIFY(!follower.videoActive());
     QVERIFY(!follower.playing());
+}
+
+void PlayerTests::testCrossSessionTranscriptSearchAndNormalization()
+{
+    // 1) Persian/Arabic normalization, timestamp formatting, and snippet extraction
+    QCOMPARE(LibraryTranscriptSearchModel::normalizeForSearch(QStringLiteral("ميدان الكتريكي و مي‌شود")),
+             QStringLiteral("میدان الکتریکی و می شود"));
+    QCOMPARE(LibraryTranscriptSearchModel::normalizeForSearch(QStringLiteral("  Fourier\tTransform  ")),
+             QStringLiteral("fourier transform"));
+    QCOMPARE(LibraryTranscriptSearchModel::formatTimestamp(0.0), QStringLiteral("00:00"));
+    QCOMPARE(LibraryTranscriptSearchModel::formatTimestamp(75.2), QStringLiteral("01:15"));
+    QCOMPARE(LibraryTranscriptSearchModel::formatTimestamp(3665.0), QStringLiteral("1:01:05"));
+
+    const QString longText =
+        QStringLiteral("In this lecture we start with linear time invariant systems and then derive the continuous Fourier transform properties for energy signals.");
+    const QString snippet = LibraryTranscriptSearchModel::buildSnippet(longText, QStringLiteral("Fourier"), 60);
+    QVERIFY(snippet.contains(QStringLiteral("Fourier")));
+    QVERIFY(snippet.size() <= 72);
+
+    // 2) Set up a temporary library with two courses and 3 ZIP files
+    QTemporaryDir dlDir;
+    QTemporaryDir cacheDir;
+    QVERIFY(dlDir.isValid());
+    QVERIFY(cacheDir.isValid());
+
+    const QString signalsDir = QDir(dlDir.path()).filePath(QStringLiteral("Signals"));
+    const QString circuitsDir = QDir(dlDir.path()).filePath(QStringLiteral("Circuits"));
+    QVERIFY(QDir().mkpath(signalsDir));
+    QVERIFY(QDir().mkpath(circuitsDir));
+
+    auto writeDummyZip = [](const QString &path) {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QByteArray payload = QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'Z');
+        QCOMPARE(f.write(payload), payload.size());
+    };
+
+    const QString sigLec1 = QDir(signalsDir).filePath(QStringLiteral("Lec1.zip"));
+    const QString sigLec2 = QDir(signalsDir).filePath(QStringLiteral("Lec2.zip"));
+    const QString cirLec1 = QDir(circuitsDir).filePath(QStringLiteral("Cir1.zip"));
+    writeDummyZip(sigLec1);
+    writeDummyZip(sigLec2);
+    writeDummyZip(cirLec1);
+
+    // Write cached v2 transcripts for sigLec1 and cirLec1; leave sigLec2 uncached initially
+    QVector<LibreConnect::TranscriptWord> sigWords = {
+        {QStringLiteral("امروز"), 10.0, 10.4, true},
+        {QStringLiteral("درباره"), 10.5, 10.9, false},
+        {QStringLiteral("تبدیل"), 11.0, 11.5, false},
+        {QStringLiteral("Fourier"), 11.6, 12.1, false},
+        {QStringLiteral("صحبت"), 12.2, 12.6, false},
+        {QStringLiteral("می‌کنیم"), 12.7, 13.2, false},
+        {QStringLiteral("میدان"), 75.0, 75.4, true},
+        {QStringLiteral("الکتریکی"), 75.5, 76.2, false},
+        {QStringLiteral("یکنواخت"), 76.3, 77.0, false},
+    };
+    QVERIFY(TranscriptEngine::saveCacheFile(
+        TranscriptEngine::cacheFilePathFor(sigLec1, QStringLiteral("en-fa"), cacheDir.path()),
+        QStringLiteral("en-fa"),
+        sigWords));
+
+    QVector<LibreConnect::TranscriptWord> cirWords = {
+        {QStringLiteral("قانون"), 125.0, 125.5, true},
+        {QStringLiteral("کیرشهف"), 125.6, 126.2, false},
+        {QStringLiteral("و"), 126.3, 126.5, false},
+        {QStringLiteral("میدان"), 126.6, 127.0, false},
+        {QStringLiteral("الکتریکی"), 127.1, 127.8, false},
+    };
+    QVERIFY(TranscriptEngine::saveCacheFile(
+        TranscriptEngine::cacheFilePathFor(cirLec1, QStringLiteral("en-fa"), cacheDir.path()),
+        QStringLiteral("en-fa"),
+        cirWords));
+
+    LibraryModel library;
+    library.setDownloadsDir(dlDir.path());
+    QCOMPARE(library.totalCount(), 3);
+
+    LibraryTranscriptSearchModel search;
+    search.setOverrideCacheDirForTest(cacheDir.path());
+    search.setLibraryModel(&library);
+    QTRY_VERIFY_WITH_TIMEOUT(!search.searching(), 3000);
+    QCOMPARE(search.indexedSessionCount(), 2);
+
+    // 3) Case-insensitive English search across all courses
+    search.setSearchQuery(QStringLiteral("fourier"));
+    search.searchNow();
+    QTRY_VERIFY_WITH_TIMEOUT(!search.searching() && search.count() == 1, 3000);
+    QCOMPARE(search.matchedSessionCount(), 1);
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::FilePathRole).toString(),
+             QDir::cleanPath(sigLec1));
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::TimestampTextRole).toString(),
+             QStringLiteral("00:10"));
+    QVERIFY(search.data(search.index(0), LibraryTranscriptSearchModel::SnippetRole).toString()
+                .contains(QStringLiteral("Fourier")));
+
+    // 4) Persian search using Arabic Kaf/Yeh should match both sessions
+    search.setSearchQuery(QStringLiteral("ميدان الكتريكي"));
+    search.searchNow();
+    QTRY_VERIFY_WITH_TIMEOUT(!search.searching() && search.count() == 2, 3000);
+    QCOMPARE(search.matchedSessionCount(), 2);
+
+    // 5) Scoping to Circuits course filters out Signals hits
+    library.setSelectedCourse(QStringLiteral("Circuits"));
+    search.searchNow();
+    QTRY_VERIFY_WITH_TIMEOUT(!search.searching() && search.indexedSessionCount() == 1, 3000);
+    QCOMPARE(search.count(), 1);
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::CourseNameRole).toString(),
+             QStringLiteral("Circuits"));
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::TimestampTextRole).toString(),
+             QStringLiteral("02:05"));
+
+    // 6) Invalidate cache after newly transcribing sigLec2
+    library.setSelectedCourse(QStringLiteral("All"));
+    QVector<LibreConnect::TranscriptWord> lec2Words = {
+        {QStringLiteral("Laplace"), 42.0, 42.6, true},
+        {QStringLiteral("transform"), 42.7, 43.3, false},
+    };
+    QVERIFY(TranscriptEngine::saveCacheFile(
+        TranscriptEngine::cacheFilePathFor(sigLec2, QStringLiteral("en-fa"), cacheDir.path()),
+        QStringLiteral("en-fa"),
+        lec2Words));
+    search.setSearchQuery(QStringLiteral("laplace"));
+    search.invalidateCache();
+    QTRY_VERIFY_WITH_TIMEOUT(!search.searching() && search.count() == 1, 3000);
+    QCOMPARE(search.indexedSessionCount(), 3);
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::FilePathRole).toString(),
+             QDir::cleanPath(sigLec2));
+    QCOMPARE(search.data(search.index(0), LibraryTranscriptSearchModel::TimestampTextRole).toString(),
+             QStringLiteral("00:42"));
+
+    // 7) Single-session TranscriptModel search uses the same Persian/Arabic & ZWNJ normalization
+    TranscriptModel singleModel;
+    singleModel.setWords(sigWords);
+    singleModel.setSearchQuery(QStringLiteral("ميدان الكتريكي"));
+    QCOMPARE(singleModel.count(), 1);
+    singleModel.setSearchQuery(QStringLiteral("صحبت مي كنيم"));
+    QCOMPARE(singleModel.count(), 1);
+}
+
+void PlayerTests::testBatchTranscriptQueueSkipCancelAndFailure()
+{
+    QTemporaryDir dlDir;
+    QTemporaryDir cacheDir;
+    QVERIFY(dlDir.isValid());
+    QVERIFY(cacheDir.isValid());
+
+    auto writeDummyZip = [](const QString &path) {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        const QByteArray payload = QByteArrayLiteral("PK\x03\x04") + QByteArray(2048, 'Z');
+        QCOMPARE(f.write(payload), payload.size());
+    };
+
+    const QString s1 = QDir::cleanPath(QDir(dlDir.path()).filePath(QStringLiteral("S1.zip")));
+    const QString s2 = QDir::cleanPath(QDir(dlDir.path()).filePath(QStringLiteral("S2.zip")));
+    const QString s3 = QDir::cleanPath(QDir(dlDir.path()).filePath(QStringLiteral("S3.zip")));
+    const QString s4 = QDir::cleanPath(QDir(dlDir.path()).filePath(QStringLiteral("S4.zip")));
+    writeDummyZip(s1);
+    writeDummyZip(s2);
+    writeDummyZip(s3);
+    writeDummyZip(s4);
+
+    // Pre-cache S1 for "en-fa" (should be skipped) and S2 for "fa" ONLY (must NOT be skipped for "en-fa")
+    const QVector<LibreConnect::TranscriptWord> sampleWords = {
+        {QStringLiteral("hello"), 1.0, 1.5, true}
+    };
+    QVERIFY(TranscriptEngine::saveCacheFile(
+        TranscriptEngine::cacheFilePathFor(s1, QStringLiteral("en-fa"), cacheDir.path()),
+        QStringLiteral("en-fa"),
+        sampleWords));
+    QVERIFY(TranscriptEngine::saveCacheFile(
+        TranscriptEngine::cacheFilePathFor(s2, QStringLiteral("fa"), cacheDir.path()),
+        QStringLiteral("fa"),
+        sampleWords));
+
+    QVERIFY(TranscriptEngine::hasCachedTranscript(s1, QStringLiteral("en-fa"), cacheDir.path()));
+    QVERIFY(!TranscriptEngine::hasCachedTranscript(s2, QStringLiteral("en-fa"), cacheDir.path()));
+    QVERIFY(TranscriptEngine::hasCachedTranscript(s2, QStringLiteral("fa"), cacheDir.path()));
+
+    // 1) Test skip, deduplication, sequential execution, failure continuation, and completion signals
+    BatchTranscriptQueue queue;
+    queue.setOverrideCacheDirForTest(cacheDir.path());
+
+    QStringList executedPaths;
+    queue.setRunnerForTest(
+        [&](const QString &filePath,
+            const QString &modelId,
+            BatchTranscriptQueue::ProgressCallback onProgress,
+            BatchTranscriptQueue::FinishCallback onFinished) {
+            executedPaths.append(filePath);
+            QTimer::singleShot(10, &queue, [filePath, modelId, onProgress, onFinished, s3, cachePath = cacheDir.path(), sampleWords]() {
+                onProgress(0.5);
+                if (filePath == s3) {
+                    onFinished(false, QStringLiteral("Simulated decode error"));
+                } else {
+                    TranscriptEngine::saveCacheFile(
+                        TranscriptEngine::cacheFilePathFor(filePath, modelId, cachePath),
+                        modelId,
+                        sampleWords);
+                    onFinished(true, QString());
+                }
+            });
+        });
+
+    QSignalSpy doneSpy(&queue, &BatchTranscriptQueue::queueFinished);
+    QSignalSpy transcribedSpy(&queue, &BatchTranscriptQueue::sessionTranscribed);
+
+    // Enqueue with a duplicate S2 to verify deduplication
+    const int added = queue.enqueueSessions({s1, s2, s2, s3, s4}, nullptr, QStringLiteral("en-fa"));
+    QCOMPARE(added, 4);
+    QCOMPARE(queue.totalCount(), 4);
+    QVERIFY(queue.running());
+
+    QVERIFY(doneSpy.wait(5000));
+    QVERIFY(!queue.running());
+    QCOMPARE(queue.skippedCount(), 1);
+    QCOMPARE(queue.completedCount(), 2);
+    QCOMPARE(queue.failedCount(), 1);
+    QCOMPARE(transcribedSpy.count(), 2);
+    QCOMPARE(executedPaths, QStringList({s2, s3, s4}));
+    QVERIFY(qAbs(queue.overallProgress() - 1.0) < 0.001);
+    QCOMPARE(queue.data(queue.index(0), BatchTranscriptQueue::StatusRole).toInt(),
+             static_cast<int>(BatchTranscriptQueue::Skipped));
+    QCOMPARE(queue.data(queue.index(1), BatchTranscriptQueue::StatusRole).toInt(),
+             static_cast<int>(BatchTranscriptQueue::Completed));
+    QCOMPARE(queue.data(queue.index(2), BatchTranscriptQueue::StatusRole).toInt(),
+             static_cast<int>(BatchTranscriptQueue::Failed));
+    QCOMPARE(queue.data(queue.index(3), BatchTranscriptQueue::StatusRole).toInt(),
+             static_cast<int>(BatchTranscriptQueue::Completed));
+
+    // 2) Test mid-queue cancellation stops remaining pending items cleanly
+    QTemporaryDir freshCacheDir;
+    QVERIFY(freshCacheDir.isValid());
+    queue.clearFinished();
+    queue.setOverrideCacheDirForTest(freshCacheDir.path());
+
+    QStringList cancelRunPaths;
+    bool cancelHookCalled = false;
+    queue.setRunnerForTest(
+        [&](const QString &filePath,
+            const QString &,
+            BatchTranscriptQueue::ProgressCallback onProgress,
+            BatchTranscriptQueue::FinishCallback) {
+            cancelRunPaths.append(filePath);
+            onProgress(0.25);
+            // Intentionally leave in-flight so we can cancel while running
+        },
+        [&]() { cancelHookCalled = true; });
+
+    QSignalSpy cancelSpy(&queue, &BatchTranscriptQueue::queueCancelled);
+    QCOMPARE(queue.enqueueSessions({s2, s3, s4}, nullptr, QStringLiteral("en-fa")), 3);
+    QTRY_COMPARE_WITH_TIMEOUT(cancelRunPaths.size(), 1, 2000);
+    QCOMPARE(queue.currentTitle(), QStringLiteral("S2"));
+    QVERIFY(queue.running());
+
+    queue.cancel();
+    QVERIFY(cancelHookCalled);
+    QVERIFY(!queue.running());
+    QCOMPARE(cancelSpy.count(), 1);
+    QCOMPARE(cancelRunPaths, QStringList({s2}));
+    QCOMPARE(queue.remainingCount(), 0);
+    for (int i = 0; i < queue.rowCount(); ++i) {
+        QCOMPARE(queue.data(queue.index(i), BatchTranscriptQueue::StatusRole).toInt(),
+                 static_cast<int>(BatchTranscriptQueue::Cancelled));
+    }
+}
+
+void PlayerTests::testTranscriptCacheMigrationAfterFileMove()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString cacheDir = tmpDir.filePath(QStringLiteral("cache"));
+    QVERIFY(QDir().mkpath(cacheDir));
+
+    const QString oldPath = tmpDir.filePath(QStringLiteral("۱۴۰۵-۱۰-۰۶_F۹.zip"));
+    {
+        QFile f(oldPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(4096, 'Z'));
+    }
+
+    const QVector<LibreConnect::TranscriptWord> words = {
+        {QStringLiteral("میدان"), 1.0, 1.5, true},
+        {QStringLiteral("مغناطیسی"), 1.6, 2.3, false},
+    };
+    const QString oldCacheEnFa = TranscriptEngine::cacheFilePathFor(oldPath, QStringLiteral("en-fa"), cacheDir);
+    const QString oldCacheFa = TranscriptEngine::cacheFilePathFor(oldPath, QStringLiteral("fa"), cacheDir);
+    QVERIFY(TranscriptEngine::saveCacheFile(oldCacheEnFa, QStringLiteral("en-fa"), words));
+    QVERIFY(TranscriptEngine::saveCacheFile(oldCacheFa, QStringLiteral("fa"), words));
+    QVERIFY(TranscriptEngine::hasCachedTranscript(oldPath, QStringLiteral("en-fa"), cacheDir));
+
+    // Move session into a Persian course subfolder (mimicking LibraryModel::moveSessionToCourse)
+    const QString courseDir = tmpDir.filePath(QStringLiteral("میدانها و امواج"));
+    QVERIFY(QDir().mkpath(courseDir));
+    const QString newPath = QDir(courseDir).filePath(QStringLiteral("۱۴۰۵-۱۰-۰۶_F۹.zip"));
+    QVERIFY(QFile::rename(oldPath, newPath));
+
+    QVERIFY(!TranscriptEngine::hasCachedTranscript(newPath, QStringLiteral("en-fa"), cacheDir));
+    QVERIFY(TranscriptEngine::migrateCacheFiles(oldPath, newPath, cacheDir));
+    QVERIFY(!QFileInfo::exists(oldCacheEnFa));
+    QVERIFY(!QFileInfo::exists(oldCacheFa));
+    QVERIFY(TranscriptEngine::hasCachedTranscript(newPath, QStringLiteral("en-fa"), cacheDir));
+    QVERIFY(TranscriptEngine::hasCachedTranscript(newPath, QStringLiteral("fa"), cacheDir));
+
+    QString loadedModel;
+    QVector<LibreConnect::TranscriptWord> loadedWords;
+    const QString newCacheEnFa = TranscriptEngine::cacheFilePathFor(newPath, QStringLiteral("en-fa"), cacheDir);
+    QVERIFY(TranscriptEngine::loadCacheFile(newCacheEnFa, &loadedModel, &loadedWords));
+    QCOMPARE(loadedModel, QStringLiteral("en-fa"));
+    QCOMPARE(loadedWords.size(), 2);
+    QCOMPARE(loadedWords.at(0).text, QStringLiteral("میدان"));
+    QCOMPARE(loadedWords.at(1).text, QStringLiteral("مغناطیسی"));
 }
 
 void PlayerTests::testTranscriptEngineRealNativeAudio()

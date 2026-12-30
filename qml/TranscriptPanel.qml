@@ -193,30 +193,60 @@ Rectangle {
             visible: root.transcriptEngine.hasTranscript
             color: "#111725"
 
-            RowLayout {
+            Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
-                spacing: 6
+                anchors.topMargin: 6
+                anchors.bottomMargin: 6
+                radius: 8
+                color: "#0b0e14"
+                border.width: 1
+                border.color: searchField.activeFocus ? "#3b82f6" : "#1e293b"
 
-                TextField {
-                    id: searchField
-                    Layout.fillWidth: true
-                    placeholderText: qsTr("Search transcript...")
-                    Accessible.name: qsTr("Search transcript")
-                    font.pixelSize: 12
-                    color: "#f1f5f9"
-                    placeholderTextColor: "#64748b"
-                    onTextChanged: root.transcriptEngine.model.searchQuery = text
-                }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 6
+                    spacing: 4
 
-                AppButton {
-                    compact: true
-                    visible: searchField.text.length > 0
-                    text: qsTr("Clear")
-                    onClicked: {
-                        searchField.text = ""
-                        root.transcriptEngine.model.searchQuery = ""
+                    TextInput {
+                        id: searchField
+                        Layout.fillWidth: true
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.EditableText
+                        Accessible.name: qsTr("Search transcript")
+                        color: "#e2e8f0"
+                        selectionColor: "#2563eb"
+                        selectedTextColor: "#ffffff"
+                        font.pixelSize: 12
+                        clip: true
+                        onTextChanged: root.transcriptEngine.model.searchQuery = text
+
+                        Text {
+                            anchors.fill: parent
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("Search transcript...")
+                            color: "#64748b"
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            visible: searchField.text === "" && !searchField.activeFocus
+                        }
+                    }
+
+                    AppButton {
+                        compact: true
+                        implicitHeight: 22
+                        leftPadding: 6
+                        rightPadding: 6
+                        visible: searchField.text.length > 0
+                        text: "✕"
+                        Accessible.name: qsTr("Clear")
+                        onClicked: {
+                            searchField.text = ""
+                            searchField.focus = false
+                            root.transcriptEngine.model.searchQuery = ""
+                        }
                     }
                 }
             }

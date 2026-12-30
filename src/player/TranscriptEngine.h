@@ -52,6 +52,7 @@ public:
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearTranscript();
     Q_INVOKABLE void clearCacheForSession(TimelineEngine *timeline, const QString &modelId = QString());
+    Q_INVOKABLE bool migrateCacheForSession(const QString &oldArchivePath, const QString &newArchivePath);
     Q_INVOKABLE bool writeSpeechSrtTo(const QString &srtPath, double totalDuration = 0.0) const;
 
     static QVector<LibreConnect::TranscriptWord> parseTinyAsrWordsJson(
@@ -79,6 +80,14 @@ public:
     static bool loadCacheFile(const QString &cachePath,
                               QString *modelIdOut,
                               QVector<LibreConnect::TranscriptWord> *wordsOut);
+
+    static bool hasCachedTranscript(const QString &archivePath,
+                                    const QString &modelId,
+                                    const QString &overrideCacheDir = QString());
+
+    static bool migrateCacheFiles(const QString &oldArchivePath,
+                                  const QString &newArchivePath,
+                                  const QString &overrideCacheDir = QString());
 
     void setOverrideCacheDirForTest(const QString &cacheDir);
 
