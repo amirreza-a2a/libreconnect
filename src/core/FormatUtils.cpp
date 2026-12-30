@@ -87,6 +87,35 @@ bool isRecordingMarkerSegment(const QString &seg)
     return markers.contains(lower);
 }
 
+bool isAllLetterAdobeRecordingSlug(const QString &seg)
+{
+    static const QRegularExpression pAlphaSlugRe(
+        QStringLiteral(R"(^p[a-z]{10,12}$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (!pAlphaSlugRe.match(seg).hasMatch()) {
+        return false;
+    }
+    const QString lower = seg.toLower();
+    static const QSet<QString> commonWords = {
+        QStringLiteral("participant"),
+        QStringLiteral("participants"),
+        QStringLiteral("permissions"),
+        QStringLiteral("preferences"),
+        QStringLiteral("presentation"),
+        QStringLiteral("presentations"),
+        QStringLiteral("programming"),
+        QStringLiteral("publication"),
+        QStringLiteral("publications"),
+        QStringLiteral("proceedings"),
+        QStringLiteral("performance"),
+        QStringLiteral("placeholder"),
+        QStringLiteral("partnership"),
+        QStringLiteral("partnerships"),
+        QStringLiteral("prerecorded")
+    };
+    return !commonWords.contains(lower);
+}
+
 bool isAdobeInternalTopSegment(const QString &seg)
 {
     const QString lower = seg.trimmed().toLower();
@@ -568,6 +597,17 @@ QString extractRecordingSlug(const QString &urlStr)
             if (i + 1 < segs.size() && segs.at(i + 1).compare(QLatin1String("source"), Qt::CaseInsensitive) == 0) {
                 return {};
             }
+            return seg;
+        }
+        const bool atEnd = (i + 1 == segs.size());
+        const bool followedByAdobeLeaf = !atEnd && (
+            segs.at(i + 1).compare(QLatin1String("output"), Qt::CaseInsensitive) == 0
+            || segs.at(i + 1).compare(QLatin1String("default"), Qt::CaseInsensitive) == 0
+            || segs.at(i + 1).compare(QLatin1String("index"), Qt::CaseInsensitive) == 0
+            || segs.at(i + 1).compare(QLatin1String("launcher"), Qt::CaseInsensitive) == 0);
+        if (!isGenericPortalHostPrefix(u.host())
+            && (atEnd || followedByAdobeLeaf)
+            && isAllLetterAdobeRecordingSlug(seg)) {
             return seg;
         }
     }

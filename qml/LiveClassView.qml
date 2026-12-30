@@ -293,6 +293,16 @@ Item {
                     var first = (host || "").toLowerCase().split(".")[0];
                     return /^(?:vc|ac|connect|adobeconnect|breeze)\\d*$/.test(first);
                 }
+                function isAllLetterAdobeSlug(seg) {
+                    if (!/^p[a-z]{10,12}$/i.test(seg || "")) return false;
+                    var common = {
+                        participant:1, participants:1, permissions:1, preferences:1,
+                        presentation:1, presentations:1, programming:1, publication:1,
+                        publications:1, proceedings:1, performance:1, placeholder:1,
+                        partnership:1, partnerships:1, prerecorded:1
+                    };
+                    return !common[seg.toLowerCase()];
+                }
                 function isValidSessionTokenValue(rawTok) {
                     var tok = String(rawTok || "");
                     try { tok = decodeURIComponent(tok); } catch (e) { return false; }
@@ -334,6 +344,14 @@ Item {
                     if (mOut) return keepSafeQueryParams(mOut[0]);
                     var mSlug = raw.match(/https?:\\/\\/[^'"\\s\\?#)]+\\/p(?=[a-z0-9]{6,20}(?:\\/|\\?|#|$))[a-z0-9]*\\d[a-z0-9]*\\/?(?:\\?[^'"\\s#)]*)?/i);
                     if (mSlug) return keepSafeQueryParams(mSlug[0]);
+                    var mAlphaSlug = raw.match(/https?:\\/\\/([^\\/'"\\s\\?#):]+(?::\\d+)?)(?:\\/[^'"\\s\\?#)]+)?\\/(p[a-z]{10,12})(?:\\/(?:output|default|index|launcher))?\\/?(?:\\?[^'"\\s#)]*)?(?=[\\s'"\\)?#]|$)/i);
+                    if (mAlphaSlug) {
+                        var aHost = mAlphaSlug[1].split(":")[0];
+                        if (!/^(?:sess|lms|golestan|elearn|moodle|sso|cas|auth)\\d*$/i.test(aHost.split(".")[0])
+                            && isAllLetterAdobeSlug(mAlphaSlug[2])) {
+                            return keepSafeQueryParams(mAlphaSlug[0]);
+                        }
+                    }
                     var mMarker = raw.match(/https?:\\/\\/[^'"\\s\\?#)]+\\/(?:recording|recordings|record|rec|meeting|meetings|meet|room|rooms|class|classes|session|sessions|playback|archive)\\/[a-z0-9][a-z0-9._-]{1,63}(?:\\/(?:output|default|index|launcher))?\\/?(?:\\?[^'"\\s#)]*)?(?=[\\s'"\\)?#]|$)/i);
                     if (mMarker) return keepSafeQueryParams(mMarker[0]);
                     var mSingle = raw.match(/https?:\\/\\/([^\\/'"\\s\\?#):]+(?::\\d+)?)\\/([a-z0-9][a-z0-9._-]{1,63})\\/?\\?([^'"\\s#)]+)/i);
@@ -350,6 +368,12 @@ Item {
                     var mRel = raw.match(/['"](\\/(?:[^'"\\s\\?#)]+\\/)?(?:p(?=[a-z0-9]{6,20}(?:\\/|\\?|#|$))[a-z0-9]*\\d[a-z0-9]*\\/?|output\\/[^'"\\s\\?#)]+\\.zip)(?:\\?[^'"\\s#)]*)?)(?:#[^'"\\s)]*)?['"]/i);
                     if (mRel) {
                         try { return keepSafeQueryParams(new URL(mRel[1], window.location.href).href); } catch (e) {}
+                    }
+                    var mRelAlpha = raw.match(/['"](\\/(?:[^'"\\s\\?#)]+\\/)?(p[a-z]{10,12})(?:\\/(?:output|default|index|launcher))?\\/?(?:\\?[^'"\\s#)]*)?)(?:#[^'"\\s)]*)?['"]/i);
+                    if (mRelAlpha
+                        && !/^(?:sess|lms|golestan|elearn|moodle|sso|cas|auth)\\d*$/i.test((window.location.hostname || "").split(".")[0])
+                        && isAllLetterAdobeSlug(mRelAlpha[2])) {
+                        try { return keepSafeQueryParams(new URL(mRelAlpha[1], window.location.href).href); } catch (e) {}
                     }
                     return "";
                 }

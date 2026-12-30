@@ -868,12 +868,27 @@ void CoreTests::testMultiUniversityUrlAndSlugHandling()
 {
     using namespace LibreConnect::FormatUtils;
 
-    // 1) Shiraz-style root URLs
+    // 1) Shiraz-style root URLs (including all-letter Adobe Connect slugs with zero digits)
     QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/")),
              QStringLiteral("p6h4d0r5t9z"));
     QCOMPARE(buildZipDownloadUrl(QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/"),
                                  QStringLiteral("p6h4d0r5t9z")).toString(),
              QStringLiteral("https://vc2.shirazu.ac.ir/p6h4d0r5t9z/output/p6h4d0r5t9z.zip?download=zip"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/")),
+             QStringLiteral("pdsqglsqcmqv"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pjfhvhbmbtwi/?html-view=true")),
+             QStringLiteral("pjfhvhbmbtwi"));
+    QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/adobeconnect/pdsqglsqcmqv/")),
+             QStringLiteral("pdsqglsqcmqv"));
+    QCOMPARE(buildZipDownloadUrl(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/"),
+                                 QStringLiteral("pdsqglsqcmqv")).toString(),
+             QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/output/pdsqglsqcmqv.zip?download=zip"));
+    QVERIFY(isLikelyAdobeConnectUrl(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/")));
+    // Common English p-words and non-leaf paths must still not false-positive
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/presentation/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/participants/")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://vc2.shirazu.ac.ir/pdsqglsqcmqv/source/slides.pdf")).isEmpty());
+    QVERIFY(extractRecordingSlug(QStringLiteral("https://lms.sbu.ac.ir/pdsqglsqcmqv/")).isEmpty());
 
     // 2) Non-Shiraz university hosts (Shahid Beheshti University)
     QCOMPARE(extractRecordingSlug(QStringLiteral("https://vc.sbu.ac.ir/p1234567/")),
