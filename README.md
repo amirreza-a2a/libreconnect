@@ -5,7 +5,7 @@
 <h1 align="center">LibreConnect</h1>
 
 <p align="center">
-<strong>Cross-platform native desktop client, instant offline ZIP recording player, AI noise-cancelling studio exporter, live session recorder, and batch downloader for Adobe Connect.</strong>
+<strong>Cross-platform native desktop client, instant offline ZIP player, offline Persian/English AI transcriber &amp; study-pack builder, automatic screenshare-to-PDF slide extractor, studio noise-cancelling exporter, live recorder, and batch downloader for Adobe Connect.</strong>
 </p>
 
 <p align="center">
@@ -26,27 +26,29 @@
 
 ## Key Features
 
-* **Instant Offline `.zip` Player (< 2s load):** Plays downloaded Adobe Connect recordings natively with **libmpv** — zero pre-conversion, supporting both Screenshare + Multi-Track Audio and Audio + Vector Whiteboard + PDF Slides, with bundled `FFmpeg`/`ffprobe` and pure-C++ FLV fallback.
+* **Instant Offline `.zip` Player (< 2s load) & Instructor Webcam:** Plays downloaded Adobe Connect recordings natively with **libmpv** — zero pre-conversion, supporting Screenshare + Multi-Track Audio, Audio + Vector Whiteboard + PDF/PowerPoint Slides, synchronized offline instructor webcam (PiP or main-stage), and **Smart Silence Skipping** (`2.0x`–`4.0x` speed-up or Soft Jump over long silences).
 
-* **AI Studio Audio & Real-Time Noise Cancellation:** Built-in **Studio** (**DeepFilterNet3** LADSPA + EQ + `-16 LUFS` loudness leveling) and **Clear** (**RNNoise** + dynamic normalization) modes for crystal-clear voice playback in real time and in exported videos.
+* **Offline Persian & English AI Transcription (TinyASR):** Built-in local speech-to-text with Silero VAD, punctuation, live player subtitles, click-to-seek **Transcript** sidebar, **cross-session transcript search** across your entire library, and a background **batch transcription queue**.
 
-* **Course Library & Filesystem Manager:** Organize recordings by course folders with instant search, sorting (`Newest`, `Name`, `Unwatched`), Jalali/Gregorian dates, watched badges, rename/move/trash actions, bookmarks, auto-resume, playback speed (`0.5x`–`3x`), and clickable Persian RTL chat (`ftchat*.xml`).
+* **AI Study Pack & Custom Prompt Templates:** Turn any lecture into slide-aligned Markdown Study Packs, companion PDFs, or ready-to-paste AI prompts with **7 editable built-in presets** (Lecture Notes, Summary, Exam Bank, Formulas, Anki Flashcards, **Quarto / XeLaTeX `.qmd`**, and **Bilingual Study**), custom template CRUD, smart `{{...}}` placeholders, JSON import/export, and automatic file fallback for long lectures.
 
-* **Synchronized Whiteboard, Native PDFium & Auto-PDF Recovery:** Renders vector strokes, shapes, laser pointer, and multi-PDF zoom/scroll sync via native **Qt PDFium** (with async `pdftoppm` fallback). Missing instructor PDFs are automatically fetched from your university's Adobe Connect server using your persistent session.
+* **Automatic Screenshare-to-PDF Slide Extraction & Native PowerPoint:** Detects unique lecture slides directly from screenshare video with an interactive ROI crop picker, scroll-stitching, non-content filtering, **CrispDocument / PrintBw** ink-safe enhancement, and whitespace-aware PDF re-pagination — alongside native Adobe Presenter PowerPoint rendering and automatic missing-PDF recovery via **Qt PDFium**.
 
-* **Live Classes, Zero-Reencode Live Recording & Batch Downloader:** Join live sessions via built-in **QtWebEngine** or **Native Live Mode (Beta)** over WebSocket/FLV, sign in once via university SSO, open `connectpro://` deep-links directly from your browser, **record live classes losslessly** straight into offline-ready `.zip` archives (with auto-record & automatic course folder routing), and archive full courses with the **Smart Single & Batch Downloader**.
+* **AI Studio Audio & Real-Time Noise Cancellation:** Built-in **Studio** (**DeepFilterNet3** LADSPA + EQ + `-16 LUFS` loudness leveling) and **Clear** (**RNNoise** + dynamic normalization) modes for crystal-clear voice playback in real time and in exported files.
 
-* **Shareable Video & Audio Exporter:** Export any recording to **Telegram-ready MP4 (720p)**, **Full HD MP4 (1080p)**, or **Audio-only M4A**, with optional **DeepFilterNet3 Studio** audio processing and toggleable UTF-8 Persian chat subtitles (`mov_text`).
+* **Flexible Video, Podcast & Slide Exporter:** Export full lectures or custom start/end ranges to **Telegram-ready MP4 (720p)**, **Full HD MP4 (1080p)**, **Audio-only M4A**, compact **Pre-Exam Audio Review (`48k` mono M4A with silence removal)**, or **Slides & Whiteboard PDF**, with dual-track Chat + Speech subtitles, organized `Exports/{Media,Slides,Study}` folders, and one-click **Reveal in File Manager**.
 
-* **Bilingual Interface (English & Persian):** First-run language picker and instant live switching between **English (LTR)** and **Persian (RTL)** with automatic layout mirroring and Jalali/Gregorian library dates.
+* **Course Library, Live Classes & Smart Batch Downloader:** Organize courses with Jalali/Gregorian dates, bookmarks, auto-resume, and clickable Persian RTL chat; join live sessions via **QtWebEngine** or **Native Live Mode (Beta)**, **record live classes losslessly** into offline `.zip` archives, and batch-download full university courses (Shiraz SESS, SBU Moodle, and generic Adobe Connect portals).
 
-* **Screen-Reader & Keyboard Accessibility:** Designed for blind and keyboard-only users with **NVDA / JAWS** (Windows) and **Orca** (Linux) support, spoken live status announcements (`Alt+S`), landmark cycling (`F6` / `Shift+F6`), direct tab switching (`Alt+1` / `Alt+2`), high-visibility focus rings, and full keyboard control across sliders, toggles, lists, and dialogs.
+* **Bilingual UI & Full Accessibility:** Instant live switching between **English (LTR)** and **Persian (RTL)**, plus full **NVDA / JAWS / Orca** screen-reader support, spoken live status (`Alt+S`), landmark cycling (`F6` / `Shift+F6`), tab shortcuts (`Alt+1` / `Alt+2`), focus rings, and complete keyboard navigation.
 
 ## Screenshots
 
-| Shareable Export & DeepFilterNet3 Studio Audio | University Portal & Batch Downloader | 
-| ----- | ----- | 
-| <img src="docs/screenshots/export-studio.png" alt="Export Dialog with DeepFilterNet3 Studio Audio" /> | <img src="docs/screenshots/batch-downloader.png" alt="Batch Recording Downloader" /> |
+| AI Study Prompt Manager & Templates | Export Dialog (MP4, Audio Review, PDF & Dual Subtitles) |
+| ----- | ----- |
+| <img src="docs/screenshots/ai-prompts.png" alt="AI Study Prompt Manager with 7 Editable Presets, Smart Placeholders, and Auto-File Threshold" /> | <img src="docs/screenshots/export-studio.png" alt="Export Dialog with MP4, Audio Review, PDF Slides, DeepFilterNet3 Studio, and Chat + Speech Subtitles" /> |
+| **Screenshare Playback, Smart Silence Skip & Studio Audio** | **University Portal & Batch Downloader** |
+| <img src="docs/screenshots/player-screenshare.png" alt="Offline Screenshare Playback with Smart Silence Skip and Studio Audio" /> | <img src="docs/screenshots/batch-downloader.png" alt="Batch Recording Downloader" /> |
 
 ## Download & Install
 
