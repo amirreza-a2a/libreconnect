@@ -21,6 +21,11 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.10.1" date="2026-12-30">
+      <description>
+        <p>Hotfix release fixing missing pre-pause slides and duplicate chat history replays in Adobe Connect recordings where the instructor paused and resumed recording mid-class, plus CI timeout and apt retry hardening.</p>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-12-30">
       <description>
         <p>Major feature release: full screen-reader and keyboard accessibility (NVDA/JAWS/Orca, F6 landmark cycling), automatic screenshare slide detection with interactive ROI crop and slide post-processing, slide-aligned Study Pack and companion PDF export, offline instructor webcam playback (PiP and main-stage), cross-session transcript search and background batch transcription queue, opt-in smart silence skipping, export range trimming and compact audio_review podcast preset, customizable AI study prompt templates (7 editable built-in presets including Quarto/XeLaTeX and Bilingual, user CRUD, smart placeholders, auto-file fallback for long lectures), organized Exports subfolders with cross-platform file manager reveal, plus fixes for FLV speech subtitle drift and all-letter Adobe Connect recording slugs.</p>

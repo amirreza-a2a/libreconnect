@@ -1,6 +1,6 @@
 ; LibreConnect Windows Installer Script (Inno Setup 6)
 #ifndef AppVersion
-  #define AppVersion "0.10.0"
+  #define AppVersion "0.10.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\win64"
