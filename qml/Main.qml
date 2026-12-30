@@ -326,6 +326,10 @@ ApplicationWindow {
         selectedModel: settingsStore.tinyAsrModel
     }
 
+    SilenceSkipper {
+        id: silenceSkipper
+    }
+
     TranscriptEngine {
         id: transcriptStore
         property bool _wasTranscribing: false
@@ -333,10 +337,16 @@ ApplicationWindow {
             if (transcribing && !_wasTranscribing) {
                 a11y.announcePolite(qsTr("Speech transcription started"))
             }
+            if (hasTranscript && !transcribing && engine.loaded) {
+                silenceSkipper.syncFromTranscript(transcriptStore, engine.totalDuration)
+            }
             _wasTranscribing = transcribing
         }
         onTranscriptionCompleted: {
             transcriptSearchStore.invalidateCache()
+            if (engine.loaded) {
+                silenceSkipper.syncFromTranscript(transcriptStore, engine.totalDuration)
+            }
             a11y.announcePolite(qsTr("Speech transcription completed"))
         }
         onTranscriptionFailed: (message) => {
@@ -358,6 +368,10 @@ ApplicationWindow {
             root.pendingSeekSec = -1.0
             playerView.loadTimeline(seekTarget >= 0.0 ? seekTarget : undefined)
             transcriptStore.loadSession(engine, settingsStore.tinyAsrModel)
+            silenceSkipper.loadSession(engine, transcriptStore)
+            if (settingsStore.smartSilenceSkip && !silenceSkipper.ready) {
+                silenceSkipper.analyzeAudioIfNeeded(engine)
+            }
             a11y.announcePolite(qsTr("Class loaded: %1").arg(engine.archiveName))
         }
         onErrorMessageChanged: {
@@ -515,6 +529,8 @@ ApplicationWindow {
         onToggleFullscreenRequested: root.toggleFullscreen()
         onToggleMuteRequested: playerView.toggleMute()
         onToggleVoiceBoostRequested: playerView.toggleVoiceBoost()
+        onToggleSilenceSkipRequested: playerView.toggleSmartSilenceSkip()
+        onCycleSilenceSkipSpeedRequested: playerView.cycleSilenceSkipSpeed()
         onAddQuickBookmarkRequested: playerView.addQuickBookmark()
         onStepSpeedRequested: (delta) => playerView.stepSpeed(delta)
         onToggleChatRequested: root.toggleChatPanel()
@@ -599,6 +615,7 @@ ApplicationWindow {
                     appSettings: settingsStore
                     deepFilterManager: deepFilterStore
                     transcriptModel: transcriptStore.model
+                    silenceSkipper: silenceSkipper
                     libraryModel: libraryStore
                     announcer: a11y
                     fullscreenMode: root.fullscreenMode
@@ -802,6 +819,7 @@ ApplicationWindow {
                     transcriptEngine: transcriptStore
                     webSession: sessionManager
                     announcer: a11y
+                    currentPlaybackSec: playerView.currentPosition
                     onClosed: root.showExportDialog = false
                 }
             }

@@ -55,6 +55,7 @@ private slots:
     void testAppSettingsVoiceEnhanceMigration();
     void testDeepFilterManagerDownloadVerifyUninstall();
     void testAppSettingsAutoRecordLiveSessions();
+    void testAppSettingsSmartSilenceSkip();
     void testTranslationManagerAndLanguageSettings();
     void testLibraryCourseManagementAndRouting();
     void testDeepLinkParserEdgeCases();
@@ -1516,6 +1517,52 @@ void CoreTests::testAccessibilityAnnouncer()
     QVERIFY(announcer.itemConsumesTextInput(&textObj));
     QVERIFY(announcer.itemConsumesSpaceKey(&textObj));
     QVERIFY(announcer.itemConsumesArrowKeys(&textObj));
+}
+
+void CoreTests::testAppSettingsSmartSilenceSkip()
+{
+    AppSettings settings;
+    settings.resetToDefaults();
+
+    // Strictly opt-in by default
+    QCOMPARE(settings.smartSilenceSkip(), false);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.5) < 0.001);
+    QCOMPARE(settings.silenceSoftJump(), false);
+
+    QSignalSpy skipSpy(&settings, &AppSettings::smartSilenceSkipChanged);
+    QSignalSpy speedSpy(&settings, &AppSettings::silenceSkipSpeedChanged);
+    QSignalSpy jumpSpy(&settings, &AppSettings::silenceSoftJumpChanged);
+
+    settings.setSmartSilenceSkip(true);
+    QCOMPARE(settings.smartSilenceSkip(), true);
+    QCOMPARE(skipSpy.count(), 1);
+
+    settings.setSilenceSkipSpeed(2.0);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.0) < 0.001);
+    QCOMPARE(speedSpy.count(), 1);
+
+    settings.setSilenceSoftJump(true);
+    QCOMPARE(settings.silenceSoftJump(), true);
+    QCOMPARE(jumpSpy.count(), 1);
+
+    // Clamping bounds [1.5, 4.0]
+    settings.setSilenceSkipSpeed(0.5);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 1.5) < 0.001);
+    settings.setSilenceSkipSpeed(6.0);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 4.0) < 0.001);
+
+    // Persistence across instances
+    {
+        AppSettings reloaded;
+        QCOMPARE(reloaded.smartSilenceSkip(), true);
+        QVERIFY(qAbs(reloaded.silenceSkipSpeed() - 4.0) < 0.001);
+        QCOMPARE(reloaded.silenceSoftJump(), true);
+    }
+
+    settings.resetToDefaults();
+    QCOMPARE(settings.smartSilenceSkip(), false);
+    QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.5) < 0.001);
+    QCOMPARE(settings.silenceSoftJump(), false);
 }
 
 QTEST_MAIN(CoreTests)

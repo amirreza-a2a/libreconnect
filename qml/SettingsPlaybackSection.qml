@@ -47,6 +47,50 @@ ColumnLayout {
             }
         }
 
+        SettingsToggleRow {
+            title: qsTr("Smart silence skipping (opt-in)")
+            subtitle: qsTr("Automatically speeds up long pauses during playback using speech detection (Shortcut S)")
+            checked: root.appSettings.smartSilenceSkip
+            onToggled: (v) => root.appSettings.smartSilenceSkip = v
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.appSettings.smartSilenceSkip
+            spacing: 10
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Silence skip speed")
+                color: "#cbd5e1"
+                font.pixelSize: 12
+            }
+
+            Repeater {
+                model: [2.0, 2.5, 3.0, 4.0]
+
+                delegate: AppButton {
+                    id: silenceSpeedBtn
+                    required property double modelData
+                    compact: true
+                    active: Math.abs(root.appSettings.silenceSkipSpeed - silenceSpeedBtn.modelData) < 0.05
+                    text: "\u2066" + silenceSpeedBtn.modelData.toFixed(1) + "x\u2069"
+                    onClicked: {
+                        root.appSettings.silenceSkipSpeed = silenceSpeedBtn.modelData
+                        root.feedbackRequested(qsTr("Silence skip speed set to %1x.").arg(silenceSpeedBtn.modelData.toFixed(1)), false)
+                    }
+                }
+            }
+        }
+
+        SettingsToggleRow {
+            visible: root.appSettings.smartSilenceSkip
+            title: qsTr("Soft jump over long silences (> 5 s)")
+            subtitle: qsTr("Jumps smoothly to just before the next spoken word when a pause exceeds 5 seconds")
+            checked: root.appSettings.silenceSoftJump
+            onToggled: (v) => root.appSettings.silenceSoftJump = v
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 10

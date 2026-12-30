@@ -11,6 +11,7 @@ Item {
     required property AppSettings appSettings
     property var deepFilterManager: null
     property var transcriptModel: null
+    property var silenceSkipper: null
     required property LibraryModel libraryModel
     property var announcer: null
     property bool fullscreenMode: false
@@ -67,7 +68,12 @@ Item {
     property bool darkBoard: root.appSettings.defaultDarkBoard
     property bool webcamVisible: true
     property bool webcamExpanded: false
+    property double basePlaybackSpeed: root.appSettings.defaultPlaybackSpeed
+    property bool silenceSkippingActive: false
+    property double lastSoftJumpWallMs: 0
+    property double manualSeekHoldUntilMs: 0
 
+    readonly property double currentPosition: mpv.position
     readonly property bool mediaReady: root.timelineEngine.loaded && !root.timelineEngine.loading
     readonly property bool hasPrimaryStageContent: mpv.videoActive || root.timelineEngine.whiteboardEngine.hasContent
     readonly property bool webcamAvailable: root.mediaReady && root.timelineEngine.hasWebcam
@@ -76,6 +82,32 @@ Item {
     readonly property bool ultraCompactControls: root.width < 640
     readonly property double effectiveDuration: Math.max(1.0, mpv.duration > 0 ? mpv.duration : root.timelineEngine.totalDuration)
     readonly property int positionSec: Math.floor(mpv.position)
+
+    component DarkMenuItem: MenuItem {
+        id: menuItemControl
+        width: parent ? parent.width : 220
+        implicitWidth: Math.max(160, itemLabel.implicitWidth + leftPadding + rightPadding)
+        implicitHeight: 34
+        leftPadding: 12
+        rightPadding: 12
+        hoverEnabled: true
+
+        contentItem: Text {
+            id: itemLabel
+            width: Math.max(0, menuItemControl.availableWidth)
+            text: menuItemControl.text
+            font.pixelSize: 12
+            color: menuItemControl.highlighted ? "#ffffff" : "#e2e8f0"
+            horizontalAlignment: menuItemControl.LayoutMirroring.enabled ? Text.AlignRight : Text.AlignLeft
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        background: Rectangle {
+            radius: 6
+            color: menuItemControl.highlighted ? "#1e293b" : "transparent"
+        }
+    }
 
     signal openZipRequested()
     signal openPdfRequested()
@@ -118,7 +150,9 @@ Item {
 
     function loadTimeline(initialSeekSec) {
         mpv.loadFromTimeline(root.timelineEngine)
-        mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
+        root.basePlaybackSpeed = root.appSettings.defaultPlaybackSpeed
+        root.silenceSkippingActive = false
+        mpv.setSpeed(root.basePlaybackSpeed)
         mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
         root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
         root.darkBoard = root.appSettings.defaultDarkBoard
@@ -184,6 +218,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const clamped = Math.max(0.0, Math.min(root.effectiveDuration, sec))
         mpv.seek(clamped)
         root.showOsd("⏱", root.formatTime(clamped))
@@ -194,6 +229,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const target = Math.max(0.0, Math.min(root.effectiveDuration, mpv.position + deltaSec))
         mpv.seek(target)
         const sign = deltaSec >= 0 ? "+" : ""
@@ -206,6 +242,7 @@ Item {
         if (!root.mediaReady) {
             return
         }
+        root.manualSeekHoldUntilMs = Date.now() + 2500
         const target = Math.max(0.0, Math.min(root.effectiveDuration, root.effectiveDuration * percent))
         mpv.seek(target)
         root.showOsd("🎯", qsTr("%1%  (%2)").arg(Math.round(percent * 100)).arg(root.formatTime(target)))
@@ -231,12 +268,103 @@ Item {
         root.wakeHud()
     }
 
+    function applyEffectivePlaybackSpeed() {
+        if (!root.mediaReady) {
+            root.silenceSkippingActive = false
+            return
+        }
+        const silEnd = (root.appSettings.smartSilenceSkip
+                        && mpv.playing
+                        && !seekSlider.pressed
+                        && root.silenceSkipper
+                        && root.silenceSkipper.ready)
+                       ? root.silenceSkipper.silenceEndAt(mpv.position)
+                       : -1.0
+        const canSkip = silEnd > mpv.position
+
+        // Hybrid soft jump: for long uninterrupted silences (> 5 s remaining), jump smoothly
+        // to just before the next spoken word while respecting a cooldown and manual-seek hold.
+        if (canSkip && root.appSettings.silenceSoftJump) {
+            const remainingSil = silEnd - mpv.position
+            const nowMs = Date.now()
+            if (remainingSil >= 5.0
+                && (nowMs - root.lastSoftJumpWallMs) >= 1200
+                && nowMs >= root.manualSeekHoldUntilMs) {
+                const jumpTarget = Math.min(root.effectiveDuration - 0.2,
+                                            Math.max(mpv.position + 0.5, silEnd - 0.15))
+                if (jumpTarget > mpv.position + 0.5) {
+                    const jumpedSec = Math.round(jumpTarget - mpv.position)
+                    root.lastSoftJumpWallMs = nowMs
+                    root.silenceSkippingActive = false
+                    if (Math.abs(mpv.speed - root.basePlaybackSpeed) > 0.02) {
+                        mpv.setSpeed(root.basePlaybackSpeed)
+                    }
+                    mpv.seek(jumpTarget)
+                    root.showOsd("⏩", qsTr("Skipped %1s of silence").arg(jumpedSec))
+                    return
+                }
+            }
+        }
+
+        const boostSpeed = Math.max(root.basePlaybackSpeed, root.appSettings.silenceSkipSpeed)
+        const targetSpeed = canSkip ? boostSpeed : root.basePlaybackSpeed
+        root.silenceSkippingActive = canSkip && (boostSpeed > root.basePlaybackSpeed + 0.05)
+        if (Math.abs(mpv.speed - targetSpeed) > 0.02) {
+            mpv.setSpeed(targetSpeed)
+        }
+    }
+
+    function setSilenceSkipSpeedPreset(val) {
+        root.appSettings.silenceSkipSpeed = val
+        if (!root.appSettings.smartSilenceSkip) {
+            root.appSettings.smartSilenceSkip = true
+        }
+        root.applyEffectivePlaybackSpeed()
+        root.showOsd("⏩", qsTr("Silence skip speed: %1x").arg(root.appSettings.silenceSkipSpeed.toFixed(1)))
+        root.wakeHud()
+    }
+
+    function cycleSilenceSkipSpeed() {
+        const presets = [2.0, 2.5, 3.0, 4.0]
+        let next = presets[0]
+        for (let i = 0; i < presets.length; i++) {
+            if (root.appSettings.silenceSkipSpeed < presets[i] - 0.05) {
+                next = presets[i]
+                break
+            }
+        }
+        root.setSilenceSkipSpeedPreset(next)
+    }
+
+    function toggleSmartSilenceSkip() {
+        const next = !root.appSettings.smartSilenceSkip
+        root.appSettings.smartSilenceSkip = next
+        if (next && root.mediaReady && root.silenceSkipper
+            && !root.silenceSkipper.ready && !root.silenceSkipper.analyzing) {
+            root.silenceSkipper.analyzeAudioIfNeeded(root.timelineEngine)
+        }
+        root.applyEffectivePlaybackSpeed()
+        if (next) {
+            if (root.silenceSkipper && root.silenceSkipper.analyzing) {
+                root.showOsd("⏩", qsTr("Smart silence skip: Analyzing audio..."))
+            } else {
+                root.showOsd("⏩", qsTr("Smart silence skip: On (%1x)")
+                                     .arg(root.appSettings.silenceSkipSpeed.toFixed(1)))
+            }
+        } else {
+            root.showOsd("⏩", qsTr("Smart silence skip: Off"))
+        }
+        root.wakeHud()
+    }
+
     function setSpeed(val) {
         if (!root.mediaReady) {
             return
         }
-        mpv.setSpeed(val)
-        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
+        const clamped = Math.max(0.5, Math.min(3.0, Math.round(Number(val) * 20) / 20))
+        root.basePlaybackSpeed = clamped
+        root.applyEffectivePlaybackSpeed()
+        root.showOsd("⚡", qsTr("Speed: %1x").arg(root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0")))
         root.wakeHud()
     }
 
@@ -244,15 +372,14 @@ Item {
         if (!root.mediaReady) {
             return
         }
-        mpv.stepSpeed(delta)
-        root.showOsd("⚡", qsTr("Speed: %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0")))
-        root.wakeHud()
+        const next = Math.max(0.5, Math.min(3.0, Math.round((root.basePlaybackSpeed + delta) * 20) / 20))
+        root.setSpeed(next)
     }
 
     function cycleSpeed() {
         const presets = [1.0, 1.25, 1.5, 1.75, 2.0]
         for (let i = 0; i < presets.length; i++) {
-            if (mpv.speed < presets[i] - 0.05) {
+            if (root.basePlaybackSpeed < presets[i] - 0.05) {
                 root.setSpeed(presets[i])
                 return
             }
@@ -374,9 +501,23 @@ Item {
     Connections {
         target: root.appSettings
         function onDefaultPlaybackSpeedChanged() {
+            root.basePlaybackSpeed = root.appSettings.defaultPlaybackSpeed
             if (root.timelineEngine.loaded) {
-                mpv.setSpeed(root.appSettings.defaultPlaybackSpeed)
+                root.applyEffectivePlaybackSpeed()
             }
+        }
+        function onSmartSilenceSkipChanged() {
+            if (root.appSettings.smartSilenceSkip && root.mediaReady && root.silenceSkipper
+                && !root.silenceSkipper.ready && !root.silenceSkipper.analyzing) {
+                root.silenceSkipper.analyzeAudioIfNeeded(root.timelineEngine)
+            }
+            root.applyEffectivePlaybackSpeed()
+        }
+        function onSilenceSkipSpeedChanged() {
+            root.applyEffectivePlaybackSpeed()
+        }
+        function onSilenceSoftJumpChanged() {
+            root.applyEffectivePlaybackSpeed()
         }
         function onDefaultFollowPdfZoomChanged() {
             root.followPdfZoom = root.appSettings.defaultFollowPdfZoom
@@ -386,6 +527,14 @@ Item {
         }
         function onDefaultVoiceEnhanceModeChanged() {
             mpv.voiceEnhanceMode = root.appSettings.defaultVoiceEnhanceMode
+        }
+    }
+
+    Connections {
+        target: root.silenceSkipper
+        enabled: root.silenceSkipper !== null
+        function onStateChanged() {
+            root.applyEffectivePlaybackSpeed()
         }
     }
 
@@ -418,9 +567,11 @@ Item {
                     if (webcamLoader.item) {
                         webcamLoader.item.syncClock(position, mpv.playing, mpv.speed, false)
                     }
+                    root.applyEffectivePlaybackSpeed()
                 }
 
                 onPlayingChanged: {
+                    root.applyEffectivePlaybackSpeed()
                     if (webcamLoader.item) {
                         webcamLoader.item.syncClock(mpv.position, playing, mpv.speed, false)
                     }
@@ -1034,6 +1185,7 @@ Item {
                         }
                         onMoved: mpv.seek(value)
                         onScrubFinished: (targetValue) => {
+                            root.manualSeekHoldUntilMs = Date.now() + 2500
                             mpv.seek(targetValue)
                             if (root.preScrubPlaying) {
                                 mpv.play()
@@ -1275,11 +1427,106 @@ Item {
 
                     Item { Layout.fillWidth: true }
 
+                    // Smart Silence Skipper opt-in toggle (S) + right-click speed/soft-jump menu (Shift+S)
+                    AppButton {
+                        id: silenceSkipBtn
+                        compact: true
+                        visible: root.width >= 480 && root.silenceSkipper !== null
+                        enabled: root.mediaReady
+                        active: root.appSettings.smartSilenceSkip
+                        text: root.silenceSkippingActive
+                              ? ("\u2066⏩ " + mpv.speed.toFixed(1) + "x\u2069")
+                              : ((root.appSettings.smartSilenceSkip && root.silenceSkipper && root.silenceSkipper.analyzing)
+                                 ? "⏩ …"
+                                 : (root.compactControls ? "⏩" : qsTr("⏩ Skip Silence")))
+                        Accessible.name: root.appSettings.smartSilenceSkip
+                                         ? qsTr("Disable smart silence skipping")
+                                         : qsTr("Enable smart silence skipping")
+                        Accessible.checkable: true
+                        Accessible.checked: root.appSettings.smartSilenceSkip
+                        ToolTip.visible: hovered && !silenceSkipMenu.visible
+                        ToolTip.text: {
+                            const hint = qsTr("Right-click or Shift+S for speed & soft jump")
+                            if (!root.appSettings.smartSilenceSkip) {
+                                return qsTr("Smart silence skip (S): Off — speed up long pauses to %1x (%2)")
+                                       .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                       .arg(hint)
+                            }
+                            if (root.silenceSkipper && root.silenceSkipper.analyzing) {
+                                return qsTr("Smart silence skip (S): Analyzing audio pauses...")
+                            }
+                            if (root.silenceSkipper && root.silenceSkipper.ready && root.silenceSkipper.silenceCount > 0) {
+                                return qsTr("Smart silence skip (S): On (%1x) — %2 of silence detected (%3)")
+                                       .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                       .arg(root.formatTime(root.silenceSkipper.totalSilenceSec))
+                                       .arg(hint)
+                            }
+                            return qsTr("Smart silence skip (S): On (%1x) (%2)")
+                                   .arg(root.appSettings.silenceSkipSpeed.toFixed(1))
+                                   .arg(hint)
+                        }
+                        onClicked: root.toggleSmartSilenceSkip()
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: silenceSkipMenu.open()
+                        }
+
+                        Menu {
+                            id: silenceSkipMenu
+                            y: -implicitHeight - 6
+                            width: 240
+                            padding: 6
+                            background: Rectangle {
+                                radius: 10
+                                color: "#111622"
+                                border.width: 1
+                                border.color: "#283244"
+                            }
+
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 2.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 2.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(2.0)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 2.5) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 2.5x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(2.5)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 3.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 3.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(3.0)
+                            }
+                            DarkMenuItem {
+                                text: (Math.abs(root.appSettings.silenceSkipSpeed - 4.0) < 0.05 ? "✓  " : "    ") + qsTr("Silence speed: 4.0x")
+                                onTriggered: root.setSilenceSkipSpeedPreset(4.0)
+                            }
+                            MenuSeparator {
+                                contentItem: Rectangle {
+                                    implicitHeight: 1
+                                    color: "#1e2636"
+                                }
+                            }
+                            DarkMenuItem {
+                                text: (root.appSettings.silenceSoftJump ? "✓  " : "    ") + qsTr("Soft jump (> 5 s)")
+                                onTriggered: {
+                                    root.appSettings.silenceSoftJump = !root.appSettings.silenceSoftJump
+                                    if (root.appSettings.silenceSoftJump && !root.appSettings.smartSilenceSkip) {
+                                        root.appSettings.smartSilenceSkip = true
+                                    }
+                                    root.showOsd("⏩", root.appSettings.silenceSoftJump
+                                                      ? qsTr("Soft jump over long silences: On")
+                                                      : qsTr("Soft jump over long silences: Off"))
+                                }
+                            }
+                        }
+                    }
+
                     // Speed step & presets
                     AppButton {
                         compact: true
                         visible: !root.ultraCompactControls
-                        enabled: root.mediaReady && mpv.speed > 0.51
+                        enabled: root.mediaReady && root.basePlaybackSpeed > 0.51
                         text: "−"
                         Accessible.name: qsTr("Decrease playback speed")
                         ToolTip.visible: hovered
@@ -1290,10 +1537,10 @@ Item {
                     AppButton {
                         visible: root.compactControls
                         compact: true
-                        active: Math.abs(mpv.speed - 1.0) > 0.05
+                        active: Math.abs(root.basePlaybackSpeed - 1.0) > 0.05
                         enabled: root.mediaReady
-                        text: "\u2066" + mpv.speed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
-                        Accessible.name: qsTr("Playback speed %1x").arg(mpv.speed.toFixed(2).replace(/\.00$/, ".0"))
+                        text: "\u2066" + root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0") + "x\u2069"
+                        Accessible.name: qsTr("Playback speed %1x").arg(root.basePlaybackSpeed.toFixed(2).replace(/\.00$/, ".0"))
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Change playback speed")
                         onClicked: root.cycleSpeed()
@@ -1308,8 +1555,8 @@ Item {
                             text: modelData + "x"
                             Accessible.name: qsTr("Playback speed %1x").arg(modelData)
                             Accessible.checkable: true
-                            Accessible.checked: Math.abs(mpv.speed - modelData) < 0.05
-                            active: Math.abs(mpv.speed - modelData) < 0.05
+                            Accessible.checked: Math.abs(root.basePlaybackSpeed - modelData) < 0.05
+                            active: Math.abs(root.basePlaybackSpeed - modelData) < 0.05
                             enabled: root.mediaReady
                             onClicked: root.setSpeed(modelData)
                         }
@@ -1318,7 +1565,7 @@ Item {
                     AppButton {
                         compact: true
                         visible: !root.ultraCompactControls
-                        enabled: root.mediaReady && mpv.speed < 2.99
+                        enabled: root.mediaReady && root.basePlaybackSpeed < 2.99
                         text: "+"
                         Accessible.name: qsTr("Increase playback speed")
                         ToolTip.visible: hovered

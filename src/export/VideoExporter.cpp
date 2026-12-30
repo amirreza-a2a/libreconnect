@@ -55,6 +55,9 @@ struct ExportJob {
     bool followPdfZoom = true;
 
     double totalDuration = 1.0;
+    double trimStartSec = 0.0;
+    double trimEndSec = 0.0;
+    bool trimSilence = false;
     bool hasScreenshare = false;
     bool hasWhiteboard = false;
 
@@ -326,8 +329,12 @@ QString VideoExporter::suggestOutputPath(TimelineEngine *engine,
         }
     }
 
-    const LibreConnect::PresetSpec spec = LibreConnect::presetSpec(LibreConnect::parseExportPreset(presetId));
-    return QDir::cleanPath(QDir(dirPath).filePath(baseName + spec.extension));
+    const LibreConnect::ExportPreset preset = LibreConnect::parseExportPreset(presetId);
+    const LibreConnect::PresetSpec spec = LibreConnect::presetSpec(preset);
+    const QString suffix = (preset == LibreConnect::ExportPreset::AudioReview)
+        ? QStringLiteral("_review")
+        : QString();
+    return QDir::cleanPath(QDir(dirPath).filePath(baseName + suffix + spec.extension));
 }
 
 QString VideoExporter::urlToLocalPath(const QString &pathOrUrl) const
@@ -337,6 +344,17 @@ QString VideoExporter::urlToLocalPath(const QString &pathOrUrl) const
         return QDir::cleanPath(QUrl(trimmed).toLocalFile());
     }
     return trimmed.isEmpty() ? QString() : QDir::cleanPath(trimmed);
+}
+
+double VideoExporter::parseTimestampText(const QString &text) const
+{
+    double sec = -1.0;
+    return LibreConnect::parseTimestampSeconds(text, &sec) ? sec : -1.0;
+}
+
+QString VideoExporter::formatTimestampText(double seconds) const
+{
+    return LibreConnect::formatTimestampSeconds(seconds);
 }
 
 void VideoExporter::resetStatus()
@@ -419,7 +437,10 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                 bool darkBoard,
                                 bool followPdfZoom,
                                 bool includeSpeechSubtitles,
-                                TranscriptEngine *transcriptEngine)
+                                TranscriptEngine *transcriptEngine,
+                                double trimStartSec,
+                                double trimEndSec,
+                                bool trimSilence)
 {
     if (m_exporting) {
         return;
@@ -488,18 +509,22 @@ void VideoExporter::startExport(TimelineEngine *engine,
     job->voiceEnhanceMode = static_cast<int>(LibreConnect::clampVoiceEnhanceMode(voiceEnhanceMode));
     job->deepFilterCliPath = m_deepFilterCliPath;
     job->deepFilterEnabled = m_deepFilterEnabled;
-    job->includeChatSubtitles = includeChatSubtitles && (preset != LibreConnect::ExportPreset::Audio);
-    job->includeSpeechSubtitles = includeSpeechSubtitles && (preset != LibreConnect::ExportPreset::Audio);
+    const bool audioOnly = LibreConnect::isAudioOnlyPreset(preset);
+    job->includeChatSubtitles = includeChatSubtitles && !audioOnly;
+    job->includeSpeechSubtitles = includeSpeechSubtitles && !audioOnly;
     job->speechWords = (transcriptEngine && transcriptEngine->model()) ? transcriptEngine->model()->words() : QVector<LibreConnect::TranscriptWord>{};
     job->darkBoard = darkBoard;
     job->followPdfZoom = followPdfZoom;
     job->totalDuration = std::max(1.0, engine->totalDuration());
+    job->trimStartSec = trimStartSec;
+    job->trimEndSec = trimEndSec;
+    job->trimSilence = trimSilence || (preset == LibreConnect::ExportPreset::AudioReview);
     job->hasScreenshare = engine->hasScreenshare();
     job->hasWhiteboard = wbEngine && wbEngine->hasContent();
     job->audioSegments = engine->audioSegments();
     job->videoSegments = engine->videoSegments();
     job->chatMessages = chatModel ? chatModel->messages() : QVector<LibreConnect::ChatEntry>{};
-    if (!job->hasScreenshare && job->hasWhiteboard && preset != LibreConnect::ExportPreset::Audio && wbEngine) {
+    if (!job->hasScreenshare && job->hasWhiteboard && !audioOnly && wbEngine) {
         job->wbSnapshot = wbEngine->createExportSnapshot();
     }
     job->sourceTempDir = engine->tempDirHandle();
@@ -554,18 +579,48 @@ void VideoExporter::startExport(TimelineEngine *engine,
             return job->cancelToken && job->cancelToken->load(std::memory_order_relaxed);
         };
 
+        const LibreConnect::ExportTrimRange trimRange =
+            LibreConnect::normalizeTrimRange(job->trimStartSec, job->trimEndSec, job->totalDuration);
+
         QTemporaryDir workTemp;
         QString srtPath;
         if (job->includeChatSubtitles && !job->chatMessages.isEmpty() && workTemp.isValid()) {
+            QVector<LibreConnect::ChatEntry> trimmedChat;
+            if (trimRange.isTrimmed) {
+                trimmedChat.reserve(job->chatMessages.size());
+                for (LibreConnect::ChatEntry msg : job->chatMessages) {
+                    if (msg.recordingTimeSec < trimRange.startSec || msg.recordingTimeSec > trimRange.endSec) {
+                        continue;
+                    }
+                    msg.recordingTimeSec = std::max(0.0, msg.recordingTimeSec - trimRange.startSec);
+                    trimmedChat.append(std::move(msg));
+                }
+            }
+            const auto &chatSrc = trimRange.isTrimmed ? trimmedChat : job->chatMessages;
             const QString candidateSrt = QDir(workTemp.path()).filePath(QStringLiteral("chat.srt"));
-            if (LibreConnect::writeChatSrtFile(job->chatMessages, job->totalDuration, candidateSrt)) {
+            if (!chatSrc.isEmpty()
+                && LibreConnect::writeChatSrtFile(chatSrc, trimRange.durationSec, candidateSrt)) {
                 srtPath = candidateSrt;
             }
         }
         QString speechSrtPath;
         if (job->includeSpeechSubtitles && !job->speechWords.isEmpty() && workTemp.isValid()) {
+            QVector<LibreConnect::TranscriptWord> trimmedWords;
+            if (trimRange.isTrimmed) {
+                trimmedWords.reserve(job->speechWords.size());
+                for (LibreConnect::TranscriptWord w : job->speechWords) {
+                    if (w.endSec < trimRange.startSec || w.startSec > trimRange.endSec) {
+                        continue;
+                    }
+                    w.startSec = std::max(0.0, w.startSec - trimRange.startSec);
+                    w.endSec = std::min(trimRange.durationSec, std::max(w.startSec, w.endSec - trimRange.startSec));
+                    trimmedWords.append(std::move(w));
+                }
+            }
+            const auto &wordsSrc = trimRange.isTrimmed ? trimmedWords : job->speechWords;
             const QString candidateSpeechSrt = QDir(workTemp.path()).filePath(QStringLiteral("speech.srt"));
-            if (LibreConnect::writeSpeechSrtFile(job->speechWords, job->totalDuration, candidateSpeechSrt)) {
+            if (!wordsSrc.isEmpty()
+                && LibreConnect::writeSpeechSrtFile(wordsSrc, trimRange.durationSec, candidateSpeechSrt)) {
                 speechSrtPath = candidateSpeechSrt;
             }
         }
@@ -604,7 +659,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                            && !rnnModelPath.isEmpty()
                            && LibreConnect::probeFfmpegFilter(job->ffmpegExe, QStringLiteral("arnndn"));
 
-        const bool isAudioPreset = (job->preset == LibreConnect::ExportPreset::Audio);
+        const bool isAudioPreset = LibreConnect::isAudioOnlyPreset(job->preset);
         const QString encodersOut = isAudioPreset
                                         ? QString()
                                         : LibreConnect::FfmpegLocator::queryEncodersOutput(job->ffmpegExe, true);
@@ -620,6 +675,9 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.allowArnndn = allowArnndn;
         planInput.skipDenoiserStage = skipDenoiserStage;
         planInput.totalDuration = job->totalDuration;
+        planInput.trimStartSec = trimRange.isTrimmed ? trimRange.startSec : 0.0;
+        planInput.trimEndSec = trimRange.isTrimmed ? trimRange.endSec : 0.0;
+        planInput.trimSilence = job->trimSilence;
         planInput.audioSegments = effectiveAudioSegments;
         planInput.videoSegments = job->videoSegments;
         planInput.srtPath = srtPath;
@@ -697,7 +755,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         const double elapsedSec = static_cast<double>(wallClock.elapsed()) / 1000.0;
                         const LibreConnect::ProgressEstimate est = LibreConnect::computeProgress(
                             progressParser.outTimeSec(),
-                            job->totalDuration,
+                            trimRange.durationSec,
                             elapsedSec,
                             0.02,
                             0.98);
@@ -739,7 +797,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
             const int outW = plan.spec.width;
             const int outH = plan.spec.height;
             const int fps = std::max(1, plan.fps);
-            const qint64 totalFrames = std::max<qint64>(1, static_cast<qint64>(std::ceil(job->totalDuration * fps)));
+            const qint64 totalFrames = std::max<qint64>(1, static_cast<qint64>(std::ceil(trimRange.durationSec * fps)));
 
             auto runWhiteboardPipePass = [&](const QStringList &ffmpegArgs) {
                 stderrTail.clear();
@@ -766,7 +824,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 int lastAppliedIdx = -999999;
 
                 if (!job->hasWhiteboard) {
-                    paintAudioOnlyTitleCard(frameImg, job->archiveName, job->totalDuration);
+                    paintAudioOnlyTitleCard(frameImg, job->archiveName, trimRange.durationSec);
                 }
 
                 QElapsedTimer uiThrottle;
@@ -785,7 +843,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         break;
                     }
 
-                    const double t = static_cast<double>(f) / static_cast<double>(fps);
+                    const double t = trimRange.startSec + static_cast<double>(f) / static_cast<double>(fps);
                     if (job->hasWhiteboard) {
                         localWb.updatePosition(t);
                         if (f == 0 || localWb.appliedIndex() != lastAppliedIdx) {
@@ -842,7 +900,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                         const double elapsedSec = static_cast<double>(wallClock.elapsed()) / 1000.0;
                         const LibreConnect::ProgressEstimate est = LibreConnect::computeProgress(
                             curSec,
-                            job->totalDuration,
+                            trimRange.durationSec,
                             elapsedSec,
                             0.01,
                             0.96);

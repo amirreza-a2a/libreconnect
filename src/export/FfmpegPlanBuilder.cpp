@@ -12,10 +12,20 @@ ExportPreset parseExportPreset(QStringView id)
     if (trimmed.compare(QLatin1String("hd"), Qt::CaseInsensitive) == 0) {
         return ExportPreset::Hd;
     }
+    if (trimmed.compare(QLatin1String("audio_review"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("podcast"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("review"), Qt::CaseInsensitive) == 0) {
+        return ExportPreset::AudioReview;
+    }
     if (trimmed.compare(QLatin1String("audio"), Qt::CaseInsensitive) == 0) {
         return ExportPreset::Audio;
     }
     return ExportPreset::Telegram;
+}
+
+bool isAudioOnlyPreset(ExportPreset preset)
+{
+    return preset == ExportPreset::Audio || preset == ExportPreset::AudioReview;
 }
 
 PresetSpec presetSpec(ExportPreset preset)
@@ -48,6 +58,20 @@ PresetSpec presetSpec(ExportPreset preset)
             1,
             QStringLiteral(".m4a"),
             QStringLiteral("Audio M4A")
+        };
+    case ExportPreset::AudioReview:
+        return PresetSpec{
+            1280,
+            720,
+            15,
+            10,
+            27,
+            QStringLiteral("1200k"),
+            6,
+            QStringLiteral("48k"),
+            1,
+            QStringLiteral(".m4a"),
+            QStringLiteral("Audio Review M4A")
         };
     case ExportPreset::Telegram:
         break;
@@ -114,12 +138,101 @@ bool isVideoEncoderError(const QString &stderrText)
         || lower.contains(QLatin1String("noopenh264"));
 }
 
+ExportTrimRange normalizeTrimRange(double trimStartSec, double trimEndSec, double totalDuration)
+{
+    const double safeTotal = (std::isfinite(totalDuration) && totalDuration > 0.0) ? totalDuration : 1.0;
+    const bool hasExplicitEnd = std::isfinite(trimEndSec) && trimEndSec > 0.0;
+    const bool hasExplicitStart = std::isfinite(trimStartSec) && trimStartSec > 0.0;
+
+    // Reject inverted ranges (start >= end) cleanly by falling back to the full duration.
+    if (hasExplicitStart && hasExplicitEnd && trimStartSec >= trimEndSec) {
+        return ExportTrimRange{0.0, safeTotal, safeTotal, false};
+    }
+
+    const double maxStart = std::max(0.0, safeTotal - 0.5);
+    const double start = hasExplicitStart ? std::clamp(trimStartSec, 0.0, maxStart) : 0.0;
+
+    double end = safeTotal;
+    if (hasExplicitEnd && trimEndSec < safeTotal) {
+        end = std::clamp(trimEndSec, std::min(safeTotal, start + 0.5), safeTotal);
+    }
+
+    ExportTrimRange range;
+    range.startSec = start;
+    range.endSec = std::min(safeTotal, std::max(start + 0.5, end));
+    range.durationSec = std::max(0.5, range.endSec - range.startSec);
+    range.isTrimmed = (range.startSec > 0.05) || (range.endSec < safeTotal - 0.05);
+    return range;
+}
+
+bool parseTimestampSeconds(QStringView text, double *outSec)
+{
+    QString normalized;
+    normalized.reserve(text.size());
+    for (const QChar ch : text) {
+        const ushort u = ch.unicode();
+        if (u >= 0x06F0 && u <= 0x06F9) { // Persian digits ۰-۹
+            normalized.append(QChar(QLatin1Char('0').unicode() + (u - 0x06F0)));
+        } else if (u >= 0x0660 && u <= 0x0669) { // Arabic-Indic digits ٠-٩
+            normalized.append(QChar(QLatin1Char('0').unicode() + (u - 0x0660)));
+        } else if (!ch.isSpace()) {
+            normalized.append(ch);
+        }
+    }
+    if (normalized.isEmpty()) {
+        return false;
+    }
+
+    const QStringList parts = normalized.split(QLatin1Char(':'));
+    if (parts.size() < 1 || parts.size() > 3) {
+        return false;
+    }
+
+    double total = 0.0;
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        bool ok = false;
+        const double val = parts.at(i).toDouble(&ok);
+        if (!ok || !std::isfinite(val) || val < 0.0) {
+            return false;
+        }
+        if (i > 0 && val >= 60.0) {
+            return false;
+        }
+        total = total * 60.0 + val;
+    }
+
+    if (outSec) {
+        *outSec = total;
+    }
+    return true;
+}
+
+QString formatTimestampSeconds(double seconds)
+{
+    const qint64 total = std::max<qint64>(0, static_cast<qint64>(std::llround(std::isfinite(seconds) ? seconds : 0.0)));
+    const qint64 h = total / 3600;
+    const qint64 m = (total % 3600) / 60;
+    const qint64 s = total % 60;
+    if (h > 0) {
+        return QStringLiteral("%1:%2:%3")
+            .arg(h, 2, 10, QLatin1Char('0'))
+            .arg(m, 2, 10, QLatin1Char('0'))
+            .arg(s, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2")
+        .arg(m, 2, 10, QLatin1Char('0'))
+        .arg(s, 2, 10, QLatin1Char('0'));
+}
+
 QString buildAudioFilterGraph(int firstAudioInputIdx,
                               const QVector<MediaSegment> &audioSegments,
                               VoiceEnhanceMode voiceEnhanceMode,
                               const QString &rnnModelPath,
                               bool allowArnndn,
-                              bool skipDenoiserStage)
+                              bool skipDenoiserStage,
+                              double trimStartSec,
+                              double trimEndSec,
+                              bool trimSilence)
 {
     QStringList parts;
     const int count = static_cast<int>(audioSegments.size());
@@ -162,6 +275,26 @@ QString buildAudioFilterGraph(int firstAudioInputIdx,
                      .arg(count);
     }
 
+    QString currentLabel = QStringLiteral("[amixed]");
+
+    const bool hasTrim = (std::isfinite(trimStartSec) && trimStartSec > 0.05)
+        || (std::isfinite(trimEndSec) && trimEndSec > 0.05);
+    if (hasTrim) {
+        const double safeStart = (std::isfinite(trimStartSec) && trimStartSec > 0.0) ? trimStartSec : 0.0;
+        if (std::isfinite(trimEndSec) && trimEndSec > safeStart) {
+            parts << QStringLiteral("%1atrim=start=%2:end=%3,asetpts=PTS-STARTPTS[atrimmed]")
+                         .arg(currentLabel)
+                         .arg(QString::number(safeStart, 'f', 3))
+                         .arg(QString::number(trimEndSec, 'f', 3));
+        } else {
+            parts << QStringLiteral("%1atrim=start=%2,asetpts=PTS-STARTPTS[atrimmed]")
+                         .arg(currentLabel)
+                         .arg(QString::number(safeStart, 'f', 3));
+        }
+        currentLabel = QStringLiteral("[atrimmed]");
+    }
+
+    QStringList postFilters;
     if (voiceEnhanceMode != VoiceEnhanceMode::Off && count > 0) {
         AudioFilterOptions opts;
         opts.mode = voiceEnhanceMode;
@@ -172,12 +305,20 @@ QString buildAudioFilterGraph(int firstAudioInputIdx,
         opts.forExport = true;
         const AudioFilterResult res = buildVoiceFilterChain(opts);
         if (!res.filterExpression.isEmpty()) {
-            parts << QStringLiteral("[amixed]%1[aout]").arg(res.filterExpression);
-        } else {
-            parts << QStringLiteral("[amixed]anull[aout]");
+            postFilters << res.filterExpression;
         }
+    }
+
+    if (trimSilence && count > 0) {
+        postFilters << QStringLiteral(
+            "silenceremove=start_periods=1:start_duration=0.4:start_threshold=-35dB:"
+            "stop_periods=-1:stop_duration=0.8:stop_threshold=-35dB:detection=rms");
+    }
+
+    if (!postFilters.isEmpty()) {
+        parts << QStringLiteral("%1%2[aout]").arg(currentLabel, postFilters.join(QLatin1Char(',')));
     } else {
-        parts << QStringLiteral("[amixed]anull[aout]");
+        parts << QStringLiteral("%1anull[aout]").arg(currentLabel);
     }
 
     return parts.join(QLatin1Char(';'));
@@ -189,7 +330,7 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
     plan.spec = presetSpec(input.preset);
     plan.videoEncoder = input.videoEncoder;
 
-    const bool isAudioOnly = (input.preset == ExportPreset::Audio);
+    const bool isAudioOnly = isAudioOnlyPreset(input.preset);
     if (isAudioOnly) {
         plan.pipeline = ExportPipelineKind::AudioOnly;
         plan.fps = plan.spec.screenshareFps;
@@ -201,10 +342,10 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         plan.fps = plan.spec.wbFps;
     }
 
-    const double safeDuration = (std::isfinite(input.totalDuration) && input.totalDuration > 0.0)
-                                    ? input.totalDuration
-                                    : 1.0;
-    const QString durStr = QString::number(safeDuration, 'f', 3);
+    const ExportTrimRange trim = normalizeTrimRange(input.trimStartSec, input.trimEndSec, input.totalDuration);
+    const QString durStr = QString::number(trim.durationSec, 'f', 3);
+    const QString canvasDurStr = QString::number(trim.endSec, 'f', 3);
+    const bool effectiveTrimSilence = isAudioOnly && (input.trimSilence || input.preset == ExportPreset::AudioReview);
 
     QStringList &args = plan.arguments;
     args << QStringLiteral("-y")
@@ -263,7 +404,7 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
                            .arg(plan.spec.width)
                            .arg(plan.spec.height)
                            .arg(plan.fps)
-                           .arg(durStr);
+                           .arg(canvasDurStr);
 
         const int videoCount = static_cast<int>(input.videoSegments.size());
         for (int k = 0; k < videoCount; ++k) {
@@ -286,7 +427,15 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
                                .arg(endStr)
                                .arg(k + 1);
         }
-        videoMapLabel = QStringLiteral("[base%1]").arg(videoCount);
+        if (trim.isTrimmed) {
+            filterParts << QStringLiteral("[base%1]trim=start=%2:end=%3,setpts=PTS-STARTPTS[vtrimmed]")
+                               .arg(videoCount)
+                               .arg(QString::number(trim.startSec, 'f', 3))
+                               .arg(QString::number(trim.endSec, 'f', 3));
+            videoMapLabel = QStringLiteral("[vtrimmed]");
+        } else {
+            videoMapLabel = QStringLiteral("[base%1]").arg(videoCount);
+        }
     } else if (plan.pipeline == ExportPipelineKind::WhiteboardPipe) {
         videoMapLabel = QStringLiteral("0:v");
     }
@@ -296,7 +445,10 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
                                         input.voiceEnhanceMode,
                                         input.rnnModelPath,
                                         input.allowArnndn,
-                                        input.skipDenoiserStage);
+                                        input.skipDenoiserStage,
+                                        trim.isTrimmed ? trim.startSec : 0.0,
+                                        trim.isTrimmed ? trim.endSec : 0.0,
+                                        effectiveTrimSilence);
     args << QStringLiteral("-filter_complex") << filterParts.join(QLatin1Char(';'));
 
     if (!isAudioOnly) {

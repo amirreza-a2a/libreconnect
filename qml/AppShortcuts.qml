@@ -19,6 +19,8 @@ Item {
     signal toggleFullscreenRequested()
     signal toggleMuteRequested()
     signal toggleVoiceBoostRequested()
+    signal toggleSilenceSkipRequested()
+    signal cycleSilenceSkipSpeedRequested()
     signal addQuickBookmarkRequested()
     signal stepSpeedRequested(double delta)
     signal toggleChatRequested()
@@ -75,6 +77,18 @@ Item {
         sequence: "V"
         enabled: root.playerShortcutsEnabled
         onActivated: root.toggleVoiceBoostRequested()
+    }
+
+    Shortcut {
+        sequence: "S"
+        enabled: root.playerShortcutsEnabled
+        onActivated: root.toggleSilenceSkipRequested()
+    }
+
+    Shortcut {
+        sequence: "Shift+S"
+        enabled: root.playerShortcutsEnabled
+        onActivated: root.cycleSilenceSkipSpeedRequested()
     }
 
     Shortcut {

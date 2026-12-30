@@ -49,6 +49,9 @@ AppSettings::AppSettings(QObject *parent)
     m_showSpeechSubtitles = s.value(
         QStringLiteral("player/showSpeechSubtitles"),
         s.value(QStringLiteral("playback/showSpeechSubtitles"), true)).toBool();
+    m_smartSilenceSkip = s.value(QStringLiteral("player/smartSilenceSkip"), false).toBool();
+    m_silenceSkipSpeed = std::clamp(s.value(QStringLiteral("player/silenceSkipSpeed"), 2.5).toDouble(), 1.5, 4.0);
+    m_silenceSoftJump = s.value(QStringLiteral("player/silenceSoftJump"), false).toBool();
 
     const QString normLang = normalizeLanguage(s.value(QStringLiteral("ui/language")).toString());
     if (normLang.isEmpty()) {
@@ -194,6 +197,43 @@ void AppSettings::setDefaultVoiceEnhanceMode(int mode)
     }
 }
 
+void AppSettings::setSmartSilenceSkip(bool enabled)
+{
+    if (m_smartSilenceSkip == enabled) {
+        return;
+    }
+    m_smartSilenceSkip = enabled;
+    QSettings s;
+    s.setValue(QStringLiteral("player/smartSilenceSkip"), m_smartSilenceSkip);
+    s.sync();
+    emit smartSilenceSkipChanged();
+}
+
+void AppSettings::setSilenceSkipSpeed(double speed)
+{
+    const double clamped = std::clamp(speed, 1.5, 4.0);
+    if (std::abs(m_silenceSkipSpeed - clamped) < 0.01) {
+        return;
+    }
+    m_silenceSkipSpeed = clamped;
+    QSettings s;
+    s.setValue(QStringLiteral("player/silenceSkipSpeed"), m_silenceSkipSpeed);
+    s.sync();
+    emit silenceSkipSpeedChanged();
+}
+
+void AppSettings::setSilenceSoftJump(bool enabled)
+{
+    if (m_silenceSoftJump == enabled) {
+        return;
+    }
+    m_silenceSoftJump = enabled;
+    QSettings s;
+    s.setValue(QStringLiteral("player/silenceSoftJump"), m_silenceSoftJump);
+    s.sync();
+    emit silenceSoftJumpChanged();
+}
+
 void AppSettings::setDeepFilterEnabled(bool enabled)
 {
     if (m_deepFilterEnabled == enabled) {
@@ -302,6 +342,9 @@ void AppSettings::resetToDefaults()
     const bool autoRecordChanged = (m_autoRecordLiveSessions != false);
     const bool tinyAsrModelChangedFlag = (m_tinyAsrModel != QStringLiteral("en-fa"));
     const bool speechSubsChanged = (m_showSpeechSubtitles != true);
+    const bool silenceSkipChanged = (m_smartSilenceSkip != false);
+    const bool silenceSpeedChanged = (std::abs(m_silenceSkipSpeed - 2.5) >= 0.01);
+    const bool silenceSoftJumpChangedFlag = (m_silenceSoftJump != false);
 
     m_chatPanelVisible = true;
     m_libraryPanelVisible = false;
@@ -315,6 +358,9 @@ void AppSettings::resetToDefaults()
     m_autoRecordLiveSessions = false;
     m_tinyAsrModel = QStringLiteral("en-fa");
     m_showSpeechSubtitles = true;
+    m_smartSilenceSkip = false;
+    m_silenceSkipSpeed = 2.5;
+    m_silenceSoftJump = false;
 
     QSettings s;
     s.setValue(QStringLiteral("ui/chatPanelVisible"), m_chatPanelVisible);
@@ -331,6 +377,9 @@ void AppSettings::resetToDefaults()
     s.setValue(QStringLiteral("live/autoRecordSessions"), m_autoRecordLiveSessions);
     s.setValue(QStringLiteral("player/tinyAsrModel"), m_tinyAsrModel);
     s.setValue(QStringLiteral("player/showSpeechSubtitles"), m_showSpeechSubtitles);
+    s.setValue(QStringLiteral("player/smartSilenceSkip"), m_smartSilenceSkip);
+    s.setValue(QStringLiteral("player/silenceSkipSpeed"), m_silenceSkipSpeed);
+    s.setValue(QStringLiteral("player/silenceSoftJump"), m_silenceSoftJump);
     s.remove(QStringLiteral("playback/tinyAsrModel"));
     s.remove(QStringLiteral("playback/showSpeechSubtitles"));
     s.sync();
@@ -373,6 +422,15 @@ void AppSettings::resetToDefaults()
     }
     if (speechSubsChanged) {
         emit showSpeechSubtitlesChanged();
+    }
+    if (silenceSkipChanged) {
+        emit smartSilenceSkipChanged();
+    }
+    if (silenceSpeedChanged) {
+        emit silenceSkipSpeedChanged();
+    }
+    if (silenceSoftJumpChangedFlag) {
+        emit silenceSoftJumpChanged();
     }
 }
 

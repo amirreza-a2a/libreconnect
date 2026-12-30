@@ -25,6 +25,7 @@
 #include "BatchTranscriptQueue.h"
 #include "LibraryModel.h"
 #include "LibraryTranscriptSearchModel.h"
+#include "SilenceSkipper.h"
 #include "TranscriptEngine.h"
 #include "TranscriptModel.h"
 #include "DeckPdfExporter.h"
@@ -56,6 +57,7 @@ private slots:
     void testCrossSessionTranscriptSearchAndNormalization();
     void testBatchTranscriptQueueSkipCancelAndFailure();
     void testTranscriptCacheMigrationAfterFileMove();
+    void testSilenceSkipperVadWordsAndFfmpegParsing();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -1837,6 +1839,79 @@ void PlayerTests::testTranscriptCacheMigrationAfterFileMove()
     QCOMPARE(loadedWords.size(), 2);
     QCOMPARE(loadedWords.at(0).text, QStringLiteral("میدان"));
     QCOMPARE(loadedWords.at(1).text, QStringLiteral("مغناطیسی"));
+}
+
+void PlayerTests::testSilenceSkipperVadWordsAndFfmpegParsing()
+{
+    using namespace LibreConnect;
+
+    // 1) Tier 1: Silero-VAD-gated transcript word timestamps -> silence intervals with guard margins
+    QVector<TranscriptWord> words;
+    words.append({QStringLiteral("سلام"), 3.0, 4.0});
+    words.append({QStringLiteral("بچه‌ها"), 4.8, 5.5}); // 0.8s gap -> too short (< 1.5s)
+    words.append({QStringLiteral("ادامه"), 10.5, 11.2}); // 5.0s gap -> silence [5.75, 10.25]
+    // Trailing gap [11.2, 16.0] = 4.8s -> silence [11.45, 16.0]
+
+    const QVector<SilenceInterval> wordSilences =
+        SilenceSkipper::extractSilencesFromWords(words, 16.0, 1.5, 0.25);
+    QCOMPARE(wordSilences.size(), 3);
+    // Leading silence [0.0, 2.75]
+    QVERIFY(qAbs(wordSilences.at(0).startSec - 0.0) < 0.001);
+    QVERIFY(qAbs(wordSilences.at(0).endSec - 2.75) < 0.001);
+    // Middle silence [5.75, 10.25]
+    QVERIFY(qAbs(wordSilences.at(1).startSec - 5.75) < 0.001);
+    QVERIFY(qAbs(wordSilences.at(1).endSec - 10.25) < 0.001);
+    // Trailing silence [11.45, 16.0]
+    QVERIFY(qAbs(wordSilences.at(2).startSec - 11.45) < 0.001);
+    QVERIFY(qAbs(wordSilences.at(2).endSec - 16.0) < 0.001);
+
+    // Binary search checks (guard margins must remain outside silence so speech onsets are never clipped)
+    QVERIFY(SilenceSkipper::binarySearchInSilence(wordSilences, 1.0));
+    QVERIFY(!SilenceSkipper::binarySearchInSilence(wordSilences, 2.9));
+    QVERIFY(!SilenceSkipper::binarySearchInSilence(wordSilences, 5.6));
+    QVERIFY(SilenceSkipper::binarySearchInSilence(wordSilences, 8.0));
+    QVERIFY(qAbs(SilenceSkipper::findSilenceEnd(wordSilences, 8.0) - 10.25) < 0.001);
+    QVERIFY(!SilenceSkipper::binarySearchInSilence(wordSilences, 10.4));
+    QVERIFY(SilenceSkipper::findSilenceEnd(wordSilences, 10.4) < 0.0);
+    QVERIFY(SilenceSkipper::binarySearchInSilence(wordSilences, 13.0));
+
+    // 2) Tier 2: FFmpeg silencedetect stderr parsing (closed + unclosed EOF silence)
+    const QByteArray ffmpegStderr =
+        "[silencedetect @ 0x55] silence_start: 2.500\n"
+        "[silencedetect @ 0x55] silence_end: 6.000 | silence_duration: 3.500\n"
+        "[silencedetect @ 0x55] silence_start: 14.000\n";
+    const QVector<SilenceInterval> parsedTrack =
+        SilenceSkipper::parseFfmpegSilenceDetectOutput(ffmpegStderr, 10.0, 20.0);
+    QCOMPARE(parsedTrack.size(), 2);
+    QVERIFY(qAbs(parsedTrack.at(0).startSec - 12.5) < 0.001);
+    QVERIFY(qAbs(parsedTrack.at(0).endSec - 16.0) < 0.001);
+    QVERIFY(qAbs(parsedTrack.at(1).startSec - 24.0) < 0.001);
+    QVERIFY(qAbs(parsedTrack.at(1).endSec - 30.0) < 0.001);
+
+    // 3) Multi-track global silence: speech on Track 2 breaks Track 1's silence
+    MediaSegment seg1;
+    seg1.recordingOffsetSec = 0.0;
+    seg1.durationSec = 30.0;
+    MediaSegment seg2;
+    seg2.recordingOffsetSec = 10.0;
+    seg2.durationSec = 15.0;
+
+    // Track 1 is silent [5, 25]; Track 2 is silent [10, 12] and [18, 25] (speech on [12, 18])
+    const QVector<QVector<SilenceInterval>> perTrack = {
+        { {5.0, 25.0} },
+        { {10.0, 12.0}, {18.0, 25.0} }
+    };
+    const QVector<SilenceInterval> globalSilences =
+        SilenceSkipper::computeGlobalSilencesFromTracks(perTrack, {seg1, seg2}, 30.0, 1.5, 0.25);
+    QCOMPARE(globalSilences.size(), 2);
+    // Global silence #1: raw [5, 12] -> guarded [5.25, 11.75]
+    QVERIFY(qAbs(globalSilences.at(0).startSec - 5.25) < 0.001);
+    QVERIFY(qAbs(globalSilences.at(0).endSec - 11.75) < 0.001);
+    // Global silence #2: raw [18, 25] -> guarded [18.25, 24.75]
+    QVERIFY(qAbs(globalSilences.at(1).startSec - 18.25) < 0.001);
+    QVERIFY(qAbs(globalSilences.at(1).endSec - 24.75) < 0.001);
+    // Track 2 speech window [12, 18] must NOT be marked silent
+    QVERIFY(!SilenceSkipper::binarySearchInSilence(globalSilences, 15.0));
 }
 
 void PlayerTests::testTranscriptEngineRealNativeAudio()

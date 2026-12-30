@@ -140,6 +140,7 @@ private slots:
     void cleanupTestCase();
 
     void testFfmpegPlanBuilderVoiceModes();
+    void testFfmpegPlanBuilderTrimAndAudioReviewPreset();
     void testDeepFilterExportPrepassPlan();
     void testSrtSubtitleWriterAndFfmpegProgressParser();
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
@@ -1706,6 +1707,158 @@ void ExportTests::testSlidePostProcessorVerticalStitchAndRepaginate()
     QVERIFY2(compositedBlue.blue() > compositedBlue.red() + 60,
              qPrintable(QStringLiteral("Expected revisit blue annotation to be preserved, got rgb(%1,%2,%3)")
                             .arg(compositedBlue.red()).arg(compositedBlue.green()).arg(compositedBlue.blue())));
+}
+
+void ExportTests::testFfmpegPlanBuilderTrimAndAudioReviewPreset()
+{
+    using namespace LibreConnect;
+
+    // 1) Preset parsing & AudioReview spec
+    QCOMPARE(parseExportPreset(QStringLiteral("audio_review")), ExportPreset::AudioReview);
+    QCOMPARE(parseExportPreset(QStringLiteral("podcast")), ExportPreset::AudioReview);
+    QCOMPARE(parseExportPreset(QStringLiteral("review")), ExportPreset::AudioReview);
+    QVERIFY(isAudioOnlyPreset(ExportPreset::Audio));
+    QVERIFY(isAudioOnlyPreset(ExportPreset::AudioReview));
+    QVERIFY(!isAudioOnlyPreset(ExportPreset::Telegram));
+
+    const PresetSpec reviewSpec = presetSpec(ExportPreset::AudioReview);
+    QCOMPARE(reviewSpec.audioBitrate, QStringLiteral("48k"));
+    QCOMPARE(reviewSpec.audioChannels, 1);
+    QCOMPARE(reviewSpec.extension, QStringLiteral(".m4a"));
+
+    // 2) Timestamp parsing (ASCII + Persian/Arabic digits) & formatting
+    double parsed = -1.0;
+    QVERIFY(parseTimestampSeconds(QStringLiteral("00:00"), &parsed));
+    QCOMPARE(parsed, 0.0);
+    QVERIFY(parseTimestampSeconds(QStringLiteral("01:23"), &parsed));
+    QCOMPARE(parsed, 83.0);
+    QVERIFY(parseTimestampSeconds(QStringLiteral("1:02:03"), &parsed));
+    QCOMPARE(parsed, 3723.0);
+    QVERIFY(parseTimestampSeconds(QStringLiteral("90"), &parsed));
+    QCOMPARE(parsed, 90.0);
+    QVERIFY(parseTimestampSeconds(QStringLiteral("۰۵:۳۰"), &parsed));
+    QCOMPARE(parsed, 330.0);
+    QVERIFY(parseTimestampSeconds(QStringLiteral("٠٢:١٥"), &parsed));
+    QCOMPARE(parsed, 135.0);
+    QVERIFY(!parseTimestampSeconds(QStringLiteral(""), &parsed));
+    QVERIFY(!parseTimestampSeconds(QStringLiteral("-5"), &parsed));
+    QVERIFY(!parseTimestampSeconds(QStringLiteral("01:75"), &parsed));
+    QVERIFY(!parseTimestampSeconds(QStringLiteral("abc"), &parsed));
+
+    QCOMPARE(formatTimestampSeconds(83.0), QStringLiteral("01:23"));
+    QCOMPARE(formatTimestampSeconds(3723.0), QStringLiteral("01:02:03"));
+
+    // 3) Trim range normalization
+    const ExportTrimRange fullRange = normalizeTrimRange(0.0, 0.0, 120.0);
+    QVERIFY(!fullRange.isTrimmed);
+    QCOMPARE(fullRange.startSec, 0.0);
+    QCOMPARE(fullRange.endSec, 120.0);
+    QCOMPARE(fullRange.durationSec, 120.0);
+
+    const ExportTrimRange subRange = normalizeTrimRange(15.0, 75.0, 120.0);
+    QVERIFY(subRange.isTrimmed);
+    QCOMPARE(subRange.startSec, 15.0);
+    QCOMPARE(subRange.endSec, 75.0);
+    QCOMPARE(subRange.durationSec, 60.0);
+
+    const ExportTrimRange clampedEnd = normalizeTrimRange(10.0, 500.0, 120.0);
+    QVERIFY(clampedEnd.isTrimmed);
+    QCOMPARE(clampedEnd.endSec, 120.0);
+    QCOMPARE(clampedEnd.durationSec, 110.0);
+
+    const ExportTrimRange inverted = normalizeTrimRange(80.0, 20.0, 120.0);
+    QVERIFY(!inverted.isTrimmed);
+    QCOMPARE(inverted.startSec, 0.0);
+    QCOMPARE(inverted.endSec, 120.0);
+
+    MediaSegment audioSeg;
+    audioSeg.filePath = QStringLiteral("/tmp/audio0.flv");
+    audioSeg.recordingOffsetSec = 0.0;
+    audioSeg.durationSec = 120.0;
+
+    MediaSegment videoSeg;
+    videoSeg.filePath = QStringLiteral("/tmp/screen0.flv");
+    videoSeg.recordingOffsetSec = 0.0;
+    videoSeg.durationSec = 120.0;
+
+    // 4) AudioReview preset auto-enables silenceremove and uses 48k mono M4A
+    ExportPlanInput reviewIn;
+    reviewIn.preset = ExportPreset::AudioReview;
+    reviewIn.voiceEnhanceMode = VoiceEnhanceMode::Clear;
+    reviewIn.totalDuration = 120.0;
+    reviewIn.audioSegments = {audioSeg};
+    reviewIn.outputPath = QStringLiteral("/tmp/lecture_review.m4a");
+
+    const FfmpegPlan reviewPlan = buildFfmpegPlan(reviewIn);
+    QCOMPARE(reviewPlan.pipeline, ExportPipelineKind::AudioOnly);
+    const int revFcIdx = reviewPlan.arguments.indexOf(QStringLiteral("-filter_complex"));
+    QVERIFY(revFcIdx >= 0 && revFcIdx + 1 < reviewPlan.arguments.size());
+    const QString revFc = reviewPlan.arguments.at(revFcIdx + 1);
+    QVERIFY(revFc.contains(QStringLiteral("silenceremove=")));
+    QVERIFY(revFc.contains(QStringLiteral("loudnorm=")));
+    const int revBaIdx = reviewPlan.arguments.indexOf(QStringLiteral("-b:a"));
+    QVERIFY(revBaIdx >= 0 && revBaIdx + 1 < reviewPlan.arguments.size());
+    QCOMPARE(reviewPlan.arguments.at(revBaIdx + 1), QStringLiteral("48k"));
+    const int revAcIdx = reviewPlan.arguments.indexOf(QStringLiteral("-ac"));
+    QVERIFY(revAcIdx >= 0 && revAcIdx + 1 < reviewPlan.arguments.size());
+    QCOMPARE(reviewPlan.arguments.at(revAcIdx + 1), QStringLiteral("1"));
+    const int revFmtIdx = reviewPlan.arguments.indexOf(QStringLiteral("-f"));
+    QVERIFY(revFmtIdx >= 0 && revFmtIdx + 1 < reviewPlan.arguments.size());
+    QCOMPARE(reviewPlan.arguments.at(revFmtIdx + 1), QStringLiteral("ipod"));
+
+    // 5) Trimmed AudioOnly + explicit trimSilence
+    ExportPlanInput trimAudioIn = reviewIn;
+    trimAudioIn.preset = ExportPreset::Audio;
+    trimAudioIn.trimStartSec = 30.0;
+    trimAudioIn.trimEndSec = 90.0;
+    trimAudioIn.trimSilence = true;
+    const FfmpegPlan trimAudioPlan = buildFfmpegPlan(trimAudioIn);
+    const QString trimAudioFc = trimAudioPlan.arguments.at(trimAudioPlan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+    QVERIFY(trimAudioFc.contains(QStringLiteral("atrim=start=30.000:end=90.000,asetpts=PTS-STARTPTS")));
+    QVERIFY(trimAudioFc.contains(QStringLiteral("silenceremove=")));
+    const int trimAudioTIdx = trimAudioPlan.arguments.indexOf(QStringLiteral("-t"));
+    QVERIFY(trimAudioTIdx >= 0 && trimAudioTIdx + 1 < trimAudioPlan.arguments.size());
+    QCOMPARE(trimAudioPlan.arguments.at(trimAudioTIdx + 1), QStringLiteral("60.000"));
+
+    // 6) Trimmed Screenshare pipeline -> [vtrimmed] + audio atrim + -t 60.000
+    ExportPlanInput screenIn;
+    screenIn.preset = ExportPreset::Telegram;
+    screenIn.hasScreenshare = true;
+    screenIn.totalDuration = 120.0;
+    screenIn.trimStartSec = 20.0;
+    screenIn.trimEndSec = 80.0;
+    screenIn.audioSegments = {audioSeg};
+    screenIn.videoSegments = {videoSeg};
+    screenIn.outputPath = QStringLiteral("/tmp/screen_trim.mp4");
+
+    const FfmpegPlan screenPlan = buildFfmpegPlan(screenIn);
+    QCOMPARE(screenPlan.pipeline, ExportPipelineKind::Screenshare);
+    const QString screenFc = screenPlan.arguments.at(screenPlan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+    QVERIFY(screenFc.contains(QStringLiteral("d=80.000")));
+    QVERIFY(screenFc.contains(QStringLiteral("trim=start=20.000:end=80.000,setpts=PTS-STARTPTS[vtrimmed]")));
+    QVERIFY(screenFc.contains(QStringLiteral("atrim=start=20.000:end=80.000,asetpts=PTS-STARTPTS")));
+    QVERIFY(screenPlan.arguments.contains(QStringLiteral("[vtrimmed]")));
+    const int screenTIdx = screenPlan.arguments.indexOf(QStringLiteral("-t"));
+    QVERIFY(screenTIdx >= 0 && screenTIdx + 1 < screenPlan.arguments.size());
+    QCOMPARE(screenPlan.arguments.at(screenTIdx + 1), QStringLiteral("60.000"));
+
+    // 7) Trimmed WhiteboardPipe pipeline -> audio atrim + -t 40.000
+    ExportPlanInput wbIn;
+    wbIn.preset = ExportPreset::Telegram;
+    wbIn.hasScreenshare = false;
+    wbIn.totalDuration = 120.0;
+    wbIn.trimStartSec = 10.0;
+    wbIn.trimEndSec = 50.0;
+    wbIn.audioSegments = {audioSeg};
+    wbIn.outputPath = QStringLiteral("/tmp/wb_trim.mp4");
+
+    const FfmpegPlan wbPlan = buildFfmpegPlan(wbIn);
+    QCOMPARE(wbPlan.pipeline, ExportPipelineKind::WhiteboardPipe);
+    const QString wbFc = wbPlan.arguments.at(wbPlan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+    QVERIFY(wbFc.contains(QStringLiteral("atrim=start=10.000:end=50.000,asetpts=PTS-STARTPTS")));
+    const int wbTIdx = wbPlan.arguments.indexOf(QStringLiteral("-t"));
+    QVERIFY(wbTIdx >= 0 && wbTIdx + 1 < wbPlan.arguments.size());
+    QCOMPARE(wbPlan.arguments.at(wbTIdx + 1), QStringLiteral("40.000"));
 }
 
 QTEST_MAIN(ExportTests)

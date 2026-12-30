@@ -15,10 +15,15 @@ Rectangle {
     property var transcriptEngine: null
     required property WebSessionManager webSession
     property AccessibilityAnnouncer announcer: null
+    property double currentPlaybackSec: 0.0
 
     signal closed()
 
-    property string selectedPreset: "telegram" // "telegram" | "hd" | "audio" | "pdf"
+    property string selectedPreset: "telegram" // "telegram" | "hd" | "audio" | "audio_review" | "pdf"
+    property bool optTrimRange: false
+    property string optTrimStartText: "00:00"
+    property string optTrimEndText: ""
+    property bool optTrimSilence: false
     property int optVoiceEnhanceMode: appSettings.defaultVoiceEnhanceMode
     property bool optIncludeChat: timelineEngine.chatModel.totalCount > 0
     property bool speechSubtitlesDirty: false
@@ -52,8 +57,34 @@ Rectangle {
     property bool optPdfExportStudyPack: Boolean(transcriptEngine && transcriptEngine.hasTranscript && !transcriptEngine.transcribing)
     property bool pdfStudyPackDirty: false
 
-    readonly property bool isAudioPreset: root.selectedPreset === "audio"
+    readonly property bool isAudioPreset: root.selectedPreset === "audio" || root.selectedPreset === "audio_review"
     readonly property bool isPdfPreset: root.selectedPreset === "pdf"
+    readonly property double totalDurationSec: Math.max(0.0, root.timelineEngine ? root.timelineEngine.totalDuration : 0.0)
+    readonly property double parsedTrimStartSec: root.exporter ? root.exporter.parseTimestampText(root.optTrimStartText) : -1.0
+    readonly property double parsedTrimEndSec: {
+        if (root.optTrimEndText.trim() === "") {
+            return root.totalDurationSec
+        }
+        return root.exporter ? root.exporter.parseTimestampText(root.optTrimEndText) : -1.0
+    }
+    readonly property bool trimRangeValid: {
+        if (!root.optTrimRange) {
+            return true
+        }
+        if (root.parsedTrimStartSec < 0.0 || root.parsedTrimEndSec <= 0.0) {
+            return false
+        }
+        if (root.parsedTrimStartSec >= root.parsedTrimEndSec - 0.5) {
+            return false
+        }
+        if (root.totalDurationSec > 0.0 && root.parsedTrimEndSec > root.totalDurationSec + 0.5) {
+            return false
+        }
+        return true
+    }
+    readonly property double effectiveTrimDurationSec: (root.optTrimRange && root.trimRangeValid)
+                                                       ? Math.max(0.0, root.parsedTrimEndSec - root.parsedTrimStartSec)
+                                                       : root.totalDurationSec
     readonly property bool anyExporting: root.exporter.exporting || Boolean(root.deckPdfExporter && root.deckPdfExporter.exporting)
     readonly property bool anyScanning: Boolean(root.deckPdfExporter && root.deckPdfExporter.scanning)
     readonly property bool anyBusy: root.anyExporting || root.anyScanning
@@ -132,6 +163,13 @@ Rectangle {
         if (root.deckPdfExporter) {
             root.deckPdfExporter.clearCropPreview()
         }
+        root.resetTrimRange()
+    }
+
+    function resetTrimRange() {
+        root.optTrimRange = false
+        root.optTrimStartText = "00:00"
+        root.optTrimEndText = root.totalDurationSec > 0.0 ? root.formatDuration(root.totalDurationSec) : ""
     }
 
     Connections {
@@ -196,9 +234,18 @@ Rectangle {
         if (root.anyBusy) {
             return
         }
+        const prev = root.selectedPreset
         root.selectedPreset = pid
+        if (pid === "audio_review") {
+            root.optTrimSilence = true
+            if (root.optVoiceEnhanceMode === 0) {
+                root.optVoiceEnhanceMode = 1
+            }
+        } else if (prev === "audio_review" && pid === "audio") {
+            root.optTrimSilence = false
+        }
         if (root.customOutputPath !== "") {
-            const wantExt = (pid === "pdf") ? ".pdf" : ((pid === "audio") ? ".m4a" : ".mp4")
+            const wantExt = (pid === "pdf") ? ".pdf" : ((pid === "audio" || pid === "audio_review") ? ".m4a" : ".mp4")
             root.customOutputPath = root.customOutputPath.replace(/\.(mp4|m4a|pdf)$/i, "") + wantExt
         }
     }
@@ -217,6 +264,7 @@ Rectangle {
     Accessible.name: qsTr("Export Video, Audio & Slides")
     function focusPrimaryControl() { closeExportBtn.forceActiveFocus(Qt.TabFocusReason) }
     Component.onCompleted: {
+        root.resetTrimRange()
         if (root.deckPdfExporter && (root.deckPdfExporter.exporting || root.deckPdfExporter.scanning)) {
             root.selectedPreset = "pdf"
         }
@@ -634,6 +682,13 @@ Rectangle {
                         }
 
                         PresetCard {
+                            presetId: "audio_review"
+                            title: qsTr("Audio review (compact pre-exam podcast)")
+                            badge: "M4A ⚡"
+                            desc: qsTr("Compact 48 kbps mono M4A with voice clarity and automatic silence removal for fast exam review")
+                        }
+
+                        PresetCard {
                             visible: root.deckPdfExporter !== null
                             presetId: "pdf"
                             title: qsTr("Slides & whiteboard deck (PDF)")
@@ -757,6 +812,184 @@ Rectangle {
                                 checked: root.optDarkBoard
                                 controlEnabled: !root.anyExporting
                                 onToggled: (v) => root.optDarkBoard = v
+                            }
+
+                            OptionToggle {
+                                visible: root.isAudioPreset
+                                title: qsTr("Trim long silences from exported audio")
+                                subtitle: qsTr("Automatically removes dead air and pauses longer than 0.8 s")
+                                checked: root.selectedPreset === "audio_review" ? true : root.optTrimSilence
+                                controlEnabled: !root.anyExporting && root.selectedPreset !== "audio_review"
+                                onToggled: (v) => root.optTrimSilence = v
+                            }
+
+                            OptionToggle {
+                                visible: root.totalDurationSec > 1.0
+                                title: qsTr("Export a specific time range")
+                                subtitle: qsTr("Trim video, audio, and subtitles to a custom start and end timestamp")
+                                checked: root.optTrimRange
+                                controlEnabled: !root.anyExporting
+                                onToggled: (v) => {
+                                    root.optTrimRange = v
+                                    if (v && root.optTrimEndText.trim() === "" && root.totalDurationSec > 0.0) {
+                                        root.optTrimEndText = root.formatDuration(root.totalDurationSec)
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                visible: root.optTrimRange && root.totalDurationSec > 1.0
+                                implicitHeight: trimCol.implicitHeight + 20
+                                radius: 8
+                                color: "#0a0f18"
+                                border.width: 1
+                                border.color: root.trimRangeValid ? "#1e293b" : "#7f1d1d"
+
+                                ColumnLayout {
+                                    id: trimCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Label {
+                                            Layout.preferredWidth: 46
+                                            text: qsTr("Start:")
+                                            color: "#cbd5e1"
+                                            font.pixelSize: 12
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 100
+                                            Layout.preferredHeight: 30
+                                            LayoutMirroring.enabled: false
+                                            LayoutMirroring.childrenInherit: true
+                                            radius: 6
+                                            color: "#111827"
+                                            border.width: 1
+                                            border.color: trimStartInput.activeFocus ? "#3b82f6" : "#334155"
+
+                                            TextInput {
+                                                id: trimStartInput
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                horizontalAlignment: TextInput.AlignHCenter
+                                                color: "#f1f5f9"
+                                                selectionColor: "#2563eb"
+                                                selectedTextColor: "#ffffff"
+                                                font.pixelSize: 12
+                                                font.family: "monospace"
+                                                selectByMouse: true
+                                                activeFocusOnTab: true
+                                                enabled: !root.anyExporting
+                                                text: root.optTrimStartText
+                                                Accessible.role: Accessible.EditableText
+                                                Accessible.name: qsTr("Export range start time (MM:SS or HH:MM:SS)")
+                                                onTextEdited: root.optTrimStartText = text
+                                            }
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            enabled: !root.anyExporting
+                                            text: qsTr("Current")
+                                            Accessible.name: qsTr("Set start time to current playback position")
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Set start to current player time (%1)").arg(root.formatDuration(root.currentPlaybackSec))
+                                            onClicked: root.optTrimStartText = root.formatDuration(root.currentPlaybackSec)
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        AppButton {
+                                            compact: true
+                                            enabled: !root.anyExporting
+                                            text: qsTr("Reset")
+                                            Accessible.name: qsTr("Reset export time range")
+                                            onClicked: {
+                                                root.optTrimStartText = "00:00"
+                                                root.optTrimEndText = root.formatDuration(root.totalDurationSec)
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Label {
+                                            Layout.preferredWidth: 46
+                                            text: qsTr("End:")
+                                            color: "#cbd5e1"
+                                            font.pixelSize: 12
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 100
+                                            Layout.preferredHeight: 30
+                                            LayoutMirroring.enabled: false
+                                            LayoutMirroring.childrenInherit: true
+                                            radius: 6
+                                            color: "#111827"
+                                            border.width: 1
+                                            border.color: trimEndInput.activeFocus ? "#3b82f6" : "#334155"
+
+                                            TextInput {
+                                                id: trimEndInput
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                horizontalAlignment: TextInput.AlignHCenter
+                                                color: "#f1f5f9"
+                                                selectionColor: "#2563eb"
+                                                selectedTextColor: "#ffffff"
+                                                font.pixelSize: 12
+                                                font.family: "monospace"
+                                                selectByMouse: true
+                                                activeFocusOnTab: true
+                                                enabled: !root.anyExporting
+                                                text: root.optTrimEndText
+                                                Accessible.role: Accessible.EditableText
+                                                Accessible.name: qsTr("Export range end time (MM:SS or HH:MM:SS)")
+                                                onTextEdited: root.optTrimEndText = text
+                                            }
+                                        }
+
+                                        AppButton {
+                                            compact: true
+                                            enabled: !root.anyExporting
+                                            text: qsTr("Current")
+                                            Accessible.name: qsTr("Set end time to current playback position")
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Set end to current player time (%1)").arg(root.formatDuration(root.currentPlaybackSec))
+                                            onClicked: root.optTrimEndText = root.formatDuration(Math.max(1.0, root.currentPlaybackSec))
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.trimRangeValid
+                                              ? qsTr("Selected range duration: %1 (of %2)")
+                                                .arg(root.formatDuration(root.effectiveTrimDurationSec))
+                                                .arg(root.formatDuration(root.totalDurationSec))
+                                              : qsTr("Enter valid MM:SS or HH:MM:SS timestamps with start before end (max %1).")
+                                                .arg(root.formatDuration(root.totalDurationSec))
+                                        color: root.trimRangeValid ? "#94a3b8" : "#fca5a5"
+                                        font.pixelSize: 11
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
                             }
                         }
                     }
@@ -1784,7 +2017,7 @@ Rectangle {
                                      ? (root.deckPdfExporter !== null
                                         && (root.pdfPreviewCount > 0 || root.pdfCanAutoScanOnExport)
                                         && (!root.pdfNeedsFfmpeg || root.deckPdfExporter.ffmpegAvailable))
-                                     : root.exporter.ffmpegAvailable)
+                                     : (root.exporter.ffmpegAvailable && root.trimRangeValid))
                         text: root.activeCompleted ? qsTr("Export Again") : qsTr("Start Export")
                         onClicked: {
                             if (root.isPdfPreset && root.deckPdfExporter) {
@@ -1821,7 +2054,10 @@ Rectangle {
                                     root.optDarkBoard,
                                     root.optFollowPdfZoom,
                                     root.optIncludeSpeechSubtitles && !root.isAudioPreset,
-                                    root.transcriptEngine
+                                    root.transcriptEngine,
+                                    root.optTrimRange ? root.parsedTrimStartSec : 0.0,
+                                    root.optTrimRange ? root.parsedTrimEndSec : 0.0,
+                                    root.isAudioPreset && (root.selectedPreset === "audio_review" || root.optTrimSilence)
                                 )
                             }
                         }

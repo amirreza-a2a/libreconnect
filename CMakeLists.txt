@@ -181,6 +181,8 @@ qt_add_qml_module(libreconnect_lib
         src/player/LibraryTranscriptSearchModel.cpp
         src/player/BatchTranscriptQueue.h
         src/player/BatchTranscriptQueue.cpp
+        src/player/SilenceSkipper.h
+        src/player/SilenceSkipper.cpp
         src/player/WhiteboardEngine.h
         src/player/WhiteboardEngine.cpp
         src/player/WhiteboardRenderer.h

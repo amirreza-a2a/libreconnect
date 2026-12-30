@@ -725,7 +725,7 @@ void MpvItem::seek(double seconds)
 
 void MpvItem::setSpeed(double rate)
 {
-    const double clamped = std::clamp(rate, 0.5, 3.0);
+    const double clamped = std::clamp(rate, 0.5, 4.0);
     if (std::abs(clamped - m_speed) < 0.01) {
         return;
     }
