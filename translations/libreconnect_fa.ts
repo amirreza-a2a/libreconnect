@@ -380,210 +380,210 @@
 <context>
     <name>DeckPdfExporter</name>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="219"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="220"/>
         <source>FFmpeg is required to capture screen-share frames.</source>
         <translation>برای استخراج فریم‌های اشتراک صفحه، نصب FFmpeg ضروری است.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="223"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="224"/>
         <source>Screen-share video segment is missing: %1</source>
         <translation>بخش ویدیوی اشتراک صفحه یافت نشد: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="252"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="253"/>
         <source>Failed to start FFmpeg: %1</source>
         <translation>اجرای FFmpeg ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1064"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1059"/>
         <source>Canceling PDF export...</source>
         <translation>در حال لغو خروجی PDF...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="820"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1117"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="815"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1109"/>
         <source>Open a session ZIP file in the player first.</source>
         <translation>ابتدا یک فایل ZIP جلسه را در پخش‌کننده باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1125"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1117"/>
         <source>Output file path is not set.</source>
         <translation>مسیر فایل خروجی مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1137"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1129"/>
         <source>Failed to create output directory: %1</source>
         <translation>ساخت پوشهٔ خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1219"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1211"/>
         <source>No bookmarks are saved for this session. Press B during playback to add bookmarks first.</source>
         <translation>هیچ نشانکی برای این جلسه ثبت نشده است. ابتدا هنگام پخش، کلید B را برای ثبت نشانک بزنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1223"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1215"/>
         <source>No slides or whiteboard pages were found in this session.</source>
         <translation>هیچ اسلاید یا صفحهٔ وایت‌بردی در این جلسه یافت نشد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="203"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="204"/>
         <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
         <translation>برنامهٔ FFmpeg روی سیستم شما یافت نشد. آن را با دستور winget install Gyan.FFmpeg نصب کنید یا فایل ffmpeg.exe را در PATH یا کنار libreconnect.exe قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="205"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="206"/>
         <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
         <translation>برنامهٔ FFmpeg روی سیستم شما یافت نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً sudo apt install ffmpeg یا sudo dnf install ffmpeg یا sudo pacman -S ffmpeg).</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="659"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="654"/>
         <source>Canceling slide scan...</source>
         <translation>در حال لغو اسکن اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="686"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="681"/>
         <source>This session does not contain a screen-share video stream.</source>
         <translation>این جلسه جریان ویدیوی اسکرین‌شیر ندارد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="762"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="757"/>
         <source>Failed to save crop preview image.</source>
         <translation>ذخیرهٔ تصویر پیش‌نمایش برش ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="765"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="760"/>
         <source>Failed to extract preview frame from screen share.</source>
         <translation>استخراج فریم پیش‌نمایش از اسکرین‌شیر ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="827"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1164"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="822"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1156"/>
         <source>This session does not contain a screen-share video stream to scan.</source>
         <translation>این جلسه ویدیوی اشتراک‌گذاری صفحه برای اسکن ندارد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="864"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1296"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="859"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1288"/>
         <source>Scanning screen-share video for slides...</source>
         <translation>در حال اسکن ویدیوی اشتراک‌گذاری صفحه برای یافتن اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="924"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="919"/>
         <source>Generating slide preview %1 of %2...</source>
         <translation>در حال ساخت پیش‌نمایش اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1014"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1009"/>
         <source>Detected %1 slides.</source>
         <translation>%1 اسلاید شناسایی شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1201"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1193"/>
         <source>Select at least one detected slide to export.</source>
         <translation>دست‌کم یک اسلاید شناسایی‌شده را برای خروجی انتخاب کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1221"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1213"/>
         <source>This recording uses screen share without native slides. Switch source to Auto-detect or Bookmarks.</source>
         <translation>این ضبط از اشتراک‌گذاری صفحه استفاده می‌کند و اسلاید بومی ندارد. منبع را به «تشخیص خودکار» یا «نشانک‌ها» تغییر دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1297"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1289"/>
         <source>Preparing PDF deck (%1 slides)...</source>
         <translation>در حال آماده‌سازی فایل PDF (%1 اسلاید)...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1363"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1355"/>
         <source>No distinct slides were detected in the screen-share recording.</source>
         <translation>هیچ اسلاید مجزایی در ویدیوی اشتراک‌گذاری صفحه شناسایی نشد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1507"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1499"/>
         <source>Failed to open PDF file for writing.</source>
         <translation>باز کردن فایل PDF برای نوشتن ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1568"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1560"/>
         <source>Rendering slide %1 of %2...</source>
         <translation>در حال پردازش اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1529"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1571"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1521"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1563"/>
         <source>Failed to append page %1 to PDF.</source>
         <translation>افزودن صفحهٔ %1 به فایل PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="711"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1427"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1581"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="706"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1419"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1573"/>
         <source>No screen-share video segment covers timestamp %1.</source>
         <translation>هیچ بخش ویدیویی از اشتراک صفحه زمان %1 را پوشش نمی‌دهد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1447"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1608"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1439"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1600"/>
         <source>Failed to capture video frame at %1.</source>
         <translation>استخراج فریم ویدیو در زمان %1 ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1449"/>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1610"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1441"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1602"/>
         <source>FFmpeg frame capture failed: %1</source>
         <translation>استخراج فریم با FFmpeg ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1640"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1632"/>
         <source>Rendered slide %1 of %2</source>
         <translation>اسلاید %1 از %2 پردازش شد</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1645"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1637"/>
         <source>Failed to finalize PDF document.</source>
         <translation>نهایی‌سازی سند PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1655"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1647"/>
         <source>PDF export produced an empty file.</source>
         <translation>خروجی PDF یک فایل خالی تولید کرد.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1660"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1652"/>
         <source>Failed to save exported PDF: %1</source>
         <translation>ذخیرهٔ فایل PDF خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1723"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1715"/>
         <source>PDF export completed!</source>
         <translation>خروجی PDF با موفقیت انجام شد!</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1740"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1732"/>
         <source>PDF export failed.</source>
         <translation>خروجی PDF ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1422"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1414"/>
         <source>Capturing slide %1 of %2...</source>
         <translation>در حال ثبت اسلاید %1 از %2...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1465"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1457"/>
         <source>Enhancing slides and stitching overlapping pages...</source>
         <translation>در حال بهبود کیفیت اسلایدها و حذف هم‌پوشانی صفحات...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1466"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1458"/>
         <source>Enhancing slide readability...</source>
         <translation>در حال بهبود خوانایی و کنتراست اسلایدها...</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1469"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1461"/>
         <source>No content slides remained after post-processing.</source>
         <translation>پس از پس‌پردازش، هیچ اسلاید محتوایی باقی نماند.</translation>
     </message>
     <message>
-        <location filename="../src/export/DeckPdfExporter.cpp" line="1555"/>
+        <location filename="../src/export/DeckPdfExporter.cpp" line="1547"/>
         <source>Writing PDF page %1 of %2...</source>
         <translation>در حال نوشتن صفحهٔ %1 از %2 در PDF...</translation>
     </message>
@@ -1809,149 +1809,149 @@
 <context>
     <name>LibraryModel</name>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="38"/>
+        <location filename="../src/core/LibraryModel.cpp" line="39"/>
         <source>All</source>
         <translation>همه</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="43"/>
+        <location filename="../src/core/LibraryModel.cpp" line="44"/>
         <source>General</source>
         <translation>عمومی</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="50"/>
+        <location filename="../src/core/LibraryModel.cpp" line="51"/>
         <source>All courses</source>
         <translation>همهٔ دروس</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="488"/>
-        <location filename="../src/core/LibraryModel.cpp" line="524"/>
-        <location filename="../src/core/LibraryModel.cpp" line="600"/>
-        <location filename="../src/core/LibraryModel.cpp" line="699"/>
+        <location filename="../src/core/LibraryModel.cpp" line="464"/>
+        <location filename="../src/core/LibraryModel.cpp" line="500"/>
+        <location filename="../src/core/LibraryModel.cpp" line="576"/>
+        <location filename="../src/core/LibraryModel.cpp" line="675"/>
         <source>Library folder path is not set.</source>
         <translation>مسیر پوشهٔ کتابخانه مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="497"/>
-        <location filename="../src/core/LibraryModel.cpp" line="538"/>
+        <location filename="../src/core/LibraryModel.cpp" line="473"/>
+        <location filename="../src/core/LibraryModel.cpp" line="514"/>
         <source>This name is reserved for system sections.</source>
         <translation>این نام برای بخش‌های سیستمی رزرو شده است.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="502"/>
+        <location filename="../src/core/LibraryModel.cpp" line="478"/>
         <source>Failed to create the library folder.</source>
         <translation>ساخت پوشهٔ کتابخانه ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="507"/>
-        <location filename="../src/core/LibraryModel.cpp" line="548"/>
-        <location filename="../src/core/LibraryModel.cpp" line="617"/>
+        <location filename="../src/core/LibraryModel.cpp" line="483"/>
+        <location filename="../src/core/LibraryModel.cpp" line="524"/>
+        <location filename="../src/core/LibraryModel.cpp" line="593"/>
         <source>Folder path is invalid.</source>
         <translation>مسیر پوشه معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="510"/>
-        <location filename="../src/core/LibraryModel.cpp" line="556"/>
-        <location filename="../src/core/LibraryModel.cpp" line="560"/>
+        <location filename="../src/core/LibraryModel.cpp" line="486"/>
+        <location filename="../src/core/LibraryModel.cpp" line="532"/>
+        <location filename="../src/core/LibraryModel.cpp" line="536"/>
         <source>A folder named &quot;%1&quot; already exists.</source>
         <translation>پوشه‌ای با نام «%1» از قبل وجود دارد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="514"/>
+        <location filename="../src/core/LibraryModel.cpp" line="490"/>
         <source>Failed to create folder &quot;%1&quot;.</source>
         <translation>ساخت پوشهٔ «%1» ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="529"/>
+        <location filename="../src/core/LibraryModel.cpp" line="505"/>
         <source>This category cannot be renamed.</source>
         <translation>این دسته قابل تغییر نام نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="553"/>
+        <location filename="../src/core/LibraryModel.cpp" line="529"/>
         <source>Source folder was not found.</source>
         <translation>پوشهٔ مبدأ پیدا نشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="574"/>
+        <location filename="../src/core/LibraryModel.cpp" line="550"/>
         <source>Failed to rename folder. A file inside it may be locked or in use.</source>
         <translation>تغییر نام پوشه ناموفق بود. ممکن است یکی از فایل‌های داخل آن قفل یا در حال استفاده باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="605"/>
+        <location filename="../src/core/LibraryModel.cpp" line="581"/>
         <source>This category cannot be deleted.</source>
         <translation>این دسته قابل حذف نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="622"/>
+        <location filename="../src/core/LibraryModel.cpp" line="598"/>
         <source>Folder was not found.</source>
         <translation>پوشه پیدا نشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="631"/>
+        <location filename="../src/core/LibraryModel.cpp" line="607"/>
         <source>This folder is not empty. Move or remove the sessions and files inside it first.</source>
         <translation>این پوشه خالی نیست. ابتدا جلسات و فایل‌های داخل آن را منتقل یا حذف کنید.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="635"/>
+        <location filename="../src/core/LibraryModel.cpp" line="611"/>
         <source>Failed to delete folder &quot;%1&quot;.</source>
         <translation>حذف پوشهٔ «%1» ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="652"/>
-        <location filename="../src/core/LibraryModel.cpp" line="704"/>
-        <location filename="../src/core/LibraryModel.cpp" line="764"/>
+        <location filename="../src/core/LibraryModel.cpp" line="628"/>
+        <location filename="../src/core/LibraryModel.cpp" line="680"/>
+        <location filename="../src/core/LibraryModel.cpp" line="740"/>
         <source>Session file path is invalid.</source>
         <translation>مسیر فایل جلسه معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="657"/>
-        <location filename="../src/core/LibraryModel.cpp" line="709"/>
-        <location filename="../src/core/LibraryModel.cpp" line="769"/>
+        <location filename="../src/core/LibraryModel.cpp" line="633"/>
+        <location filename="../src/core/LibraryModel.cpp" line="685"/>
+        <location filename="../src/core/LibraryModel.cpp" line="745"/>
         <source>Session file was not found.</source>
         <translation>فایل جلسه پیدا نشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="669"/>
+        <location filename="../src/core/LibraryModel.cpp" line="645"/>
         <source>Destination path is invalid.</source>
         <translation>مسیر مقصد معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="675"/>
+        <location filename="../src/core/LibraryModel.cpp" line="651"/>
         <source>A file named &quot;%1&quot; already exists in this folder.</source>
         <translation>فایلی با نام «%1» از قبل در این پوشه وجود دارد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="682"/>
+        <location filename="../src/core/LibraryModel.cpp" line="658"/>
         <source>Failed to rename session (the file may be locked or in use): %1</source>
         <translation>تغییر نام جلسه ناموفق بود (ممکن است فایل باز یا قفل باشد): %1</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="723"/>
+        <location filename="../src/core/LibraryModel.cpp" line="699"/>
         <source>Destination folder name is invalid.</source>
         <translation>نام پوشهٔ مقصد معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="727"/>
+        <location filename="../src/core/LibraryModel.cpp" line="703"/>
         <source>Destination folder path is invalid.</source>
         <translation>مسیر پوشهٔ مقصد معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="730"/>
+        <location filename="../src/core/LibraryModel.cpp" line="706"/>
         <source>Failed to create the destination folder.</source>
         <translation>ساخت پوشهٔ مقصد ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="739"/>
+        <location filename="../src/core/LibraryModel.cpp" line="715"/>
         <source>A file named &quot;%1&quot; already exists in the destination folder.</source>
         <translation>فایلی با نام «%1» از قبل در پوشهٔ مقصد وجود دارد.</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="746"/>
+        <location filename="../src/core/LibraryModel.cpp" line="722"/>
         <source>Failed to move session (the file may be locked or in use): %1</source>
         <translation>انتقال جلسه ناموفق بود (ممکن است فایل باز یا قفل باشد): %1</translation>
     </message>
     <message>
-        <location filename="../src/core/LibraryModel.cpp" line="776"/>
+        <location filename="../src/core/LibraryModel.cpp" line="752"/>
         <source>Failed to move file to trash: %1</source>
         <translation>انتقال فایل به سطل زباله ناموفق بود: %1</translation>
     </message>
@@ -2942,159 +2942,159 @@
 <context>
     <name>Main</name>
     <message>
-        <location filename="../qml/Main.qml" line="161"/>
+        <location filename="../qml/Main.qml" line="165"/>
         <source>The class link URL is invalid.</source>
         <translation>آدرس لینک کلاس معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="177"/>
+        <location filename="../qml/Main.qml" line="181"/>
         <source>Injected %1 session; opening class...</source>
         <translation>نشست %1 ثبت شد؛ در حال باز کردن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="179"/>
+        <location filename="../qml/Main.qml" line="183"/>
         <source>Opening class on %1...</source>
         <translation>در حال باز کردن کلاس در %1...</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="201"/>
+        <location filename="../qml/Main.qml" line="205"/>
         <source>Course library opened</source>
         <translation>کتابخانهٔ درس‌ها باز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="201"/>
+        <location filename="../qml/Main.qml" line="205"/>
         <source>Course library closed</source>
         <translation>کتابخانهٔ درس‌ها بسته شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="210"/>
+        <location filename="../qml/Main.qml" line="214"/>
         <source>Chat and transcript panel opened</source>
         <translation>پنل گفت‌وگو و متن کلاس باز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="210"/>
+        <location filename="../qml/Main.qml" line="214"/>
         <source>Chat and transcript panel closed</source>
         <translation>پنل گفت‌وگو و متن کلاس بسته شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="272"/>
+        <location filename="../qml/Main.qml" line="278"/>
         <source>Offline Player tab</source>
         <translation>تب پخش‌کنندهٔ آفلاین</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="297"/>
+        <location filename="../qml/Main.qml" line="303"/>
         <source>LibreConnect — %1</source>
         <translation>LibreConnect — %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="298"/>
+        <location filename="../qml/Main.qml" line="304"/>
         <source>LibreConnect — Native Client &amp; Offline Player</source>
         <translation>LibreConnect — کلاینت نیتیو و پخش‌کنندهٔ آفلاین</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="338"/>
+        <location filename="../qml/Main.qml" line="348"/>
         <source>Speech transcription started</source>
         <translation>تبدیل گفتار به متن آغاز شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="350"/>
+        <location filename="../qml/Main.qml" line="360"/>
         <source>Speech transcription completed</source>
         <translation>تبدیل گفتار به متن کامل شد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="354"/>
+        <location filename="../qml/Main.qml" line="364"/>
         <source>Transcription error: %1</source>
         <translation>خطای تبدیل گفتار به متن: %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="375"/>
+        <location filename="../qml/Main.qml" line="385"/>
         <source>Class loaded: %1</source>
         <translation>کلاس بارگذاری شد: %1</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="479"/>
+        <location filename="../qml/Main.qml" line="489"/>
         <source>Select Adobe Connect Class ZIP</source>
         <translation>انتخاب فایل ⁦ZIP⁩ کلاس ادوبی کانکت</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="480"/>
+        <location filename="../qml/Main.qml" line="490"/>
         <source>ZIP files (*.zip *.ZIP)</source>
         <translation>فایل‌های ZIP (*.zip *.ZIP)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="480"/>
-        <location filename="../qml/Main.qml" line="495"/>
+        <location filename="../qml/Main.qml" line="490"/>
+        <location filename="../qml/Main.qml" line="505"/>
         <source>All files (*)</source>
         <translation>همهٔ فایل‌ها (*)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="489"/>
+        <location filename="../qml/Main.qml" line="499"/>
         <source>Select Instructor PDF (%1)</source>
         <translation>انتخاب فایل ⁦PDF⁩ استاد (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="493"/>
+        <location filename="../qml/Main.qml" line="503"/>
         <source>PDF files (*.pdf *.PDF)</source>
         <translation>فایل‌های PDF (*.pdf *.PDF)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="678"/>
+        <location filename="../qml/Main.qml" line="690"/>
         <source>Class recording saved to library.</source>
         <translation>ضبط کلاس در کتابخانه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="859"/>
+        <location filename="../qml/Main.qml" line="892"/>
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="488"/>
+        <location filename="../qml/Main.qml" line="498"/>
         <source>Select Instructor Slides (%1)</source>
         <translation>انتخاب اسلاید استاد (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="123"/>
+        <location filename="../qml/Main.qml" line="127"/>
         <source>Main navigation toolbar</source>
         <translation>نوار ابزار اصلی ناوبری</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="127"/>
+        <location filename="../qml/Main.qml" line="131"/>
         <source>Course library</source>
         <translation>کتابخانهٔ درس‌ها</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="129"/>
+        <location filename="../qml/Main.qml" line="133"/>
         <source>Class player controls</source>
         <translation>کنترل‌های پخش‌کنندهٔ کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="131"/>
+        <location filename="../qml/Main.qml" line="135"/>
         <source>Class chat and transcript</source>
         <translation>گفت‌وگو و متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="148"/>
-        <location filename="../qml/Main.qml" line="272"/>
+        <location filename="../qml/Main.qml" line="152"/>
+        <location filename="../qml/Main.qml" line="278"/>
         <source>Live Class and Portal tab</source>
         <translation>تب کلاس زنده و سامانه</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="490"/>
+        <location filename="../qml/Main.qml" line="500"/>
         <source>Select Instructor Slides</source>
         <translation>انتخاب اسلاید استاد</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="492"/>
+        <location filename="../qml/Main.qml" line="502"/>
         <source>Slides (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</source>
         <translation>فایل‌های اسلاید (*.pdf *.PDF *.pptx *.PPTX *.ppt *.PPT)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="494"/>
+        <location filename="../qml/Main.qml" line="504"/>
         <source>PowerPoint files (*.pptx *.PPTX *.ppt *.PPT)</source>
         <translation>فایل‌های پاورپوینت (*.pptx *.PPTX *.ppt *.PPT)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="454"/>
+        <location filename="../qml/Main.qml" line="464"/>
         <source>Batch transcription cancelled</source>
         <translation>رونویسی گروهی لغو شد</translation>
     </message>
@@ -4255,6 +4255,220 @@
     </message>
 </context>
 <context>
+    <name>PromptManagerDialog</name>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="711"/>
+        <source>%1 chars · %2 words · ~%3 tokens</source>
+        <translation>%1 کاراکتر · %2 کلمه · حدود %3 توکن</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="387"/>
+        <source>+ New Prompt</source>
+        <translation>+ پرامپت جدید</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="47"/>
+        <location filename="../qml/PromptManagerDialog.qml" line="255"/>
+        <source>AI Study Prompts</source>
+        <translation>پرامپت‌های مطالعهٔ هوش مصنوعی</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="308"/>
+        <source>Auto</source>
+        <translation>خودکار</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="328"/>
+        <source>Auto-save file above:</source>
+        <translation>ذخیرهٔ خودکار فایل بالای:</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="266"/>
+        <source>Close</source>
+        <translation>بستن</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="409"/>
+        <source>Copy</source>
+        <translation>کپی</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="505"/>
+        <source>Custom</source>
+        <translation>دلخواه</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="402"/>
+        <source>Custom prompt created.</source>
+        <translation>پرامپت دلخواه ساخته شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="536"/>
+        <source>Custom prompt deleted.</source>
+        <translation>پرامپت دلخواه حذف شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="531"/>
+        <source>Delete Prompt</source>
+        <translation>حذف پرامپت</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="410"/>
+        <source>Duplicate selected prompt</source>
+        <translation>تکثیر پرامپت انتخاب‌شده</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="683"/>
+        <source>Edit</source>
+        <translation>ویرایش</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="505"/>
+        <source>Edited</source>
+        <translation>ویرایش‌شده</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="173"/>
+        <source>Export AI Prompts (.json)</source>
+        <translation>خروجی پرامپت‌های هوش مصنوعی (.json)</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="838"/>
+        <source>Export JSON...</source>
+        <translation>خروجی JSON...</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="180"/>
+        <source>Failed to export prompts.</source>
+        <translation>ذخیرهٔ خروجی پرامپت‌ها ناموفق بود.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="200"/>
+        <source>Failed to read JSON file.</source>
+        <translation>خواندن فایل JSON ناموفق بود.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="188"/>
+        <source>Import AI Prompts (.json)</source>
+        <translation>ورود پرامپت‌های هوش مصنوعی (.json)</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="832"/>
+        <source>Import JSON...</source>
+        <translation>ورود JSON...</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="196"/>
+        <source>Imported %1 prompt(s).</source>
+        <translation>%1 پرامپت وارد شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="674"/>
+        <source>Insert %1</source>
+        <translation>درج %1</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="198"/>
+        <source>No valid prompts found in file.</source>
+        <translation>پرامپت معتبری در فایل یافت نشد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="334"/>
+        <source>Off</source>
+        <translation>خاموش</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="551"/>
+        <source>Preset restored to factory default.</source>
+        <translation>پریست به حالت پیش‌فرض بازگردانده شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="683"/>
+        <source>Preview</source>
+        <translation>پیش‌نمایش</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="416"/>
+        <source>Prompt duplicated.</source>
+        <translation>پرامپت تکثیر شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="302"/>
+        <source>Prompt language:</source>
+        <translation>زبان پرامپت:</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="134"/>
+        <source>Prompt saved.</source>
+        <translation>پرامپت ذخیره شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="643"/>
+        <source>Prompt short description</source>
+        <translation>توضیح کوتاه پرامپت</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="752"/>
+        <source>Prompt template body</source>
+        <translation>متن قالب پرامپت</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="607"/>
+        <source>Prompt title</source>
+        <translation>عنوان پرامپت</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="180"/>
+        <source>Prompts exported to JSON.</source>
+        <translation>پرامپت‌ها در فایل JSON ذخیره شدند.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="780"/>
+        <source>Rendered prompt preview</source>
+        <translation>پیش‌نمایش پرامپت نهایی</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="546"/>
+        <source>Reset to Default</source>
+        <translation>بازگردانی به پیش‌فرض</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="854"/>
+        <source>Save Changes</source>
+        <translation>ذخیرهٔ تغییرات</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="617"/>
+        <source>Short Description</source>
+        <translation>توضیح کوتاه</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="790"/>
+        <source>Tip: If you omit {{STUDY_PACK}} and {{TRANSCRIPT}}, LibreConnect automatically appends the full class material at the end.</source>
+        <translation>نکته: اگر {{STUDY_PACK}} و {{TRANSCRIPT}} را نگذارید، LibreConnect به‌طور خودکار محتوای کامل کلاس را در انتهای پرامپت اضافه می‌کند.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="581"/>
+        <source>Title</source>
+        <translation>عنوان</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="136"/>
+        <source>Title and prompt body cannot be empty.</source>
+        <translation>عنوان و متن پرامپت نمی‌تواند خالی باشد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="719"/>
+        <source>auto-appended study pack</source>
+        <translation>افزودن خودکار بستهٔ مطالعه</translation>
+    </message>
+    <message>
+        <location filename="../qml/PromptManagerDialog.qml" line="716"/>
+        <source>sample lecture data</source>
+        <translation>دادهٔ نمونهٔ جلسه</translation>
+    </message>
+</context>
+<context>
     <name>ProtocolRegistrar</name>
     <message>
         <location filename="../src/core/ProtocolRegistrar.cpp" line="90"/>
@@ -4448,34 +4662,34 @@
 <context>
     <name>RightSidebarPanel</name>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="22"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="24"/>
         <source>Class chat and transcript</source>
         <translation>گفت‌وگو و متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="44"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="46"/>
         <source>Sidebar tabs</source>
         <translation>تب‌های پنل کناری</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="51"/>
         <location filename="../qml/RightSidebarPanel.qml" line="53"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="55"/>
         <source>Chat</source>
         <translation>چت</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="64"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="66"/>
         <source>Transcript (%1%)</source>
         <translation>متن کلاس (%1٪)</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="65"/>
         <location filename="../qml/RightSidebarPanel.qml" line="67"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="69"/>
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/RightSidebarPanel.qml" line="75"/>
+        <location filename="../qml/RightSidebarPanel.qml" line="77"/>
         <source>Close sidebar</source>
         <translation>بستن پنل کناری</translation>
     </message>
@@ -4541,50 +4755,65 @@
 <context>
     <name>SettingsDialog</name>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="27"/>
-        <location filename="../qml/SettingsDialog.qml" line="88"/>
+        <location filename="../qml/SettingsDialog.qml" line="28"/>
+        <location filename="../qml/SettingsDialog.qml" line="89"/>
         <source>LibreConnect Settings</source>
         <translation>تنظیمات ⁦LibreConnect⁩</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="99"/>
+        <location filename="../qml/SettingsDialog.qml" line="100"/>
         <source>Close</source>
         <translation>بستن</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="154"/>
+        <location filename="../qml/SettingsDialog.qml" line="155"/>
         <source>Language</source>
         <translation>زبان برنامه</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="162"/>
+        <location filename="../qml/SettingsDialog.qml" line="163"/>
         <source>Change the interface language and layout direction immediately.</source>
         <translation>زبان رابط کاربری و جهت چیدمان را بی‌درنگ تغییر می‌دهد.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="197"/>
+        <location filename="../qml/SettingsDialog.qml" line="198"/>
         <source>Language changed to %1.</source>
         <translation>زبان برنامه به %1 تغییر کرد.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="261"/>
+        <location filename="../qml/SettingsDialog.qml" line="286"/>
         <source>Reset to Defaults</source>
         <translation>بازگردانی به پیش‌فرض</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="264"/>
+        <location filename="../qml/SettingsDialog.qml" line="289"/>
         <source>Player settings reset to defaults.</source>
         <translation>تنظیمات پخش‌کننده به حالت پیش‌فرض بازگشتند.</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="273"/>
+        <location filename="../qml/SettingsDialog.qml" line="298"/>
         <source>Done</source>
         <translation>تأیید و بستن</translation>
     </message>
     <message>
-        <location filename="../qml/SettingsDialog.qml" line="192"/>
+        <location filename="../qml/SettingsDialog.qml" line="193"/>
         <source>Failed to switch language.</source>
         <translation>تغییر زبان برنامه انجام نشد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsDialog.qml" line="214"/>
+        <source>AI Study Prompts</source>
+        <translation>پرامپت‌های مطالعهٔ هوش مصنوعی</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsDialog.qml" line="222"/>
+        <source>Customize built-in study presets, create reusable prompt templates, set output language, and configure auto-file threshold.</source>
+        <translation>شخصی‌سازی پریست‌های پیش‌فرض، ساخت قالب‌های پرامپت دلخواه، انتخاب زبان خروجی و تنظیم حد آستانهٔ ذخیرهٔ خودکار فایل.</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsDialog.qml" line="231"/>
+        <source>Manage Prompts...</source>
+        <translation>مدیریت پرامپت‌ها...</translation>
     </message>
 </context>
 <context>
@@ -5426,409 +5655,484 @@
 <context>
     <name>TranscriptPanel</name>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="73"/>
+        <location filename="../qml/TranscriptPanel.qml" line="150"/>
         <source>Export Speech Subtitles (.srt)</source>
         <translation>ذخیرهٔ زیرنویس گفتار (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="76"/>
+        <location filename="../qml/TranscriptPanel.qml" line="153"/>
         <source>SubRip Subtitles (*.srt)</source>
         <translation>زیرنویس SubRip (*.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="82"/>
+        <location filename="../qml/TranscriptPanel.qml" line="159"/>
         <source>SRT subtitles saved.</source>
         <translation>فایل زیرنویس SRT ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="82"/>
+        <location filename="../qml/TranscriptPanel.qml" line="159"/>
         <source>Failed to save SRT file.</source>
         <translation>ذخیرهٔ فایل SRT ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="88"/>
+        <location filename="../qml/TranscriptPanel.qml" line="165"/>
         <source>Export Transcript Text (.txt)</source>
         <translation>ذخیرهٔ متن کلاس (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="91"/>
+        <location filename="../qml/TranscriptPanel.qml" line="168"/>
         <source>Plain Text (*.txt)</source>
         <translation>متن ساده (*.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="94"/>
+        <location filename="../qml/TranscriptPanel.qml" line="171"/>
         <source>Transcript text saved.</source>
         <translation>فایل متنی کلاس ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="94"/>
+        <location filename="../qml/TranscriptPanel.qml" line="171"/>
         <source>Failed to save text file.</source>
         <translation>ذخیرهٔ فایل متنی ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="100"/>
+        <location filename="../qml/TranscriptPanel.qml" line="177"/>
         <source>Export Study Pack (.md)</source>
         <translation>ذخیرهٔ بستهٔ مطالعه (Markdown)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="115"/>
+        <location filename="../qml/TranscriptPanel.qml" line="192"/>
         <source>Markdown study pack saved.</source>
         <translation>فایل Markdown بستهٔ مطالعه ذخیره شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="115"/>
+        <location filename="../qml/TranscriptPanel.qml" line="192"/>
         <source>Failed to save Markdown file.</source>
         <translation>ذخیرهٔ فایل Markdown ناموفق بود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="145"/>
+        <location filename="../qml/TranscriptPanel.qml" line="222"/>
         <source>Transcript</source>
         <translation>متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="163"/>
+        <location filename="../qml/TranscriptPanel.qml" line="240"/>
         <source>%1 words</source>
         <translation>%1 کلمه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="172"/>
+        <location filename="../qml/TranscriptPanel.qml" line="249"/>
         <source>CC On</source>
         <translation>زیرنویس روشن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="172"/>
+        <location filename="../qml/TranscriptPanel.qml" line="249"/>
         <source>CC Off</source>
         <translation>زیرنویس خاموش</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="173"/>
+        <location filename="../qml/TranscriptPanel.qml" line="250"/>
         <source>Live speech subtitles</source>
         <translation>زیرنویس زندهٔ گفتار</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="229"/>
+        <location filename="../qml/TranscriptPanel.qml" line="306"/>
         <source>Search transcript...</source>
         <translation>جست‌وجو در متن کلاس...</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="218"/>
+        <location filename="../qml/TranscriptPanel.qml" line="295"/>
         <source>Search transcript</source>
         <translation>جست‌وجو در متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="244"/>
-        <location filename="../qml/TranscriptPanel.qml" line="522"/>
+        <location filename="../qml/TranscriptPanel.qml" line="321"/>
+        <location filename="../qml/TranscriptPanel.qml" line="599"/>
         <source>Clear</source>
         <translation>پاک کردن</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="269"/>
+        <location filename="../qml/TranscriptPanel.qml" line="346"/>
         <source>Offline transcription is not enabled in this build.</source>
         <translation>رونویسی آفلاین در این بیلد فعال نیست.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="286"/>
+        <location filename="../qml/TranscriptPanel.qml" line="363"/>
         <source>Offline Speech-to-Text (TinyASR)</source>
         <translation>تبدیل گفتار به متن آفلاین (TinyASR)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="297"/>
+        <location filename="../qml/TranscriptPanel.qml" line="374"/>
         <source>Download the ~38 MB on-device Persian-only model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل آفلاین فارسی (حدود ۳۸ مگابایت) را یک بار دانلود کنید تا متن قابل جستجو و زیرنویس SRT کاملاً بدون اینترنت ساخته شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="298"/>
+        <location filename="../qml/TranscriptPanel.qml" line="375"/>
         <source>Download the ~33 MB on-device Persian + English model once to generate searchable transcripts and SRT subtitles completely offline.</source>
         <translation>مدل فارسی و انگلیسی (حدود ۳۳ مگابایت) را یک بار دانلود کنید تا متن قابل جست‌وجو و زیرنویس SRT کلاس‌ها را کاملاً آفلاین بسازید.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="314"/>
+        <location filename="../qml/TranscriptPanel.qml" line="391"/>
         <source>Download Model (~38 MB)</source>
         <translation>دانلود مدل (حدود ۳۸ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="315"/>
+        <location filename="../qml/TranscriptPanel.qml" line="392"/>
         <source>Download Model (~33 MB)</source>
         <translation>دانلود مدل (حدود ۳۳ مگابایت)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="322"/>
-        <location filename="../qml/TranscriptPanel.qml" line="561"/>
+        <location filename="../qml/TranscriptPanel.qml" line="399"/>
+        <location filename="../qml/TranscriptPanel.qml" line="638"/>
         <source>Cancel</source>
         <translation>لغو</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="382"/>
+        <location filename="../qml/TranscriptPanel.qml" line="459"/>
         <source>Generate an offline searchable transcript and live subtitles for this class.</source>
         <translation>تولید متن قابل جست‌وجو و زیرنویس زنده برای این کلاس به صورت کاملاً آفلاین.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="383"/>
+        <location filename="../qml/TranscriptPanel.qml" line="460"/>
         <source>Open a class ZIP archive first to generate a transcript.</source>
         <translation>ابتدا فایل ZIP یک کلاس را باز کنید تا متن آن تولید شود.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="394"/>
+        <location filename="../qml/TranscriptPanel.qml" line="471"/>
         <source>Transcribe Class</source>
         <translation>تولید متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="423"/>
+        <location filename="../qml/TranscriptPanel.qml" line="500"/>
         <source>Transcript segments</source>
         <translation>بخش‌های متن کلاس</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="447"/>
+        <location filename="../qml/TranscriptPanel.qml" line="524"/>
         <source>Press Enter to jump to this segment</source>
         <translation>برای پرش به این بخش Enter بزنید</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="512"/>
+        <location filename="../qml/TranscriptPanel.qml" line="589"/>
         <source>No matches found for &quot;%1&quot;</source>
         <translation>نتیجه‌ای برای «%1» پیدا نشد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="551"/>
+        <location filename="../qml/TranscriptPanel.qml" line="628"/>
         <source>%1 (%2x)</source>
         <translation>%1 (%2 برابر)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="602"/>
+        <location filename="../qml/TranscriptPanel.qml" line="754"/>
         <source>Copy for AI ▾</source>
         <translation>کپی برای AI ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="638"/>
+        <location filename="../qml/TranscriptPanel.qml" line="790"/>
         <source>Include timestamps [MM:SS]</source>
         <translation>همراه با زمان‌بندی [MM:SS]</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="649"/>
+        <location filename="../qml/TranscriptPanel.qml" line="801"/>
         <source>Include class chat (%1)</source>
         <translation>شامل چت کلاس (%1 پیام)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="650"/>
+        <location filename="../qml/TranscriptPanel.qml" line="802"/>
         <source>Include class chat (none)</source>
         <translation>شامل چت کلاس (خالی)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="679"/>
+        <location filename="../qml/TranscriptPanel.qml" line="35"/>
         <source>Structured Lecture Notes</source>
         <translation>جزوهٔ کامل و ساختارمند</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="680"/>
+        <location filename="../qml/TranscriptPanel.qml" line="35"/>
         <source>Clean headings, LaTeX equations &amp; fixed terms</source>
         <translation>سرفصل‌بندی، فرمول‌های LaTeX و اصلاح اصطلاحات</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="684"/>
+        <location filename="../qml/TranscriptPanel.qml" line="36"/>
         <source>Quick Summary &amp; Timeline</source>
         <translation>فهرست موضوعی و خلاصهٔ سریع</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="685"/>
+        <location filename="../qml/TranscriptPanel.qml" line="36"/>
         <source>1-page overview + timestamped topic map</source>
         <translation>خلاصهٔ یک‌صفحه‌ای + نقشهٔ زمانی مباحث</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="689"/>
+        <location filename="../qml/TranscriptPanel.qml" line="37"/>
         <source>Exam Hints &amp; Practice Questions</source>
         <translation>نکات امتحانی و بانک سوال</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="690"/>
+        <location filename="../qml/TranscriptPanel.qml" line="37"/>
         <source>Emphasized traps + conceptual &amp; problem Q&amp;A</source>
         <translation>نکات مهم استاد + سوالات مفهومی و تحلیلی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="694"/>
+        <location filename="../qml/TranscriptPanel.qml" line="38"/>
         <source>Formula Sheet &amp; Glossary</source>
         <translation>فرمول‌نامه و واژه‌نامهٔ دوزبانه</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="695"/>
+        <location filename="../qml/TranscriptPanel.qml" line="38"/>
         <source>Equations, units &amp; bilingual terminology</source>
         <translation>روابط، واحدها و جدول اصطلاحات فارسی/انگلیسی</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="699"/>
+        <location filename="../qml/TranscriptPanel.qml" line="39"/>
         <source>Anki Flashcards (TSV)</source>
         <translation>فلش‌کارت Anki (فرمت TSV)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="700"/>
+        <location filename="../qml/TranscriptPanel.qml" line="39"/>
         <source>Ready-to-import active recall cards</source>
         <translation>کارت‌های پرسش و پاسخ آماده برای ایمپورت</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="735"/>
-        <source>AI prompt + transcript copied.</source>
-        <translation>پرامپت آماده همراه با متن جلسه کپی شد.</translation>
-    </message>
-    <message>
-        <location filename="../qml/TranscriptPanel.qml" line="797"/>
+        <location filename="../qml/TranscriptPanel.qml" line="997"/>
         <source>Copy plain text only</source>
         <translation>فقط کپی متن ساده</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="801"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1001"/>
         <source>Transcript copied to clipboard.</source>
         <translation>متن کلاس در کلیپ‌بورد کپی شد.</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="812"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1013"/>
         <source>Export ▾</source>
         <translation>خروجی ▾</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="845"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1046"/>
         <source>Markdown Study Pack (.md)</source>
         <translation>بستهٔ مطالعه (.md)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="858"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1059"/>
         <source>Subtitles (.srt)</source>
         <translation>زیرنویس (.srt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="870"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1071"/>
         <source>Plain Text (.txt)</source>
         <translation>متن ساده (.txt)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="887"/>
+        <location filename="../qml/TranscriptPanel.qml" line="1088"/>
         <source>Re-run</source>
         <translation>اجرای مجدد</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="661"/>
+        <location filename="../qml/TranscriptPanel.qml" line="813"/>
         <source>Align by slides &amp; bookmarks (%1)</source>
         <translation>هم‌ترازی با اسلایدها و نشانک‌ها (%1)</translation>
     </message>
     <message>
-        <location filename="../qml/TranscriptPanel.qml" line="662"/>
+        <location filename="../qml/TranscriptPanel.qml" line="814"/>
         <source>Align by slides &amp; bookmarks (none)</source>
         <translation>هم‌ترازی با اسلایدها و نشانک‌ها (موجود نیست)</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="41"/>
+        <source>Academic adaptation preserving exact technical terms</source>
+        <translation>برگردان علمی دوزبانه با حفظ اصطلاحات دقیق کتاب درسی</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="835"/>
+        <source>Auto</source>
+        <translation>خودکار</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="41"/>
+        <source>Bilingual Study &amp; Terminology</source>
+        <translation>ترجمه و تطبیق دوزبانه</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="79"/>
+        <source>Copied (%1 words · ~%2 tokens).</source>
+        <translation>کپی شد (%1 کلمه · حدود %2 توکن).</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="723"/>
+        <source>Copy Full Text</source>
+        <translation>کپی کل متن</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="952"/>
+        <source>Custom</source>
+        <translation>دلخواه</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="702"/>
+        <source>Dismiss</source>
+        <translation>بستن اعلان</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="952"/>
+        <source>Edited</source>
+        <translation>ویرایش‌شده</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="691"/>
+        <source>Long lecture (~%1 tokens): saved %2 and copied prompt instructions.</source>
+        <translation>جلسه طولانی است (حدود %1 توکن): فایل %2 ذخیره و دستورالعمل پرامپت کپی شد.</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="987"/>
+        <source>Manage Prompts...</source>
+        <translation>مدیریت پرامپت‌ها...</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="996"/>
+        <source>Plain Text</source>
+        <translation>متن ساده</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="826"/>
+        <source>Prompt lang:</source>
+        <translation>زبان پرامپت:</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="40"/>
+        <source>Quarto / XeLaTeX Booklet (.qmd)</source>
+        <translation>جزوهٔ Quarto / XeLaTeX</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="40"/>
+        <source>Ready-to-compile .qmd with YAML, callouts &amp; LaTeX</source>
+        <translation>فایل .qmd آمادهٔ کامپایل با YAML، باکس نکته و LaTeX</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="717"/>
+        <source>Reveal File</source>
+        <translation>نمایش فایل در پوشه</translation>
+    </message>
+    <message>
+        <location filename="../qml/TranscriptPanel.qml" line="74"/>
+        <source>Saved study pack (~%1 tokens) &amp; copied prompt.</source>
+        <translation>بستهٔ مطالعه ذخیره (حدود %1 توکن) و پرامپت کپی شد.</translation>
     </message>
 </context>
 <context>
     <name>VideoExporter</name>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="215"/>
+        <location filename="../src/export/VideoExporter.cpp" line="216"/>
         <source>DeepFilterNet3 studio denoising (part %1 of %2)...</source>
         <translation>حذف نویز استودیویی ⁦DeepFilterNet3⁩ (بخش %1 از %2)...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="387"/>
+        <location filename="../src/export/VideoExporter.cpp" line="382"/>
         <source>Canceling export...</source>
         <translation>در حال لغو خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="459"/>
+        <location filename="../src/export/VideoExporter.cpp" line="451"/>
         <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را با دستور ⁦winget install Gyan.FFmpeg⁩ نصب کنید، یا فایل ⁦ffmpeg.exe⁩ را در مسیر ⁦PATH⁩ یا کنار ⁦libreconnect.exe⁩ قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="461"/>
+        <location filename="../src/export/VideoExporter.cpp" line="453"/>
         <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً ⁦sudo apt install ffmpeg⁩، ⁦sudo dnf install ffmpeg⁩ یا ⁦sudo pacman -S ffmpeg⁩).</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="469"/>
+        <location filename="../src/export/VideoExporter.cpp" line="461"/>
         <source>Open a session ZIP file in the player first.</source>
         <translation>ابتدا فایل ⁦ZIP⁩ جلسه را در پخش‌کننده باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="477"/>
+        <location filename="../src/export/VideoExporter.cpp" line="469"/>
         <source>Output file path is not set.</source>
         <translation>مسیر فایل خروجی مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="492"/>
+        <location filename="../src/export/VideoExporter.cpp" line="484"/>
         <source>Failed to create output directory: %1</source>
         <translation>ساخت پوشهٔ خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="536"/>
+        <location filename="../src/export/VideoExporter.cpp" line="528"/>
         <source>Preparing export...</source>
         <translation>در حال آماده‌سازی خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="725"/>
+        <location filename="../src/export/VideoExporter.cpp" line="717"/>
         <source>Mixing and building audio file...</source>
         <translation>در حال ترکیب و ساخت فایل صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="726"/>
+        <location filename="../src/export/VideoExporter.cpp" line="718"/>
         <source>Rendering screen-share video with FFmpeg...</source>
         <translation>در حال رندر ویدیوی اسکرین‌شیر با ⁦FFmpeg⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="736"/>
-        <location filename="../src/export/VideoExporter.cpp" line="813"/>
+        <location filename="../src/export/VideoExporter.cpp" line="728"/>
+        <location filename="../src/export/VideoExporter.cpp" line="805"/>
         <source>Failed to start FFmpeg: %1</source>
         <translation>اجرای ⁦FFmpeg⁩ ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="764"/>
+        <location filename="../src/export/VideoExporter.cpp" line="756"/>
         <source>Exporting audio...</source>
         <translation>در حال ساخت خروجی صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="765"/>
+        <location filename="../src/export/VideoExporter.cpp" line="757"/>
         <source>Rendering video...</source>
         <translation>در حال رندر ویدیو...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="780"/>
+        <location filename="../src/export/VideoExporter.cpp" line="772"/>
         <source>FFmpeg export stopped with exit code %1.</source>
         <translation>خروجی ⁦FFmpeg⁩ با کد خروج %1 متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="781"/>
-        <location filename="../src/export/VideoExporter.cpp" line="940"/>
+        <location filename="../src/export/VideoExporter.cpp" line="773"/>
+        <location filename="../src/export/VideoExporter.cpp" line="932"/>
         <source>FFmpeg error: %1</source>
         <translation>خطای ⁦FFmpeg⁩: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="805"/>
+        <location filename="../src/export/VideoExporter.cpp" line="797"/>
         <source>Starting whiteboard and PDF renderer...</source>
         <translation>در حال راه‌اندازی موتور رندر وایت‌برد و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="911"/>
+        <location filename="../src/export/VideoExporter.cpp" line="903"/>
         <source>Rendering whiteboard and PDF frames...</source>
         <translation>در حال رندر فریم‌های تخته و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="919"/>
+        <location filename="../src/export/VideoExporter.cpp" line="911"/>
         <source>Finalizing MP4 file (FastStart)...</source>
         <translation>در حال نهایی‌سازی فایل ⁦MP4 (FastStart)⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="939"/>
+        <location filename="../src/export/VideoExporter.cpp" line="931"/>
         <source>Video render stopped with FFmpeg error (code %1).</source>
         <translation>رندر ویدیو با خطای ⁦FFmpeg⁩ (کد %1) متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="966"/>
+        <location filename="../src/export/VideoExporter.cpp" line="958"/>
         <source>Failed to move final export file: %1</source>
         <translation>انتقال فایل نهایی خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="970"/>
+        <location filename="../src/export/VideoExporter.cpp" line="962"/>
         <source>The output file was not created or its size is invalid.</source>
         <translation>فایل خروجی ساخته نشد یا حجم آن معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="990"/>
+        <location filename="../src/export/VideoExporter.cpp" line="982"/>
         <source>Export completed successfully.</source>
         <translation>خروجی با موفقیت ساخته شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1001"/>
+        <location filename="../src/export/VideoExporter.cpp" line="993"/>
         <source>Export canceled.</source>
         <translation>خروجی لغو شد.</translation>
     </message>

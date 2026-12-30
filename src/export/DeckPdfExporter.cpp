@@ -1,4 +1,5 @@
 #include "DeckPdfExporter.h"
+#include "ExportPathUtils.h"
 
 #include "AppSettings.h"
 #include "DeckSlideExtractor.h"
@@ -478,22 +479,16 @@ QString DeckPdfExporter::suggestOutputPath(TimelineEngine *engine, const QString
     QString baseName = QStringLiteral("libreconnect_slides");
     QString dirPath = defaultDir.trimmed();
 
+    QString archivePath;
     if (engine && engine->loaded()) {
-        const QFileInfo zipInfo(engine->archivePath());
+        archivePath = engine->archivePath();
+        const QFileInfo zipInfo(archivePath);
         if (!zipInfo.completeBaseName().isEmpty()) {
             baseName = zipInfo.completeBaseName() + QStringLiteral("_slides");
         }
-        if (zipInfo.exists() && !zipInfo.absolutePath().isEmpty()) {
-            dirPath = zipInfo.absolutePath();
-        }
     }
-
-    if (dirPath.isEmpty()) {
-        dirPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        if (dirPath.isEmpty()) {
-            dirPath = QDir::homePath();
-        }
-    }
+    dirPath = LibreConnect::resolveExportDirectory(
+        archivePath, dirPath, LibreConnect::ExportCategory::Slides, false);
 
     return QDir::cleanPath(QDir(dirPath).filePath(baseName + QStringLiteral(".pdf")));
 }
@@ -1073,10 +1068,7 @@ void DeckPdfExporter::openOutputFolder() const
     if (m_outputFilePath.isEmpty()) {
         return;
     }
-    const QString dir = QFileInfo(m_outputFilePath).absolutePath();
-    if (!dir.isEmpty()) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
-    }
+    LibreConnect::revealInFileManager(m_outputFilePath);
 }
 
 void DeckPdfExporter::openOutputFile() const

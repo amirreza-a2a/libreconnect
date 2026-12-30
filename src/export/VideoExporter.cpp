@@ -1,4 +1,5 @@
 #include "VideoExporter.h"
+#include "ExportPathUtils.h"
 
 #include "AudioFilterChain.h"
 #include "ChatModel.h"
@@ -312,22 +313,16 @@ QString VideoExporter::suggestOutputPath(TimelineEngine *engine,
     QString baseName = QStringLiteral("libreconnect_export");
     QString dirPath = defaultDir.trimmed();
 
+    QString archivePath;
     if (engine && engine->loaded()) {
-        const QFileInfo zipInfo(engine->archivePath());
+        archivePath = engine->archivePath();
+        const QFileInfo zipInfo(archivePath);
         if (!zipInfo.completeBaseName().isEmpty()) {
             baseName = zipInfo.completeBaseName();
         }
-        if (zipInfo.exists() && !zipInfo.absolutePath().isEmpty()) {
-            dirPath = zipInfo.absolutePath();
-        }
     }
-
-    if (dirPath.isEmpty()) {
-        dirPath = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-        if (dirPath.isEmpty()) {
-            dirPath = QDir::homePath();
-        }
-    }
+    dirPath = LibreConnect::resolveExportDirectory(
+        archivePath, dirPath, LibreConnect::ExportCategory::Media, false);
 
     const LibreConnect::ExportPreset preset = LibreConnect::parseExportPreset(presetId);
     const LibreConnect::PresetSpec spec = LibreConnect::presetSpec(preset);
@@ -396,10 +391,7 @@ void VideoExporter::openOutputFolder() const
     if (m_outputFilePath.isEmpty()) {
         return;
     }
-    const QString dir = QFileInfo(m_outputFilePath).absolutePath();
-    if (!dir.isEmpty()) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
-    }
+    LibreConnect::revealInFileManager(m_outputFilePath);
 }
 
 void VideoExporter::openOutputFile() const

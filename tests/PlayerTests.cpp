@@ -58,6 +58,7 @@ private slots:
     void testBatchTranscriptQueueSkipCancelAndFailure();
     void testTranscriptCacheMigrationAfterFileMove();
     void testSilenceSkipperVadWordsAndFfmpegParsing();
+    void testCustomPromptTemplatesAndTokenEstimation();
     void testTranscriptEngineRealNativeAudio();
 
 private:
@@ -1963,6 +1964,90 @@ void PlayerTests::testTranscriptEngineRealNativeAudio()
     reloaded.loadSession(&timeline, QStringLiteral("en-fa"));
     QVERIFY(reloaded.loadedFromCache());
     QCOMPARE(reloaded.model()->wordCount(), engine.model()->wordCount());
+}
+
+void PlayerTests::testCustomPromptTemplatesAndTokenEstimation()
+{
+    using namespace LibreConnect;
+
+    StudyExportInput in;
+    in.classTitle = QStringLiteral("مدارهای الکتریکی ۲ - جلسه ۵.zip");
+    in.totalDurationSec = 5400.0;
+    in.includeTimestamps = true;
+    in.includeChat = true;
+    in.groupBySlides = true;
+    in.language = QStringLiteral("fa");
+    in.companionPdfFileName = QStringLiteral("Circuits2_L05_slides.pdf");
+    in.segments = {
+        {10.0, 25.0, QStringLiteral("در این جلسه تبدیل لاپلاس و تابع تبدیل را بررسی می‌کنیم."), true},
+        {40.0, 58.0, QStringLiteral("قطب‌های سیستم پایداری مدار را مشخص می‌کنند."), false}
+    };
+    ChatEntry sampleMsg;
+    sampleMsg.recordingTimeSec = 45.0;
+    sampleMsg.sender = QStringLiteral("Reza");
+    sampleMsg.text = QStringLiteral("استاد تمرین ۳ تا کی مهلت داره؟");
+    in.chatMessages = {sampleMsg};
+    DeckSlide s1;
+    s1.startSec = 5.0;
+    s1.endSec = 60.0;
+    s1.title = QStringLiteral("Laplace Transform");
+    s1.hasCustomTitle = true;
+    in.slides = {s1};
+
+    // 1) All 7 built-in presets render cleanly in FA & EN, including new quarto & bilingual + Anki headers
+    const auto presets = builtInAiPromptList();
+    QCOMPARE(presets.size(), 7);
+    for (const auto &info : presets) {
+        in.language = QStringLiteral("fa");
+        const QString faPrompt = buildAiStudyPrompt(info.id, in);
+        QVERIFY(faPrompt.contains(QStringLiteral("<lecture_material>")));
+        QVERIFY(faPrompt.contains(QStringLiteral("Circuits2_L05_slides.pdf")));
+        if (info.id == QLatin1String("anki")) {
+            QVERIFY(faPrompt.contains(QStringLiteral("#separator:tab")));
+            QVERIFY(faPrompt.contains(QStringLiteral("#html:true")));
+            QVERIFY(faPrompt.contains(QStringLiteral("#tags column:3")));
+        }
+        if (info.id == QLatin1String("quarto")) {
+            QVERIFY(faPrompt.contains(QStringLiteral("xelatex")));
+        }
+
+        in.language = QStringLiteral("en");
+        const QString enPrompt = buildAiStudyPrompt(info.id, in);
+        QVERIFY(enPrompt.contains(QStringLiteral("<lecture_material>")));
+    }
+
+    // 2) Placeholder substitution & smart fallback when {{STUDY_PACK}}/{{TRANSCRIPT}} omitted
+    in.language = QStringLiteral("fa");
+    const RenderedPromptResult explicitRes = renderAiPromptTemplate(
+        QStringLiteral("Title={{TITLE}}|Dur={{DURATION}}|PDF={{COMPANION_PDF}}|Lang={{LANGUAGE}}\n{{SLIDES_INDEX}}\n{{CHAT}}\n{{TRANSCRIPT}}"),
+        in);
+    QVERIFY(!explicitRes.appendedFallbackMaterial);
+    QVERIFY(explicitRes.text.contains(QStringLiteral("Title=مدارهای الکتریکی ۲ - جلسه ۵")));
+    QVERIFY(explicitRes.text.contains(QStringLiteral("Dur=1:30:00")));
+    QVERIFY(explicitRes.text.contains(QStringLiteral("PDF=Circuits2_L05_slides.pdf")));
+    QVERIFY(explicitRes.text.contains(QStringLiteral("Reza")));
+    QVERIFY(explicitRes.estimatedTokens > 0);
+    QVERIFY(explicitRes.wordCount > 0);
+
+    const RenderedPromptResult fallbackRes = renderAiPromptTemplate(
+        QStringLiteral("فقط ۵ نکتهٔ طلایی این جلسه را بولت‌بندی کن."),
+        in);
+    QVERIFY(fallbackRes.appendedFallbackMaterial);
+    QVERIFY(fallbackRes.text.contains(QStringLiteral("<lecture_material>")));
+    QVERIFY(fallbackRes.text.contains(QStringLiteral("تبدیل لاپلاس")));
+
+    // 3) Companion file-attachment prompt strips huge study material and references saved file
+    const QString attachPrompt = buildFileAttachmentPrompt(
+        defaultAiPromptTemplate(QStringLiteral("notes"), QStringLiteral("fa")),
+        in,
+        QStringLiteral("Circuits2_L05_study_pack.md"));
+    QVERIFY(attachPrompt.contains(QStringLiteral("Circuits2_L05_study_pack.md")));
+    QVERIFY(!attachPrompt.contains(QStringLiteral("تبدیل لاپلاس")));
+
+    // 4) Script-aware token estimation: Persian text produces more tokens per char than ASCII
+    const QString asciiSample(400, QLatin1Char('a'));
+    const QString persianSample(400, QChar(0x0627)); // Alef
+    QVERIFY(estimatePromptTokens(persianSample) > estimatePromptTokens(asciiSample));
 }
 
 QTEST_MAIN(PlayerTests)

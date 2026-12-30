@@ -146,8 +146,12 @@ qt_add_qml_module(libreconnect_lib
     SOURCES
         src/core/AccessibilityAnnouncer.h
         src/core/AccessibilityAnnouncer.cpp
+        src/core/AiPromptStore.h
+        src/core/AiPromptStore.cpp
         src/core/AppSettings.h
         src/core/AppSettings.cpp
+        src/core/ExportPathUtils.h
+        src/core/ExportPathUtils.cpp
         src/core/AudioFilterChain.h
         src/core/AudioFilterChain.cpp
         src/core/DeepFilterManager.h
@@ -258,6 +262,7 @@ qt_add_qml_module(libreconnect_lib
         qml/PlayerView.qml
         qml/ChatPanel.qml
         qml/TranscriptPanel.qml
+        qml/PromptManagerDialog.qml
         qml/RightSidebarPanel.qml
         qml/WebProfileHost.qml
         qml/LiveClassToolbar.qml

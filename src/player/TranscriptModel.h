@@ -8,9 +8,11 @@
 
 #include "SrtSubtitleWriter.h"
 
+class AiPromptStore;
 class AppSettings;
 class DeckPdfExporter;
 class TimelineEngine;
+Q_MOC_INCLUDE("AiPromptStore.h")
 Q_MOC_INCLUDE("AppSettings.h")
 Q_MOC_INCLUDE("DeckPdfExporter.h")
 Q_MOC_INCLUDE("TimelineEngine.h")
@@ -101,6 +103,25 @@ public:
                                   AppSettings *appSettings = nullptr,
                                   DeckPdfExporter *deckExporter = nullptr,
                                   bool groupBySlides = true) const;
+    Q_INVOKABLE QVariantMap dispatchAiPrompt(const QString &promptId,
+                                             TimelineEngine *timeline,
+                                             AiPromptStore *promptStore,
+                                             bool includeTimestamps = true,
+                                             bool includeChat = true,
+                                             const QString &uiLanguage = QStringLiteral("fa"),
+                                             AppSettings *appSettings = nullptr,
+                                             DeckPdfExporter *deckExporter = nullptr,
+                                             bool groupBySlides = true,
+                                             bool forceClipboard = false) const;
+    Q_INVOKABLE QVariantMap previewAiPrompt(const QString &templateBody,
+                                            TimelineEngine *timeline,
+                                            bool includeTimestamps = true,
+                                            bool includeChat = true,
+                                            const QString &effectiveLanguage = QStringLiteral("fa"),
+                                            AppSettings *appSettings = nullptr,
+                                            DeckPdfExporter *deckExporter = nullptr,
+                                            bool groupBySlides = true) const;
+    Q_INVOKABLE bool revealFileInManager(const QString &filePath) const;
     Q_INVOKABLE bool copyToClipboard(const QString &text) const;
 
 signals:

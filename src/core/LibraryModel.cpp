@@ -1,5 +1,6 @@
 #include "LibraryModel.h"
 #include "AppSettings.h"
+#include "ExportPathUtils.h"
 #include "FormatUtils.h"
 
 #include <QCalendar>
@@ -286,32 +287,7 @@ void LibraryModel::openDownloadsFolder() const
 
 void LibraryModel::revealInFileManager(const QString &filePath) const
 {
-    const QString clean = QDir::cleanPath(filePath.trimmed());
-    if (clean.isEmpty()) {
-        return;
-    }
-    const QFileInfo fi(clean);
-    const QString parentDir = fi.absolutePath();
-    if (parentDir.isEmpty() || !QFileInfo::exists(parentDir)) {
-        return;
-    }
-
-#ifdef Q_OS_WIN
-    if (fi.exists()) {
-        if (QProcess::startDetached(
-                QStringLiteral("explorer.exe"),
-                {QStringLiteral("/select,") + QDir::toNativeSeparators(fi.absoluteFilePath())})) {
-            return;
-        }
-    }
-#elif defined(Q_OS_MACOS)
-    if (fi.exists()) {
-        if (QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), fi.absoluteFilePath()})) {
-            return;
-        }
-    }
-#endif
-    QDesktopServices::openUrl(QUrl::fromLocalFile(parentDir));
+    LibreConnect::revealInFileManager(filePath);
 }
 
 void LibraryModel::rebuildCourseMetadata()

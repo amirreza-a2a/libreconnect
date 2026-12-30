@@ -13,6 +13,8 @@ ApplicationWindow {
     property var instanceGuard: null
     required property AppSettings settingsStore
     required property TranslationManager translationStore
+    property AiPromptStore promptStore: null
+    readonly property AiPromptStore activePromptStore: root.promptStore ? root.promptStore : fallbackPromptStore
     property string pendingLiveUrl: ""
     property string pendingLiveRawUrl: ""
     property string toastMessage: ""
@@ -22,6 +24,7 @@ ApplicationWindow {
     property bool showLanguagePicker: false
     property bool showMissingPdfPrompt: false
     property bool showSettings: false
+    property bool showPromptManager: false
     property bool showBatchDownload: false
     property bool showExportDialog: false
     property bool fullscreenMode: false
@@ -42,6 +45,7 @@ ApplicationWindow {
     readonly property bool modalOpen: root.showLanguagePicker
                                       || root.showMissingPdfPrompt
                                       || root.showSettings
+                                      || root.showPromptManager
                                       || root.showBatchDownload
                                       || root.showExportDialog
                                       || libraryPanel.modalOpen
@@ -239,7 +243,9 @@ ApplicationWindow {
         if (root.showLanguagePicker) {
             return
         }
-        if (root.showSettings) {
+        if (root.showPromptManager) {
+            root.showPromptManager = false
+        } else if (root.showSettings) {
             root.showSettings = false
         } else if (root.showExportDialog) {
             root.showExportDialog = false
@@ -305,6 +311,10 @@ ApplicationWindow {
     AccessibilityAnnouncer {
         id: a11y
         liveRegionTarget: a11yLiveRegion
+    }
+
+    AiPromptStore {
+        id: fallbackPromptStore
     }
 
     // Off-screen polite/assertive live region for Qt 6.4-6.7 AT-SPI2 / Orca compatibility
@@ -647,10 +657,12 @@ ApplicationWindow {
                     timelineEngine: engine
                     appSettings: settingsStore
                     deckPdfExporter: deckPdfStore
+                    promptStore: root.activePromptStore
                     onSeekToRecordingTime: (recordingSec) => {
                         playerView.seekToSeconds(recordingSec)
                     }
                     onCloseRequested: settingsStore.chatPanelVisible = false
+                    onManagePromptsRequested: root.showPromptManager = true
                 }
             }
 
@@ -757,10 +769,12 @@ ApplicationWindow {
                             timelineEngine: engine
                             appSettings: settingsStore
                             deckPdfExporter: deckPdfStore
+                            promptStore: root.activePromptStore
                             onSeekToRecordingTime: (recordingSec) => {
                                 playerView.seekToSeconds(recordingSec)
                             }
                             onCloseRequested: settingsStore.chatPanelVisible = false
+                            onManagePromptsRequested: root.showPromptManager = true
                         }
                     }
                 }
@@ -839,6 +853,25 @@ ApplicationWindow {
                     tinyAsrManager: tinyAsrStore
                     webSession: sessionManager
                     onClosed: root.showSettings = false
+                    onManagePromptsRequested: root.showPromptManager = true
+                }
+            }
+        }
+
+        // AI Study Prompt Manager Dialog
+        Loader {
+            id: promptManagerLoader
+            anchors.fill: parent
+            active: root.showPromptManager
+            z: 65
+            sourceComponent: Component {
+                PromptManagerDialog {
+                    promptStore: root.activePromptStore
+                    appSettings: settingsStore
+                    transcriptEngine: transcriptStore
+                    timelineEngine: engine
+                    deckPdfExporter: deckPdfStore
+                    onClosed: root.showPromptManager = false
                 }
             }
         }

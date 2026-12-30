@@ -11,11 +11,13 @@ Rectangle {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
     property DeckPdfExporter deckPdfExporter: null
+    property AiPromptStore promptStore: null
 
     property int activeTab: 0 // 0 = Chat, 1 = Transcript
 
     signal seekToRecordingTime(double recordingSec)
     signal closeRequested()
+    signal managePromptsRequested()
 
     color: "#0f131d"
     Accessible.role: Accessible.Pane
@@ -102,7 +104,9 @@ Rectangle {
                 timelineEngine: root.timelineEngine
                 appSettings: root.appSettings
                 deckPdfExporter: root.deckPdfExporter
+                promptStore: root.promptStore
                 onSeekToRecordingTime: (recordingSec) => root.seekToRecordingTime(recordingSec)
+                onManagePromptsRequested: root.managePromptsRequested()
             }
         }
     }

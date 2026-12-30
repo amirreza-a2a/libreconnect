@@ -12,8 +12,73 @@ Rectangle {
     required property TimelineEngine timelineEngine
     required property AppSettings appSettings
     property DeckPdfExporter deckPdfExporter: null
+    property AiPromptStore promptStore: null
 
     readonly property bool isRtl: Qt.application.layoutDirection === Qt.RightToLeft
+    property int promptListRevision: 0
+    property string autoSavedFilePath: ""
+    property string autoSavedFileName: ""
+    property int autoSavedTokens: 0
+    property string lastDispatchedPromptId: ""
+
+    readonly property string effectivePromptLang: root.promptStore
+        ? root.promptStore.resolveEffectiveLanguage(root.appSettings ? root.appSettings.uiLanguage : "fa")
+        : (root.appSettings ? root.appSettings.uiLanguage : "fa")
+
+    readonly property var aiPromptEntries: {
+        const _rev = root.promptListRevision
+        const _lang = root.effectivePromptLang
+        if (root.promptStore) {
+            return root.promptStore.promptsForLanguage(_lang)
+        }
+        return [
+            { id: "notes", title: qsTr("Structured Lecture Notes"), subtitle: qsTr("Clean headings, LaTeX equations & fixed terms"), isBuiltIn: true, isModified: false },
+            { id: "summary", title: qsTr("Quick Summary & Timeline"), subtitle: qsTr("1-page overview + timestamped topic map"), isBuiltIn: true, isModified: false },
+            { id: "exam", title: qsTr("Exam Hints & Practice Questions"), subtitle: qsTr("Emphasized traps + conceptual & problem Q&A"), isBuiltIn: true, isModified: false },
+            { id: "formulas", title: qsTr("Formula Sheet & Glossary"), subtitle: qsTr("Equations, units & bilingual terminology"), isBuiltIn: true, isModified: false },
+            { id: "anki", title: qsTr("Anki Flashcards (TSV)"), subtitle: qsTr("Ready-to-import active recall cards"), isBuiltIn: true, isModified: false },
+            { id: "quarto", title: qsTr("Quarto / XeLaTeX Booklet (.qmd)"), subtitle: qsTr("Ready-to-compile .qmd with YAML, callouts & LaTeX"), isBuiltIn: true, isModified: false },
+            { id: "bilingual", title: qsTr("Bilingual Study & Terminology"), subtitle: qsTr("Academic adaptation preserving exact technical terms"), isBuiltIn: true, isModified: false }
+        ]
+    }
+
+    function formatCompactTokens(tokens) {
+        if (tokens >= 1000) {
+            return (tokens / 1000.0).toFixed(1) + "k"
+        }
+        return String(tokens)
+    }
+
+    function runAiPrompt(promptId, forceClipboard) {
+        const res = root.transcriptEngine.model.dispatchAiPrompt(
+            promptId,
+            root.timelineEngine,
+            root.promptStore,
+            root.includeTimestampsInExport,
+            root.includeChatInExport && root.availableChatCount > 0,
+            root.appSettings ? root.appSettings.uiLanguage : "fa",
+            root.appSettings,
+            root.deckPdfExporter,
+            root.groupBySlidesInExport && root.availableSlideCount > 0,
+            Boolean(forceClipboard)
+        )
+        if (!res || !res.ok) {
+            return
+        }
+        root.lastDispatchedPromptId = promptId
+        const tokStr = root.formatCompactTokens(Number(res.estimatedTokens || 0))
+        if (res.mode === "file") {
+            root.autoSavedFilePath = res.savedFilePath || ""
+            root.autoSavedFileName = res.savedFileName || ""
+            root.autoSavedTokens = Number(res.estimatedTokens || 0)
+            root.showToast(qsTr("Saved study pack (~%1 tokens) & copied prompt.").arg(tokStr))
+        } else {
+            root.autoSavedFilePath = ""
+            root.autoSavedFileName = ""
+            root.autoSavedTokens = 0
+            root.showToast(qsTr("Copied (%1 words · ~%2 tokens).").arg(Number(res.wordCount || 0)).arg(tokStr))
+        }
+    }
     property bool autoScroll: true
     property string toastText: ""
     property bool includeTimestampsInExport: true
@@ -37,6 +102,7 @@ Rectangle {
     }
 
     signal seekToRecordingTime(double recordingSec)
+    signal managePromptsRequested()
 
     color: "#0f131d"
 
@@ -49,6 +115,17 @@ Rectangle {
     function showToast(msg) {
         root.toastText = msg
         toastTimer.restart()
+    }
+
+    Connections {
+        target: root.promptStore
+        enabled: root.promptStore !== null
+        function onPromptsChanged() {
+            root.promptListRevision += 1
+        }
+        function onSettingsChanged() {
+            root.promptListRevision += 1
+        }
     }
 
     Connections {
@@ -581,6 +658,81 @@ Rectangle {
             }
         }
 
+        // Auto-saved large study pack action banner
+        Rectangle {
+            Layout.fillWidth: true
+            visible: root.autoSavedFilePath !== ""
+            implicitHeight: autoSaveCol.implicitHeight + 14
+            color: "#12263f"
+
+            Rectangle {
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: 1
+                color: "#2563eb"
+            }
+
+            ColumnLayout {
+                id: autoSaveCol
+                anchors {
+                    left: parent.left
+                    right: parent.right
+                    verticalCenter: parent.verticalCenter
+                    leftMargin: 10
+                    rightMargin: 10
+                }
+                spacing: 6
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Long lecture (~%1 tokens): saved %2 and copied prompt instructions.")
+                              .arg(root.formatCompactTokens(root.autoSavedTokens))
+                              .arg(root.autoSavedFileName)
+                        color: "#dbeafe"
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                    }
+
+                    AppButton {
+                        compact: true
+                        text: "✕"
+                        Accessible.name: qsTr("Dismiss")
+                        onClicked: {
+                            root.autoSavedFilePath = ""
+                            root.autoSavedFileName = ""
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    AppButton {
+                        compact: true
+                        primary: true
+                        text: qsTr("Reveal File")
+                        onClicked: root.transcriptEngine.model.revealFileInManager(root.autoSavedFilePath)
+                    }
+
+                    AppButton {
+                        compact: true
+                        text: qsTr("Copy Full Text")
+                        onClicked: {
+                            if (root.lastDispatchedPromptId !== "") {
+                                root.runAiPrompt(root.lastDispatchedPromptId, true)
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+            }
+        }
+
         // Bottom actions bar (when transcript is ready)
         Rectangle {
             id: bottomBar
@@ -664,120 +816,36 @@ Rectangle {
                                 palette.windowText: enabled ? "#cbd5e1" : "#64748b"
                             }
 
-                            Rectangle {
+                            // Prompt language switcher (independent of UI language)
+                            RowLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                Layout.topMargin: 2
-                                Layout.bottomMargin: 2
-                                color: "#1e293b"
-                            }
+                                visible: root.promptStore !== null
+                                spacing: 4
 
-                            Repeater {
-                                model: [
-                                    {
-                                        presetId: "notes",
-                                        title: qsTr("Structured Lecture Notes"),
-                                        subtitle: qsTr("Clean headings, LaTeX equations & fixed terms")
-                                    },
-                                    {
-                                        presetId: "summary",
-                                        title: qsTr("Quick Summary & Timeline"),
-                                        subtitle: qsTr("1-page overview + timestamped topic map")
-                                    },
-                                    {
-                                        presetId: "exam",
-                                        title: qsTr("Exam Hints & Practice Questions"),
-                                        subtitle: qsTr("Emphasized traps + conceptual & problem Q&A")
-                                    },
-                                    {
-                                        presetId: "formulas",
-                                        title: qsTr("Formula Sheet & Glossary"),
-                                        subtitle: qsTr("Equations, units & bilingual terminology")
-                                    },
-                                    {
-                                        presetId: "anki",
-                                        title: qsTr("Anki Flashcards (TSV)"),
-                                        subtitle: qsTr("Ready-to-import active recall cards")
-                                    }
-                                ]
+                                Label {
+                                    text: qsTr("Prompt lang:")
+                                    color: "#94a3b8"
+                                    font.pixelSize: 10
+                                }
 
-                                delegate: Rectangle {
-                                    id: presetRow
-                                    required property var modelData
-                                    readonly property bool consumesSpaceKey: true
-                                    activeFocusOnTab: true
-                                    Layout.fillWidth: true
-                                    implicitHeight: presetCol.implicitHeight + 10
-                                    radius: 6
-                                    color: (presetMouse.containsMouse || presetRow.activeFocus) ? "#1e293b" : "transparent"
-                                    border.width: presetRow.activeFocus ? 2 : 0
-                                    border.color: "#93c5fd"
+                                Item { Layout.fillWidth: true }
 
-                                    Accessible.role: Accessible.MenuItem
-                                    Accessible.name: presetRow.modelData.title
-                                    Accessible.description: presetRow.modelData.subtitle
-                                    Accessible.focusable: true
-                                    Accessible.focused: presetRow.activeFocus
-
-                                    function triggerPreset() {
-                                        const ok = root.transcriptEngine.model.copyAiPrompt(
-                                            presetRow.modelData.presetId,
-                                            root.timelineEngine,
-                                            root.includeTimestampsInExport,
-                                            root.includeChatInExport && root.availableChatCount > 0,
-                                            root.appSettings ? root.appSettings.uiLanguage : "fa",
-                                            root.appSettings,
-                                            root.deckPdfExporter,
-                                            root.groupBySlidesInExport && root.availableSlideCount > 0
-                                        )
-                                        aiPromptPopup.close()
-                                        if (ok) {
-                                            root.showToast(qsTr("AI prompt + transcript copied."))
-                                        }
-                                    }
-
-                                    Keys.onReturnPressed: (event) => {
-                                        presetRow.triggerPreset()
-                                        event.accepted = true
-                                    }
-                                    Keys.onEnterPressed: (event) => {
-                                        presetRow.triggerPreset()
-                                        event.accepted = true
-                                    }
-                                    Keys.onSpacePressed: (event) => {
-                                        presetRow.triggerPreset()
-                                        event.accepted = true
-                                    }
-
-                                    MouseArea {
-                                        id: presetMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: presetRow.triggerPreset()
-                                    }
-
-                                    ColumnLayout {
-                                        id: presetCol
-                                        anchors.fill: parent
-                                        anchors.margins: 5
-                                        spacing: 2
-
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: presetRow.modelData.title
-                                            color: "#f8fafc"
-                                            font.pixelSize: 12
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: presetRow.modelData.subtitle
-                                            color: "#94a3b8"
-                                            font.pixelSize: 10
-                                            elide: Text.ElideRight
+                                Repeater {
+                                    model: [
+                                        { code: "auto", label: qsTr("Auto") },
+                                        { code: "fa", label: "FA" },
+                                        { code: "en", label: "EN" }
+                                    ]
+                                    delegate: AppButton {
+                                        id: quickLangBtn
+                                        required property var modelData
+                                        compact: true
+                                        active: root.promptStore && root.promptStore.promptLanguage === quickLangBtn.modelData.code
+                                        text: quickLangBtn.modelData.label
+                                        onClicked: {
+                                            if (root.promptStore) {
+                                                root.promptStore.promptLanguage = quickLangBtn.modelData.code
+                                            }
                                         }
                                     }
                                 }
@@ -791,14 +859,147 @@ Rectangle {
                                 color: "#1e293b"
                             }
 
-                            AppButton {
+                            Flickable {
+                                id: presetScroll
                                 Layout.fillWidth: true
-                                compact: true
-                                text: qsTr("Copy plain text only")
-                                onClicked: {
-                                    aiPromptPopup.close()
-                                    if (root.transcriptEngine.model.copyToClipboard(root.transcriptEngine.model.fullPlainText())) {
-                                        root.showToast(qsTr("Transcript copied to clipboard."))
+                                Layout.preferredHeight: Math.min(265, presetListCol.implicitHeight)
+                                clip: true
+                                contentWidth: width
+                                contentHeight: presetListCol.implicitHeight
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                ColumnLayout {
+                                    id: presetListCol
+                                    width: presetScroll.width
+                                    spacing: 3
+
+                                    Repeater {
+                                        model: root.aiPromptEntries
+
+                                        delegate: Rectangle {
+                                            id: presetRow
+                                            required property var modelData
+                                            readonly property bool consumesSpaceKey: true
+                                            activeFocusOnTab: true
+                                            Layout.fillWidth: true
+                                            implicitHeight: presetCol.implicitHeight + 10
+                                            radius: 6
+                                            color: (presetMouse.containsMouse || presetRow.activeFocus) ? "#1e293b" : "transparent"
+                                            border.width: presetRow.activeFocus ? 2 : 0
+                                            border.color: "#93c5fd"
+
+                                            Accessible.role: Accessible.MenuItem
+                                            Accessible.name: presetRow.modelData.title
+                                            Accessible.description: presetRow.modelData.subtitle
+                                            Accessible.focusable: true
+                                            Accessible.focused: presetRow.activeFocus
+
+                                            function triggerPreset() {
+                                                aiPromptPopup.close()
+                                                root.runAiPrompt(presetRow.modelData.id, false)
+                                            }
+
+                                            Keys.onReturnPressed: (event) => {
+                                                presetRow.triggerPreset()
+                                                event.accepted = true
+                                            }
+                                            Keys.onEnterPressed: (event) => {
+                                                presetRow.triggerPreset()
+                                                event.accepted = true
+                                            }
+                                            Keys.onSpacePressed: (event) => {
+                                                presetRow.triggerPreset()
+                                                event.accepted = true
+                                            }
+
+                                            MouseArea {
+                                                id: presetMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: presetRow.triggerPreset()
+                                            }
+
+                                            ColumnLayout {
+                                                id: presetCol
+                                                anchors.fill: parent
+                                                anchors.margins: 5
+                                                spacing: 2
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: presetRow.modelData.title
+                                                        color: "#f8fafc"
+                                                        font.pixelSize: 12
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Rectangle {
+                                                        visible: !presetRow.modelData.isBuiltIn || presetRow.modelData.isModified
+                                                        radius: 4
+                                                        color: !presetRow.modelData.isBuiltIn ? "#1d4ed8" : "#854d0e"
+                                                        implicitWidth: rowTagLbl.implicitWidth + 6
+                                                        implicitHeight: 15
+
+                                                        Label {
+                                                            id: rowTagLbl
+                                                            anchors.centerIn: parent
+                                                            text: !presetRow.modelData.isBuiltIn ? qsTr("Custom") : qsTr("Edited")
+                                                            color: "#f8fafc"
+                                                            font.pixelSize: 9
+                                                        }
+                                                    }
+                                                }
+
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: presetRow.modelData.subtitle
+                                                    color: "#94a3b8"
+                                                    font.pixelSize: 10
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                Layout.topMargin: 2
+                                Layout.bottomMargin: 2
+                                color: "#1e293b"
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                AppButton {
+                                    Layout.fillWidth: true
+                                    compact: true
+                                    text: qsTr("Manage Prompts...")
+                                    onClicked: {
+                                        aiPromptPopup.close()
+                                        root.managePromptsRequested()
+                                    }
+                                }
+
+                                AppButton {
+                                    compact: true
+                                    text: qsTr("Plain Text")
+                                    Accessible.name: qsTr("Copy plain text only")
+                                    onClicked: {
+                                        aiPromptPopup.close()
+                                        if (root.transcriptEngine.model.copyToClipboard(root.transcriptEngine.model.fullPlainText())) {
+                                            root.showToast(qsTr("Transcript copied to clipboard."))
+                                        }
                                     }
                                 }
                             }

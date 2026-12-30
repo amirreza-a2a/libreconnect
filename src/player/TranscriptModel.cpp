@@ -1,5 +1,7 @@
 #include "TranscriptModel.h"
+#include "AiPromptStore.h"
 #include "AppSettings.h"
+#include "ExportPathUtils.h"
 #include "LibraryTranscriptSearchModel.h"
 #include "DeckPdfExporter.h"
 #include "DeckSlideExtractor.h"
@@ -417,20 +419,10 @@ QString TranscriptModel::fullPlainText() const
 
 QUrl TranscriptModel::suggestExportFolderUrl(TimelineEngine *timeline) const
 {
-    QString dirPath;
-    if (timeline && timeline->loaded()) {
-        const QFileInfo zipInfo(timeline->archivePath());
-        if (zipInfo.exists() && !zipInfo.absolutePath().isEmpty()) {
-            dirPath = zipInfo.absolutePath();
-        }
-    }
-    if (dirPath.isEmpty()) {
-        dirPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        if (dirPath.isEmpty()) {
-            dirPath = QDir::homePath();
-        }
-    }
-    return QUrl::fromLocalFile(QDir::cleanPath(dirPath));
+    const QString archivePath = (timeline && timeline->loaded()) ? timeline->archivePath() : QString();
+    const QString dirPath = LibreConnect::resolveExportDirectory(
+        archivePath, QString(), LibreConnect::ExportCategory::Study, false);
+    return QUrl::fromLocalFile(dirPath);
 }
 
 QUrl TranscriptModel::suggestExportFileUrl(TimelineEngine *timeline,
@@ -456,6 +448,7 @@ bool TranscriptModel::exportSrt(const QString &pathOrUrl, double totalDuration) 
     if (localPath.isEmpty() || m_words.isEmpty()) {
         return false;
     }
+    QDir().mkpath(QFileInfo(localPath).absolutePath());
     return LibreConnect::writeSpeechSrtFile(m_words, totalDuration, localPath);
 }
 
@@ -467,6 +460,7 @@ bool TranscriptModel::exportPlainText(const QString &pathOrUrl) const
         return false;
     }
 
+    QDir().mkpath(QFileInfo(localPath).absolutePath());
     QSaveFile file(localPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         return false;
@@ -660,6 +654,7 @@ bool TranscriptModel::exportMarkdown(const QString &pathOrUrl,
     if (content.isEmpty()) {
         return false;
     }
+    QDir().mkpath(QFileInfo(localPath).absolutePath());
     QSaveFile file(localPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         return false;
@@ -701,4 +696,144 @@ bool TranscriptModel::copyAiPrompt(const QString &presetId,
     const QString prompt = buildAiPrompt(
         presetId, timeline, includeTimestamps, includeChat, language, appSettings, deckExporter, groupBySlides);
     return copyToClipboard(prompt);
+}
+
+QVariantMap TranscriptModel::dispatchAiPrompt(const QString &promptId,
+                                              TimelineEngine *timeline,
+                                              AiPromptStore *promptStore,
+                                              bool includeTimestamps,
+                                              bool includeChat,
+                                              const QString &uiLanguage,
+                                              AppSettings *appSettings,
+                                              DeckPdfExporter *deckExporter,
+                                              bool groupBySlides,
+                                              bool forceClipboard) const
+{
+    QVariantMap result;
+    result.insert(QStringLiteral("ok"), false);
+
+    const QString effectiveLang = promptStore
+        ? promptStore->resolveEffectiveLanguage(uiLanguage)
+        : uiLanguage;
+    const QString templateBody = promptStore
+        ? promptStore->resolveTemplateBody(promptId, effectiveLang)
+        : LibreConnect::defaultAiPromptTemplate(promptId, effectiveLang);
+
+    const LibreConnect::StudyExportInput input = buildStudyExportInput(
+        m_segments, timeline, includeTimestamps, includeChat, effectiveLang, appSettings, deckExporter, groupBySlides);
+    const LibreConnect::RenderedPromptResult rendered = LibreConnect::renderAiPromptTemplate(templateBody, input);
+    if (rendered.text.isEmpty()) {
+        return result;
+    }
+
+    result.insert(QStringLiteral("charCount"), rendered.charCount);
+    result.insert(QStringLiteral("wordCount"), rendered.wordCount);
+    result.insert(QStringLiteral("estimatedTokens"), rendered.estimatedTokens);
+    result.insert(QStringLiteral("effectiveLanguage"), effectiveLang);
+
+    const int threshold = promptStore
+        ? promptStore->autoFileThresholdChars()
+        : AiPromptStore::kDefaultAutoFileThresholdChars;
+
+    if (!forceClipboard && threshold > 0 && rendered.charCount > threshold) {
+        const QString archivePath = (timeline && timeline->loaded()) ? timeline->archivePath() : QString();
+        const QString studyDir = LibreConnect::resolveExportDirectory(
+            archivePath, QString(), LibreConnect::ExportCategory::Study, true);
+        QString baseName = QStringLiteral("libreconnect_session");
+        if (!archivePath.isEmpty()) {
+            const QString stem = QFileInfo(archivePath).completeBaseName().trimmed();
+            if (!stem.isEmpty()) {
+                baseName = stem;
+            }
+        }
+        const QString targetPath = QDir::cleanPath(
+            QDir(studyDir).filePath(baseName + QStringLiteral("_study_pack.md")));
+
+        const QString studyMd = LibreConnect::formatStudyMarkdown(input);
+        QSaveFile file(targetPath);
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream out(&file);
+            out.setEncoding(QStringConverter::Utf8);
+            out << studyMd;
+            out.flush();
+            if (out.status() == QTextStream::Ok && file.commit()) {
+                const QString savedName = QFileInfo(targetPath).fileName();
+                const QString companionPrompt = LibreConnect::buildFileAttachmentPrompt(
+                    templateBody, input, savedName);
+                const bool copied = copyToClipboard(companionPrompt);
+                result.insert(QStringLiteral("ok"), copied);
+                result.insert(QStringLiteral("mode"), QStringLiteral("file"));
+                result.insert(QStringLiteral("savedFilePath"), targetPath);
+                result.insert(QStringLiteral("savedFileName"), savedName);
+                return result;
+            }
+            file.cancelWriting();
+        }
+    }
+
+    const bool copied = copyToClipboard(rendered.text);
+    result.insert(QStringLiteral("ok"), copied);
+    result.insert(QStringLiteral("mode"), QStringLiteral("clipboard"));
+    return result;
+}
+
+QVariantMap TranscriptModel::previewAiPrompt(const QString &templateBody,
+                                             TimelineEngine *timeline,
+                                             bool includeTimestamps,
+                                             bool includeChat,
+                                             const QString &effectiveLanguage,
+                                             AppSettings *appSettings,
+                                             DeckPdfExporter *deckExporter,
+                                             bool groupBySlides) const
+{
+    QVariantMap out;
+    LibreConnect::StudyExportInput input;
+    bool usingSample = false;
+
+    if (!m_segments.isEmpty()) {
+        input = buildStudyExportInput(
+            m_segments, timeline, includeTimestamps, includeChat, effectiveLanguage, appSettings, deckExporter, groupBySlides);
+    } else {
+        usingSample = true;
+        const bool en = effectiveLanguage.trimmed().toLower().startsWith(QLatin1String("en"));
+        input.language = en ? QStringLiteral("en") : QStringLiteral("fa");
+        input.classTitle = en ? QStringLiteral("Signals & Systems — Lecture 07")
+                              : QStringLiteral("سیگنال‌ها و سیستم‌ها — جلسه ۷");
+        input.totalDurationSec = 4820.0;
+        input.includeTimestamps = includeTimestamps;
+        input.includeChat = includeChat;
+        input.groupBySlides = groupBySlides;
+        input.segments = {
+            {12.0, 28.0, en ? QStringLiteral("Today we analyze the frequency response and Bode plot of a first-order low-pass filter.")
+                            : QStringLiteral("امروز پاسخ فرکانسی و نمودار بد فیلتر پایین‌گذر مرتبه اول را تحلیل می‌کنیم."), true},
+            {45.0, 62.0, en ? QStringLiteral("Notice that at the cutoff frequency omega_c, the magnitude drops by 3 dB and phase is minus 45 degrees.")
+                            : QStringLiteral("دقت کنید در فرکانس قطع امگا سی، اندازه ۳ دسی‌بل افت می‌کند و فاز منفی ۴۵ درجه است."), false}
+        };
+        LibreConnect::ChatEntry sampleChat;
+        sampleChat.recordingTimeSec = 50.0;
+        sampleChat.sender = QStringLiteral("Sara");
+        sampleChat.text = en ? QStringLiteral("Is this Bode slope approximation on the midterm?")
+                             : QStringLiteral("استاد این تقریب شیب نمودار بد تو میان‌ترم میاد؟");
+        input.chatMessages = {sampleChat};
+        LibreConnect::DeckSlide s1;
+        s1.startSec = 10.0;
+        s1.endSec = 65.0;
+        s1.title = en ? QStringLiteral("First-Order Low-Pass Filter") : QStringLiteral("فیلتر پایین‌گذر مرتبه اول");
+        s1.hasCustomTitle = true;
+        input.slides = {s1};
+    }
+
+    const LibreConnect::RenderedPromptResult rendered = LibreConnect::renderAiPromptTemplate(templateBody, input);
+    out.insert(QStringLiteral("text"), rendered.text);
+    out.insert(QStringLiteral("charCount"), rendered.charCount);
+    out.insert(QStringLiteral("wordCount"), rendered.wordCount);
+    out.insert(QStringLiteral("estimatedTokens"), rendered.estimatedTokens);
+    out.insert(QStringLiteral("appendedFallback"), rendered.appendedFallbackMaterial);
+    out.insert(QStringLiteral("usingSampleData"), usingSample);
+    return out;
+}
+
+bool TranscriptModel::revealFileInManager(const QString &filePath) const
+{
+    return LibreConnect::revealInFileManager(filePath);
 }

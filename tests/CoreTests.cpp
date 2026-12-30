@@ -22,7 +22,9 @@
 #include <QVariantMap>
 
 #include "AccessibilityAnnouncer.h"
+#include "AiPromptStore.h"
 #include "AppSettings.h"
+#include "ExportPathUtils.h"
 #include "AudioFilterChain.h"
 #include "DeepFilterManager.h"
 #include "TinyAsrManager.h"
@@ -64,6 +66,8 @@ private slots:
     void testFfmpegLocator();
     void testTinyAsrManagerAndCAbi();
     void testAccessibilityAnnouncer();
+    void testExportPathUtilsDirectories();
+    void testAiPromptStoreCrudOverridesAndJson();
 
 private:
     LibreConnectTest::IsolatedTestEnv m_env;
@@ -1563,6 +1567,123 @@ void CoreTests::testAppSettingsSmartSilenceSkip()
     QCOMPARE(settings.smartSilenceSkip(), false);
     QVERIFY(qAbs(settings.silenceSkipSpeed() - 2.5) < 0.001);
     QCOMPARE(settings.silenceSoftJump(), false);
+}
+
+void CoreTests::testExportPathUtilsDirectories()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+
+    const QString zipPath = QDir(tmpDir.path()).filePath(QStringLiteral("Lecture01.zip"));
+    {
+        QFile f(zipPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("PK");
+    }
+
+    const QString mediaDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Media, false);
+    const QString slidesDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Slides, false);
+    const QString studyDir = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Study, false);
+
+    QCOMPARE(mediaDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Media"))));
+    QCOMPARE(slidesDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Slides"))));
+    QCOMPARE(studyDir, QDir::cleanPath(QDir(tmpDir.path()).filePath(QStringLiteral("Exports/Study"))));
+
+    // Must not create folders eagerly when createIfMissing == false
+    QVERIFY(!QFileInfo::exists(mediaDir));
+    QVERIFY(!QFileInfo::exists(slidesDir));
+    QVERIFY(!QFileInfo::exists(studyDir));
+
+    // Creates lazily when createIfMissing == true
+    const QString createdStudy = LibreConnect::resolveExportDirectory(
+        zipPath, QString(), LibreConnect::ExportCategory::Study, true);
+    QCOMPARE(createdStudy, studyDir);
+    QVERIFY(QFileInfo(createdStudy).isDir());
+}
+
+void CoreTests::testAiPromptStoreCrudOverridesAndJson()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString storePath = QDir(tmpDir.path()).filePath(QStringLiteral("ai_prompts.json"));
+    const QString exportPath = QDir(tmpDir.path()).filePath(QStringLiteral("shared_pack.json"));
+
+    QString customId;
+    {
+        AiPromptStore store(storePath);
+        QCOMPARE(store.promptLanguage(), QStringLiteral("auto"));
+        QCOMPARE(store.autoFileThresholdChars(), AiPromptStore::kDefaultAutoFileThresholdChars);
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("fa")), QStringLiteral("fa"));
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("en")), QStringLiteral("en"));
+
+        // 7 built-in presets available
+        const QVariantList faList = store.promptsForLanguage(QStringLiteral("fa"));
+        QCOMPARE(faList.size(), 7);
+        QVERIFY(AiPromptStore::isBuiltInId(QStringLiteral("quarto")));
+        QVERIFY(AiPromptStore::isBuiltInId(QStringLiteral("bilingual")));
+
+        // Settings persistence
+        store.setPromptLanguage(QStringLiteral("en"));
+        QCOMPARE(store.resolveEffectiveLanguage(QStringLiteral("fa")), QStringLiteral("en"));
+        store.setAutoFileThresholdChars(30000);
+        QCOMPARE(store.autoFileThresholdChars(), 30000);
+
+        // Edit built-in preset for Persian only
+        QVERIFY(store.updatePrompt(
+            QStringLiteral("notes"),
+            QStringLiteral("جزوهٔ سفارشی"),
+            QStringLiteral("توضیح سفارشی"),
+            QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"),
+            QStringLiteral("fa")));
+        QCOMPARE(store.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(store.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("en"))
+                    .contains(QStringLiteral("{{STUDY_PACK}}")));
+
+        // Custom prompt create + duplicate + export
+        customId = store.createCustomPrompt(
+            QStringLiteral("MATLAB Code Extractor"),
+            QStringLiteral("Extract all formulas into MATLAB scripts"),
+            QStringLiteral("Convert equations in {{TITLE}} into MATLAB:\n{{TRANSCRIPT}}"));
+        QVERIFY(!customId.isEmpty());
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 8);
+
+        const QString dupId = store.duplicatePrompt(QStringLiteral("anki"), QStringLiteral("en"));
+        QVERIFY(!dupId.isEmpty());
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 9);
+        QVERIFY(store.deleteCustomPrompt(dupId));
+        QCOMPARE(store.promptsForLanguage(QStringLiteral("en")).size(), 8);
+
+        QVERIFY(store.exportJson(exportPath));
+    }
+
+    // Reload from disk and verify persistence + reset
+    {
+        AiPromptStore reloaded(storePath);
+        QCOMPARE(reloaded.promptLanguage(), QStringLiteral("en"));
+        QCOMPARE(reloaded.autoFileThresholdChars(), 30000);
+        QCOMPARE(reloaded.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(reloaded.resolveTemplateBody(customId, QStringLiteral("en")).contains(QStringLiteral("MATLAB")));
+
+        QVERIFY(reloaded.resetBuiltInPrompt(QStringLiteral("notes"), QStringLiteral("fa")));
+        QVERIFY(reloaded.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa"))
+                    .contains(QStringLiteral("{{STUDY_PACK}}")));
+    }
+
+    // Import exported JSON into a brand-new store
+    {
+        const QString store2Path = QDir(tmpDir.path()).filePath(QStringLiteral("ai_prompts_2.json"));
+        AiPromptStore imported(store2Path);
+        const int count = imported.importJson(exportPath);
+        QCOMPARE(count, 2); // 1 custom template + 1 built-in override
+        QCOMPARE(imported.resolveTemplateBody(QStringLiteral("notes"), QStringLiteral("fa")),
+                 QStringLiteral("دستورالعمل سفارشی برای {{TITLE}}"));
+        QVERIFY(imported.resolveTemplateBody(customId, QStringLiteral("en")).contains(QStringLiteral("MATLAB")));
+    }
 }
 
 QTEST_MAIN(CoreTests)

@@ -160,144 +160,243 @@ QString formatChatBody(const QVector<ChatEntry> &chatMessages, bool includeTimes
     return out;
 }
 
-QString promptInstructionFa(const QString &presetId,
-                            bool includeTimestamps,
-                            bool hasChat,
-                            bool hasSlides,
-                            const QString &companionPdfFileName)
+QString formatSlidesIndexBody(const StudyExportInput &input, bool en)
 {
-    const QString tsNote = includeTimestamps
-        ? QStringLiteral("در کنار هر سرفصل یا نکتهٔ کلیدی، زمان دقیق آن را به شکل `[MM:SS]` از روی متن ذکر کن.")
-        : QStringLiteral("مطالب را با نظم منطقی و پیوستگی آموزشی تنظیم کن.");
-    const QString chatNote = hasChat
-        ? QStringLiteral("سوالات، نکات تکمیلی، ددلاین‌ها و پاسخ‌های موجود در بخش «چت کلاس» را هم در جای مناسب ادغام کن.")
-        : QString();
-
-    QString slideNote;
-    if (hasSlides) {
-        slideNote = companionPdfFileName.trimmed().isEmpty()
-            ? QStringLiteral("متن زیر بر اساس اسلایدها و نشانک‌های کلاس بخش‌بندی شده است؛ ساختار خروجی را دقیقاً با شماره و ترتیب اسلایدها هم‌تراز نگه دار و اگر فایل PDF اسلایدها هم پیوست شده، هر بخش را به صفحهٔ متناظر آن ارجاع بده.")
-            : QStringLiteral("متن زیر بر اساس اسلایدهای کلاس بخش‌بندی شده و با صفحات فایل `%1` هم‌تراز است؛ ساختار خروجی را دقیقاً با شمارهٔ اسلایدها هم‌تراز نگه دار و هر بخش را به صفحهٔ متناظر در PDF ارجاع بده.")
-                  .arg(companionPdfFileName.trimmed());
+    if (!input.groupBySlides || input.slides.isEmpty()) {
+        return {};
     }
+    const AlignedStudySections aligned = alignStudyContentToSlides(input);
+    QString out;
+    for (const AlignedStudySlide &item : aligned.slides) {
+        if (!out.isEmpty()) {
+            out.append(QLatin1Char('\n'));
+        }
+        out.append(QStringLiteral("- "));
+        out.append(formatSlideHeading(item, input.includeTimestamps, en));
+    }
+    return out;
+}
 
-    const QString extraNotes = QStringList{chatNote, slideNote}.join(QLatin1Char(' ')).trimmed();
+QString buildDynamicContextNotes(const StudyExportInput &input, bool en)
+{
+    const bool hasChat = input.includeChat && !input.chatMessages.isEmpty();
+    const bool hasSlides = input.groupBySlides && !input.slides.isEmpty();
+    const QString pdfName = input.companionPdfFileName.trimmed();
+
+    QStringList notes;
+    if (en) {
+        if (input.includeTimestamps) {
+            notes << QStringLiteral("- Cite exact `[MM:SS]` timestamps from the transcript next to major headings, worked examples, and key takeaways.");
+        }
+        if (hasChat) {
+            notes << QStringLiteral("- Integrate relevant student questions, instructor clarifications, and administrative deadlines from the Class Chat section.");
+        }
+        if (hasSlides) {
+            if (pdfName.isEmpty()) {
+                notes << QStringLiteral("- Preserve the slide/bookmark numbering and sequence from the source material, cross-referencing page numbers if the companion slides PDF is attached.");
+            } else {
+                notes << QStringLiteral("- The transcript is aligned 1-to-1 with `%1`; keep slide numbering in order and reference each section to its corresponding PDF page.").arg(pdfName);
+            }
+        }
+    } else {
+        if (input.includeTimestamps) {
+            notes << QStringLiteral("- در کنار هر سرفصل، مثال حل‌شده و نکتهٔ کلیدی، زمان دقیق آن را به شکل `[MM:SS]` از روی متن ذکر کن.");
+        }
+        if (hasChat) {
+            notes << QStringLiteral("- پرسش‌های دانشجویان، توضیحات تکمیلی استاد و ددلاین‌های بخش «چت کلاس» را در جای مناسب ادغام کن.");
+        }
+        if (hasSlides) {
+            if (pdfName.isEmpty()) {
+                notes << QStringLiteral("- ساختار خروجی را دقیقاً با شماره و ترتیب اسلایدها/نشانک‌ها هم‌تراز نگه دار و اگر فایل PDF اسلایدها پیوست شده، هر بخش را به صفحهٔ متناظر آن ارجاع بده.");
+            } else {
+                notes << QStringLiteral("- متن جلسه دقیقاً با صفحات فایل `%1` هم‌تراز است؛ ترتیب اسلایدها را حفظ کن و هر بخش را به صفحهٔ متناظر در PDF ارجاع بده.").arg(pdfName);
+            }
+        }
+    }
+    return notes.join(QLatin1Char('\n'));
+}
+
+QString defaultTemplateBodyFa(const QString &presetId)
+{
+    const QString asrRules = QStringLiteral(
+        "### قوانین پردازش متن خام (ASR)\n"
+        "- این متن خروجی آفلاین تبدیل گفتار به متن است و ممکن است خطای شنیداری یا شکست جمله داشته باشد؛ خطاها را با تکیه بر بافت علمی درس اصلاح کن.\n"
+        "- اصطلاحات تخصصی انگلیسی را با املای صحیح لاتین بنویس (مثلاً `Transfer Function` یا `Bode Plot`) و روابط گفتاری را به LaTeX تمیز (`$...$` و `$$...$$`) تبدیل کن.\n"
+        "- **قانون ضدتوهم:** هیچ فرمول، عدد، تاریخ یا نکته‌ای را که در متن جلسه یا اسلایدها نیامده اختراع نکن؛ اگر عددی یا بخشی نامفهوم بود، صریحاً با `[نامشخص در صدا]` علامت بزن.\n"
+        "{{CONTEXT_NOTES}}");
+
+    const QString dataBlock = QStringLiteral("\n\n<lecture_material>\n{{STUDY_PACK}}\n</lecture_material>");
 
     if (presetId == QLatin1String("summary")) {
         return QStringLiteral(
-            "تو یک دستیار آموزشی دقیق هستی. بر اساس متن تبدیل‌شدهٔ گفتار کلاس زیر:\n"
-            "۱. یک خلاصهٔ اجرایی یک‌صفحه‌ای و شفاف از هدف و مباحث اصلی جلسه بنویس.\n"
-            "۲. فهرست موضوعی کامل جلسه را به ترتیب زمانی استخراج کن تا برای مرور سریع و پرش به هر بخش کلاس کاربردی باشد. %1\n"
-            "۳. تمام تکالیف، ددلاین‌ها، منابع معرفی‌شده و نکات اجرایی استاد را در یک بخش جداگانه فهرست کن.\n"
-            "۴. خطاهای احتمالی تبدیل گفتار به متن (ASR) را اصلاح کن و اصطلاحات تخصصی انگلیسی را با املای صحیح لاتین بنویس. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "تو یک دستیار آموزشی دقیق هستی. بر اساس محتوای جلسهٔ «{{TITLE}}» (مدت: {{DURATION}})، یک **خلاصهٔ اجرایی و نقشهٔ مرور سریع** بنویس:\n\n"
+            "### ساختار خروجی\n"
+            "۱. **چکیدهٔ یک‌صفحه‌ای:** هدف اصلی جلسه، مسائلی که حل شد و ۳ تا ۵ دستاورد کلیدی.\n"
+            "۲. **جدول نقشهٔ زمانی مباحث:** جدول با ستون‌های `زمان | مبحث | نکتهٔ کلیدی` برای پرش سریع هنگام مرور.\n"
+            "۳. **تکالیف، ددلاین‌ها و منابع:** تمام تاریخ‌های تحویل، رفرنس‌ها، تمرین‌ها و تذکرات اجرایی استاد در یک فهرست جداگانه (اگر موردی نبود بنویس «موردی مطرح نشد»).\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("exam")) {
         return QStringLiteral(
-            "تو یک طراح سوال و مدرس دانشگاهی هستی. بر اساس متن گفتار کلاس زیر:\n"
-            "۱. تمام بخش‌هایی را که استاد رویشان تأکید کرده (تله‌های امتحانی، مقایسه‌ها، شروط برقراری روابط و مثال‌های حل‌شده) استخراج کن. %1\n"
-            "۲. ۵ سوال مفهومی/تشریحی و ۳ سوال محاسباتی یا تحلیلی استاندارد در سطح امتحان میان‌ترم/پایان‌ترم همراه با پاسخ کوتاه و کلیدی طراحی کن.\n"
-            "۳. اگر خطای گفتار به متن در اصطلاحات علمی وجود دارد، آن را اصلاح کن و معادل دقیق انگلیسی اصطلاحات را بیاور. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "تو یک استاد دانشگاه و طراح سوال امتحانی هستی. بر اساس محتوای جلسهٔ «{{TITLE}}»، یک **بستهٔ آمادگی امتحان** تهیه کن:\n\n"
+            "### ساختار خروجی\n"
+            "۱. **تأکیدها و تله‌های امتحانی استاد:** تمام مقایسه‌ها، شروط برقراری روابط، نکات پرتکرار و مثال‌هایی که استاد رویشان مکث یا تأکید کرده است.\n"
+            "۲. **۵ سوال مفهومی/تشریحی** (با برچسب سطح: پایه / متوسط / چالشی) که درک عمیق و چرایی را بسنجد.\n"
+            "۳. **۳ سوال تحلیلی یا محاسباتی** استاندارد در سطح میان‌ترم/پایان‌ترم.\n"
+            "۴. **پاسخ‌نامهٔ کلیدی و اشتباهات رایج:** در انتهای متن، پاسخ کوتاه و کلیدی هر سوال را همراه با دامِ رایج دانشجوها بنویس.\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("formulas")) {
         return QStringLiteral(
-            "تو یک مهندس و تدوین‌گر جزوهٔ فنی هستی. از متن گفتار کلاس زیر یک «فرمول‌نامه و واژه‌نامهٔ دوزبانه» استخراج کن:\n"
-            "۱. تمام روابط، معادلات و قواعد مطرح‌شده را با نگارش استاندارد LaTeX (`$...$` و `$$...$$`) همراه با تعریف هر نماد، واحد اندازه‌گیری و شرط اعتبار بنویس. %1\n"
-            "۲. یک جدول واژه‌نامهٔ دوزبانه (اصطلاح فارسی | معادل دقیق انگلیسی | توضیح کوتاه یک‌خطی) از مفاهیم کلیدی جلسه بساز.\n"
-            "۳. غلط‌های تبدیل گفتار به متن را بر اساس بافت علمی اصلاح کن و هیچ فرمولی را که در کلاس مطرح نشده اختراع نکن. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "تو یک تدوین‌گر فنی فرمول‌نامه هستی. از جلسهٔ «{{TITLE}}» یک **فرمول‌نامه و واژه‌نامهٔ دوزبانهٔ استاندارد** استخراج کن:\n\n"
+            "### ساختار خروجی\n"
+            "۱. **جدول فرمول‌ها و روابط کلیدی** (دسته‌بندی‌شده بر اساس مبحث) با ستون‌های:\n"
+            "   `نام رابطه | فرمول (LaTeX) | تعریف نمادها و واحدها | شرط اعتبار و فرضیات`\n"
+            "۲. **قواعد طراحی، تقریب‌ها و حالات حدی:** اگر تقریب یا شرط مرزی خاصی گفته شده، در بولت‌های کوتاه و دقیق بیاور.\n"
+            "۳. **جدول واژه‌نامهٔ دوزبانه:** `اصطلاح فارسی | English Term | توضیح دقیق یک‌خطی`.\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("anki")) {
         return QStringLiteral(
-            "تو متخصص طراحی فلش‌کارت یادگیری فعال (Anki) هستی. بر اساس متن گفتار کلاس زیر:\n"
-            "۱. بین ۱۵ تا ۲۵ فلش‌کارت اتمی، دقیق و بدون ابهام (هر کارت فقط یک مفهوم، مقایسه، شرط یا فرمول) تولید کن.\n"
-            "۲. خروجی را در یک بلوک کد با فرمت Tab-Separated (`Front<TAB>Back`) بنویس تا مستقیماً قابل Import در Anki باشد.\n"
-            "۳. فرمول‌ها را با سینتکس MathJax (`\\(...\\)`) بنویس و اصطلاحات تخصصی انگلیسی را با املای صحیح لاتین اصلاح کن. %1 %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "تو متخصص طراحی فلش‌کارت یادگیری فعال (Anki) هستی. از جلسهٔ «{{TITLE}}» بین **۱۵ تا ۲۵ فلش‌کارت اتمی** بساز.\n\n"
+            "### قوانین فرمت Import مستقیم Anki\n"
+            "- خروجی را داخل **یک بلوک کد واحد** با هدرهای رسمی Anki 2.1.54+ بنویس:\n"
+            "  ```text\n"
+            "  #separator:tab\n"
+            "  #html:true\n"
+            "  #tags column:3\n"
+            "  ```\n"
+            "- هر سطر دقیقاً ۳ ستون با `<TAB>` داشته باشد: `Front<TAB>Back<TAB>Tags` (تگ‌ها با فاصله و بدون فاصلهٔ داخل هر تگ، مثلاً `lecture_notes formula`).\n"
+            "- داخل `Front` و `Back` هرگز از خط جدید خام (Enter) یا کاراکتر Tab استفاده نکن؛ برای شکست خط از `<br>` استفاده کن.\n"
+            "- فرمول‌ها را حتماً با سینتکس MathJax بنویس: `\\(...\\)` برای درون‌خطی و `\\[...\\]` برای نمایشی.\n"
+            "- ترکیب کارت‌ها در ۳ لایه باشد: **یادآوری تعریف/فرمول**، **شهود و اثر تغییر پارامترها**، و **شروط مرزی / تلهٔ امتحانی**.\n\n")
+            + asrRules + dataBlock;
+    }
+
+    if (presetId == QLatin1String("quarto")) {
+        return QStringLiteral(
+            "تو نویسندهٔ حرفه‌ای جزوه‌های دانشگاهی با **Quarto (`.qmd`) و XeLaTeX/XePersian** هستی. جلسهٔ «{{TITLE}}» را به یک فایل `.qmd` تمیز و آمادهٔ کامپایل تبدیل کن:\n\n"
+            "### ساختار خروجی\n"
+            "۱. با یک هدر YAML استاندارد Quarto شروع کن (`title`، `lang: fa`، `dir: rtl`، `format: pdf` با `pdf-engine: xelatex`).\n"
+            "۲. متن را با سرفصل‌های `##` و `###` به فارسی علمی روان (با رعایت نیم‌فاصله و نگارش استاندارد) تنظیم کن و هیچ مثال یا نکتهٔ علمی را حذف نکن.\n"
+            "۳. برای نکات کلیدی، تله‌های امتحانی و مثال‌های حل‌شده از Calloutهای رسمی Quarto استفاده کن (`::: {.callout-note}`، `::: {.callout-tip}`، `::: {.callout-warning}`).\n"
+            "۴. تمام معادلات را با LaTeX تمیز بنویس و جدول‌های مقایسه‌ای را با Markdown استاندارد تنظیم کن.\n\n")
+            + asrRules + dataBlock;
+    }
+
+    if (presetId == QLatin1String("bilingual")) {
+        return QStringLiteral(
+            "تو مترجم تخصصی و مدرس دوزبانهٔ دانشگاهی هستی. بر اساس محتوای جلسهٔ «{{TITLE}}»، یک **جزوهٔ تطبیقی و ترجمهٔ علمی دوزبانه** تولید کن:\n\n"
+            "### ساختار خروجی\n"
+            "۱. اگر متن جلسه انگلیسی است، آن را به **فارسی علمی روان و دقیق** برگردان و اصطلاحات کلیدی انگلیسی را در اولین تکرار داخل پرانتز حفظ کن (و اگر متن فارسی است، مفاهیم کلیدی را با معادل دقیق انگلیسی و استاندارد کتاب درسی تطبیق بده).\n"
+            "۲. هر بخش را با سرفصل دوزبانه تنظیم کن (مثلاً `## تحلیل پاسخ فرکانسی (Frequency Response Analysis)`).\n"
+            "۳. در پایان هر بخش، یک باکس **تطبیق اصطلاحات** شامل کلمات کلیدی همان بخش (`فارسی ↔ English`) قرار بده تا دانشجو هنگام خواندن منبع اصلی یا امتحان انگلیسی کاملاً مسلط باشد.\n\n")
+            + asrRules + dataBlock;
     }
 
     // Default: "notes" (Structured Lecture Notes)
     return QStringLiteral(
-        "تو یک نویسندهٔ حرفه‌ای جزوهٔ دانشگاهی هستی. متن زیر خروجی آفلاین تبدیل گفتار به متن (ASR) یک کلاس درسی است و ممکن است خطاهای جزئی شنیداری یا شکسته شدن جملات داشته باشد. لطفاً بر اساس آن یک **جزوهٔ کامل، منسجم و استاندارد** به فارسی روان و علمی بنویس:\n"
-        "۱. متن را به سرفصل‌ها و زیربخش‌های منطقی تقسیم کن و لحن محاوره‌ای را به نثر علمی دقیق و خوانا تبدیل کن بدون اینکه هیچ نکتهٔ علمی یا مثالی حذف شود.\n"
-        "۲. خطاهای ASR را با توجه به بافت درس اصلاح کن و اصطلاحات تخصصی انگلیسی را با املای صحیح لاتین (مثلاً `Common Emitter` به جای «کامان امیتر») بیاور.\n"
-        "۳. تمام فرمول‌ها و روابط را با نگارش تمیز LaTeX (`$...$` و `$$...$$`) بنویس و مثال‌های کلاس را گام‌به‌گام مرتب کن.\n"
-        "۴. %1 %2")
-        .arg(tsNote, extraNotes).trimmed();
+        "تو یک نویسندهٔ حرفه‌ای جزوهٔ دانشگاهی هستی. بر اساس محتوای جلسهٔ «{{TITLE}}» (مدت: {{DURATION}})، یک **جزوهٔ کامل، منسجم و استاندارد** به فارسی روان و علمی بنویس:\n\n"
+        "### ساختار خروجی\n"
+        "۱. **نمای کلی جلسه (۳ تا ۴ خط):** این جلسه چه مسئله‌ای را حل می‌کند و جایگاهش در درس چیست.\n"
+        "۲. **بدنهٔ درس به تفکیک سرفصل‌ها:** لحن محاوره‌ای را به نثر علمی دقیق و خوانا تبدیل کن بدون آنکه هیچ نکتهٔ فنی، شرط یا مثالی حذف شود.\n"
+        "۳. **مثال‌های حل‌شده:** هر مثال کلاس را به شکل «صورت مسئله → فرضیات → گام‌های حل → نتیجه» مرتب کن.\n"
+        "۴. **جمع‌بندی و شهود مهندسی:** در انتهای هر بخش مهم، یک باکس کوتاه «نکتهٔ کلیدی / تلهٔ رایج» بگذار.\n\n")
+        + asrRules + dataBlock;
 }
 
-QString promptInstructionEn(const QString &presetId,
-                            bool includeTimestamps,
-                            bool hasChat,
-                            bool hasSlides,
-                            const QString &companionPdfFileName)
+QString defaultTemplateBodyEn(const QString &presetId)
 {
-    const QString tsNote = includeTimestamps
-        ? QStringLiteral("Include exact `[MM:SS]` timestamp references from the transcript next to major headings and key points.")
-        : QStringLiteral("Organize the content in a clear, logical study order.");
-    const QString chatNote = hasChat
-        ? QStringLiteral("Integrate relevant student questions, instructor clarifications, and deadlines from the Class Chat section.")
-        : QString();
+    const QString asrRules = QStringLiteral(
+        "### Raw ASR Transcript Rules\n"
+        "- The input is an offline speech-to-text transcript and may contain minor recognition errors or broken spoken phrasing; repair them using technical context.\n"
+        "- Preserve exact domain terminology and format all spoken equations in clean LaTeX (`$...$` and `$$...$$`).\n"
+        "- **Anti-hallucination rule:** Never invent equations, numbers, dates, or claims absent from the lecture material; mark unclear spoken values explicitly as `[unclear in audio]`.\n"
+        "{{CONTEXT_NOTES}}");
 
-    QString slideNote;
-    if (hasSlides) {
-        slideNote = companionPdfFileName.trimmed().isEmpty()
-            ? QStringLiteral("The transcript below is organized by class slides/bookmarks; preserve slide numbering and order in your output, and cross-reference corresponding pages if the companion slides PDF is attached.")
-            : QStringLiteral("The transcript below is aligned 1-to-1 with the pages of `%1`; preserve slide numbering and order in your output and cross-reference each section with its corresponding PDF page.")
-                  .arg(companionPdfFileName.trimmed());
-    }
-
-    const QString extraNotes = QStringList{chatNote, slideNote}.join(QLatin1Char(' ')).trimmed();
+    const QString dataBlock = QStringLiteral("\n\n<lecture_material>\n{{STUDY_PACK}}\n</lecture_material>");
 
     if (presetId == QLatin1String("summary")) {
         return QStringLiteral(
-            "You are a precise academic assistant. Based on the lecture transcript below:\n"
-            "1. Write a concise one-page executive summary of the session's main goals and conclusions.\n"
-            "2. Build a chronological topic outline for fast review and navigation. %1\n"
-            "3. List all homework assignments, deadlines, references, and administrative announcements separately.\n"
-            "4. Silently fix minor ASR transcription errors and preserve exact technical terminology. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "You are a precise academic assistant. Based on \"{{TITLE}}\" (Duration: {{DURATION}}), produce an **Executive Summary & Rapid Review Map**:\n\n"
+            "### Output Structure\n"
+            "1. **One-Page Executive Summary:** Core objective of the session, main problems addressed, and 3–5 key takeaways.\n"
+            "2. **Chronological Topic Table:** `Timestamp | Topic | Core Takeaway` for rapid navigation and review.\n"
+            "3. **Assignments, Deadlines & References:** Separate checklist of all homework, dates, textbooks/papers, and instructor announcements (write \"None mentioned\" if absent).\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("exam")) {
         return QStringLiteral(
-            "You are a university instructor and exam writer. Based on the lecture transcript below:\n"
-            "1. Extract every concept the instructor emphasized (exam traps, comparisons, assumptions, and worked examples). %1\n"
-            "2. Create 5 conceptual questions and 3 analytical/problem-solving exam questions with concise answer keys.\n"
-            "3. Fix minor ASR typos in technical terms using the surrounding context. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "You are a university instructor and exam writer. Based on \"{{TITLE}}\", build an **Exam Preparation Pack**:\n\n"
+            "### Output Structure\n"
+            "1. **Instructor Emphasis & Exam Traps:** Every comparison, validity assumption, recurring warning, and worked example emphasized in class.\n"
+            "2. **5 Conceptual Questions** (tagged Basic / Medium / Challenging) testing deep understanding.\n"
+            "3. **3 Analytical or Calculation Questions** at midterm/final exam rigor.\n"
+            "4. **Answer Key & Common Pitfalls:** Concise step-by-step solutions and typical student mistakes at the end.\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("formulas")) {
         return QStringLiteral(
-            "You are a technical note editor. Extract a clean Formula Sheet & Glossary from the lecture transcript below:\n"
-            "1. List all equations, laws, and design rules in clean LaTeX (`$...$` / `$$...$$`) with symbol definitions, units, and validity conditions. %1\n"
-            "2. Build a concise glossary table (Term | Exact Technical Spelling | One-line Definition).\n"
-            "3. Fix minor ASR misrecognitions from context without inventing equations not covered in class. %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "You are a technical reference editor. Extract a publication-clean **Formula Sheet & Glossary** from \"{{TITLE}}\":\n\n"
+            "### Output Structure\n"
+            "1. **Categorized Formula Table:** `Name | Equation (LaTeX) | Symbols & Units | Validity Conditions & Assumptions`.\n"
+            "2. **Design Rules, Approximations & Limiting Cases:** Concise bullets for every rule of thumb or boundary condition discussed.\n"
+            "3. **Technical Glossary Table:** `Term | Exact Spelling / Symbol | One-line Definition`.\n\n")
+            + asrRules + dataBlock;
     }
 
     if (presetId == QLatin1String("anki")) {
         return QStringLiteral(
-            "You are an expert in spaced-repetition active recall (Anki). Based on the lecture transcript below:\n"
-            "1. Generate 15 to 25 atomic, unambiguous flashcards (one concept, comparison, condition, or formula per card).\n"
-            "2. Output them inside a single code block in Tab-Separated (`Front<TAB>Back`) format ready for direct Anki import.\n"
-            "3. Use MathJax (`\\(...\\)`) for formulas and correct any ASR typos in technical terms. %1 %2")
-            .arg(tsNote, extraNotes).trimmed();
+            "You are an expert in spaced-repetition active recall (Anki). Generate **15 to 25 atomic flashcards** from \"{{TITLE}}\".\n\n"
+            "### Direct Anki Import Format Rules\n"
+            "- Output everything inside **one single code block** starting with official Anki 2.1.54+ headers:\n"
+            "  ```text\n"
+            "  #separator:tab\n"
+            "  #html:true\n"
+            "  #tags column:3\n"
+            "  ```\n"
+            "- Every card line must have exactly 3 `<TAB>`-separated columns: `Front<TAB>Back<TAB>Tags` (space-separated tags with no spaces inside a tag).\n"
+            "- Never put raw newlines or tabs inside `Front` or `Back`; use `<br>` for line breaks.\n"
+            "- Use MathJax syntax for formulas: `\\(...\\)` inline and `\\[...\\]` display.\n"
+            "- Balance cards across 3 layers: **Core Recall**, **Intuition / Parameter Scaling**, and **Boundary Conditions / Exam Traps**.\n\n")
+            + asrRules + dataBlock;
+    }
+
+    if (presetId == QLatin1String("quarto")) {
+        return QStringLiteral(
+            "You are an expert author of **Quarto (`.qmd`) / XeLaTeX** university lecture booklets. Convert \"{{TITLE}}\" into a clean, ready-to-render `.qmd` document:\n\n"
+            "### Output Structure\n"
+            "1. Start with a valid Quarto YAML frontmatter (`title`, `format: pdf`, `pdf-engine: xelatex`, `toc: true`).\n"
+            "2. Structure sections cleanly with `##` / `###` headings in crisp academic prose without omitting technical details or worked examples.\n"
+            "3. Use native Quarto callouts (`::: {.callout-note}`, `::: {.callout-tip}`, `::: {.callout-warning}`) for key takeaways, derivations, and exam traps.\n"
+            "4. Format all mathematics in clean LaTeX and comparisons in standard Markdown tables.\n\n")
+            + asrRules + dataBlock;
+    }
+
+    if (presetId == QLatin1String("bilingual")) {
+        return QStringLiteral(
+            "You are a bilingual technical educator and translator. Create a **Bilingual Study & Terminology Adaptation** from \"{{TITLE}}\":\n\n"
+            "### Output Structure\n"
+            "1. Produce clear academic study notes in the target language while preserving exact original technical terms in parentheses on first mention.\n"
+            "2. Use bilingual headings (e.g. `## Frequency Response Analysis (تحلیل پاسخ فرکانسی)`).\n"
+            "3. End each major section with a compact **Terminology Bridge** table mapping native phrasing to canonical textbook terminology.\n\n")
+            + asrRules + dataBlock;
     }
 
     // Default: "notes"
     return QStringLiteral(
-        "You are an expert university lecture-note writer. The text below is an offline ASR transcript of a class and may contain minor speech-recognition typos or spoken filler. Turn it into **complete, structured, publication-grade lecture notes**:\n"
-        "1. Organize into clear headings and subheadings, converting spoken delivery into crisp academic prose without dropping any technical detail or worked example.\n"
-        "2. Fix ASR misrecognitions using technical context and preserve exact terminology.\n"
-        "3. Format all equations cleanly in LaTeX (`$...$` / `$$...$$`) and structure class examples step-by-step.\n"
-        "4. %1 %2")
-        .arg(tsNote, extraNotes).trimmed();
+        "You are an expert university lecture-note writer. Turn \"{{TITLE}}\" (Duration: {{DURATION}}) into **complete, structured, publication-grade lecture notes**:\n\n"
+        "### Output Structure\n"
+        "1. **Session Overview (3–4 lines):** Core problem solved in this lecture and how it fits into the course.\n"
+        "2. **Structured Sections:** Convert spoken delivery into crisp academic prose under clear headings without dropping any technical detail, condition, or example.\n"
+        "3. **Worked Examples:** Present each class example as `Problem → Assumptions → Step-by-Step Solution → Result`.\n"
+        "4. **Key Intuition & Pitfalls:** Add a brief takeaway/pitfall callout at the end of each major topic.\n\n")
+        + asrRules + dataBlock;
 }
 
 int assignSlideBucket(double timeSec, const QVector<AlignedStudySlide> &slides)
@@ -323,7 +422,77 @@ int assignSlideBucket(double timeSec, const QVector<AlignedStudySlide> &slides)
     return chosen;
 }
 
+QString collapseExcessBlankLines(QString text)
+{
+    static const QRegularExpression multiBlank(QStringLiteral(R"(\n{3,})"));
+    text.replace(multiBlank, QStringLiteral("\n\n"));
+    return text.trimmed();
+}
+
 } // namespace
+
+QVector<BuiltInAiPromptInfo> builtInAiPromptList()
+{
+    return {
+        {
+            QStringLiteral("notes"),
+            QStringLiteral("Structured Lecture Notes"),
+            QStringLiteral("جزوهٔ ساختاریافتهٔ کلاس"),
+            QStringLiteral("Clean headings, LaTeX equations, worked examples & intuition"),
+            QStringLiteral("سرفصل‌بندی، فرمول‌های LaTeX، مثال‌های گام‌به‌گام و شهود")
+        },
+        {
+            QStringLiteral("summary"),
+            QStringLiteral("Executive Summary & Timeline"),
+            QStringLiteral("خلاصهٔ اجرایی و نقشهٔ زمانی"),
+            QStringLiteral("1-page overview, timestamped topic table & deadlines"),
+            QStringLiteral("چکیدهٔ یک‌صفحه‌ای، جدول زمانی مباحث و تکالیف")
+        },
+        {
+            QStringLiteral("exam"),
+            QStringLiteral("Exam Hints & Practice Questions"),
+            QStringLiteral("نکات امتحانی و بانک سوال"),
+            QStringLiteral("Instructor traps + 8 tiered conceptual & problem Q&A"),
+            QStringLiteral("تله‌های امتحانی + ۸ سوال مفهومی و تحلیلی با پاسخ")
+        },
+        {
+            QStringLiteral("formulas"),
+            QStringLiteral("Formula Sheet & Glossary"),
+            QStringLiteral("فرمول‌نامه و واژه‌نامهٔ دوزبانه"),
+            QStringLiteral("LaTeX equations, units, assumptions & terminology table"),
+            QStringLiteral("جدول فرمول‌ها، واحدها، شروط اعتبار و واژه‌نامه")
+        },
+        {
+            QStringLiteral("anki"),
+            QStringLiteral("Anki Flashcards (TSV)"),
+            QStringLiteral("فلش‌کارت آنکی (TSV)"),
+            QStringLiteral("Anki 2.1.54+ headers, 3-layer atomic cards & MathJax"),
+            QStringLiteral("هدر رسمی آنکی، کارت‌های اتمی ۳ لایه و MathJax")
+        },
+        {
+            QStringLiteral("quarto"),
+            QStringLiteral("Quarto / XeLaTeX Booklet (.qmd)"),
+            QStringLiteral("جزوهٔ Quarto / XeLaTeX"),
+            QStringLiteral("Ready-to-compile .qmd with YAML, callouts & LaTeX"),
+            QStringLiteral("فایل .qmd آمادهٔ کامپایل با YAML، باکس نکته و LaTeX")
+        },
+        {
+            QStringLiteral("bilingual"),
+            QStringLiteral("Bilingual Study & Terminology"),
+            QStringLiteral("ترجمه و تطبیق دوزبانه"),
+            QStringLiteral("Academic adaptation preserving exact technical terms"),
+            QStringLiteral("برگردان علمی دوزبانه با حفظ اصطلاحات دقیق کتاب درسی")
+        }
+    };
+}
+
+QString defaultAiPromptTemplate(const QString &presetId, const QString &language)
+{
+    const QString normPreset = presetId.trimmed().toLower();
+    return isEnglishLanguage(language)
+        ? defaultTemplateBodyEn(normPreset)
+        : defaultTemplateBodyFa(normPreset);
+}
 
 QString formatStudyTimestamp(double sec)
 {
@@ -345,6 +514,40 @@ QString formatStudyTimestamp(double sec)
         .arg(s, 2, 10, QLatin1Char('0'));
 }
 
+int countPromptWords(const QString &text)
+{
+    int words = 0;
+    bool inWord = false;
+    for (const QChar ch : text) {
+        if (ch.isSpace()) {
+            inWord = false;
+        } else if (!inWord) {
+            inWord = true;
+            ++words;
+        }
+    }
+    return words;
+}
+
+int estimatePromptTokens(const QString &text)
+{
+    if (text.isEmpty()) {
+        return 0;
+    }
+    int asciiChars = 0;
+    int nonAsciiChars = 0;
+    for (const QChar ch : text) {
+        if (ch.unicode() <= 0x007F) {
+            ++asciiChars;
+        } else {
+            ++nonAsciiChars;
+        }
+    }
+    const double estimated = (static_cast<double>(asciiChars) / 4.0)
+                             + (static_cast<double>(nonAsciiChars) / 2.3);
+    return std::max(1, static_cast<int>(std::ceil(estimated)));
+}
+
 AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
 {
     AlignedStudySections result;
@@ -352,7 +555,6 @@ AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
         return result;
     }
 
-    // Build ordered slide entries preserving original 1-based page numbers while ensuring monotonic start times.
     result.slides.reserve(input.slides.size());
     for (int i = 0; i < input.slides.size(); ++i) {
         AlignedStudySlide item;
@@ -368,12 +570,8 @@ AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
                          return a.effectiveStartSec < b.effectiveStartSec;
                      });
 
-    // Re-number sequentially only if input slides were already out of chronological order;
-    // when slides are already chronological (the normal PDF export order), pageNumber remains 1..N.
     const double totalDur = sanitizeTimeSec(input.totalDurationSec);
 
-    // Split identical [startSec, endSec] spans produced by re-paginating a tall stitched strip
-    // proportionally across those pages so speech distributes naturally across split pages.
     for (int i = 0; i < result.slides.size();) {
         int j = i + 1;
         while (j < result.slides.size()
@@ -405,8 +603,6 @@ AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
         i = j;
     }
 
-    // Normalize slide end times to be contiguous and non-overlapping so every slide heading
-    // matches the exact [start, nextStart) span of speech/chat assigned to it.
     for (int i = 0; i < result.slides.size(); ++i) {
         AlignedStudySlide &cur = result.slides[i];
         if (i + 1 < result.slides.size() && result.slides.at(i + 1).effectiveStartSec > cur.effectiveStartSec) {
@@ -420,7 +616,6 @@ AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
         }
     }
 
-    // Assign every non-empty transcript segment.
     for (const TranscriptSegment &seg : input.segments) {
         if (seg.text.trimmed().isEmpty()) {
             continue;
@@ -433,7 +628,6 @@ AlignedStudySections alignStudyContentToSlides(const StudyExportInput &input)
         }
     }
 
-    // Assign every non-empty chat message (when includeChat is enabled).
     if (input.includeChat) {
         QVector<ChatEntry> sortedChat = input.chatMessages;
         std::stable_sort(sortedChat.begin(), sortedChat.end(), [](const ChatEntry &a, const ChatEntry &b) {
@@ -519,7 +713,6 @@ QString formatStudyMarkdown(const StudyExportInput &input)
 
     const AlignedStudySections aligned = alignStudyContentToSlides(input);
 
-    // Compact slide outline at the top for quick human & LLM navigation.
     out.append(en ? QStringLiteral("\n## Slide Index\n\n") : QStringLiteral("\n## فهرست اسلایدها\n\n"));
     for (const AlignedStudySlide &item : aligned.slides) {
         out.append(QStringLiteral("- "));
@@ -527,7 +720,6 @@ QString formatStudyMarkdown(const StudyExportInput &input)
         out.append(QLatin1Char('\n'));
     }
 
-    // Optional intro section before Slide 1.
     const QString introTranscript = formatTranscriptBody(aligned.introSegments, input.includeTimestamps);
     const QString introChat = formatChatBody(aligned.introChat, input.includeTimestamps);
     if (!introTranscript.isEmpty() || !introChat.isEmpty()) {
@@ -548,7 +740,6 @@ QString formatStudyMarkdown(const StudyExportInput &input)
         }
     }
 
-    // Slide-by-slide aligned sections.
     for (const AlignedStudySlide &item : aligned.slides) {
         out.append(QStringLiteral("\n## "));
         out.append(formatSlideHeading(item, input.includeTimestamps, en));
@@ -584,27 +775,137 @@ QString formatStudyMarkdown(const StudyExportInput &input)
     return out;
 }
 
-QString buildAiStudyPrompt(const QString &presetId, const StudyExportInput &input)
+RenderedPromptResult renderAiPromptTemplate(const QString &templateBody,
+                                            const StudyExportInput &input)
 {
+    RenderedPromptResult res;
     const QString studyMarkdown = formatStudyMarkdown(input);
     if (studyMarkdown.isEmpty()) {
-        return {};
+        return res;
     }
 
     const bool en = isEnglishLanguage(input.language);
-    const bool hasChat = input.includeChat && !input.chatMessages.isEmpty();
-    const bool hasSlides = input.groupBySlides && !input.slides.isEmpty();
-    const QString normPreset = presetId.trimmed().toLower();
-    const QString instruction = en
-        ? promptInstructionEn(normPreset, input.includeTimestamps, hasChat, hasSlides, input.companionPdfFileName)
-        : promptInstructionFa(normPreset, input.includeTimestamps, hasChat, hasSlides, input.companionPdfFileName);
+    const QString title = sanitizeClassTitle(input.classTitle, en);
+    const QString durationStr = (std::isfinite(input.totalDurationSec) && input.totalDurationSec > 0.0)
+                                    ? formatStudyTimestamp(input.totalDurationSec)
+                                    : (en ? QStringLiteral("Unknown") : QStringLiteral("نامشخص"));
+    const QString flatTranscript = formatTranscriptBody(input.segments, input.includeTimestamps);
+    const QString flatChat = input.includeChat
+                                 ? formatChatBody(input.chatMessages, input.includeTimestamps)
+                                 : QString();
+    const QString slidesIndex = formatSlidesIndexBody(input, en);
+    const QString contextNotes = buildDynamicContextNotes(input, en);
+    const QString companionPdf = input.companionPdfFileName.trimmed();
+    const QString wordCountStr = QString::number(countPromptWords(flatTranscript));
+    const QString langLabel = en ? QStringLiteral("English") : QStringLiteral("فارسی");
 
-    QString out;
-    out.reserve(instruction.size() + studyMarkdown.size() + 32);
-    out.append(instruction);
-    out.append(QStringLiteral("\n\n---\n\n"));
-    out.append(studyMarkdown);
+    QString body = templateBody.trimmed();
+    if (body.isEmpty()) {
+        body = defaultAiPromptTemplate(QStringLiteral("notes"), input.language);
+    }
+
+    const bool referencesMaterial = body.contains(QStringLiteral("{{STUDY_PACK}}"))
+                                    || body.contains(QStringLiteral("{{TRANSCRIPT}}"));
+
+    QString rendered = body;
+    rendered.replace(QStringLiteral("{{TITLE}}"), title);
+    rendered.replace(QStringLiteral("{{DURATION}}"), durationStr);
+    rendered.replace(QStringLiteral("{{COMPANION_PDF}}"), companionPdf);
+    rendered.replace(QStringLiteral("{{WORD_COUNT}}"), wordCountStr);
+    rendered.replace(QStringLiteral("{{LANGUAGE}}"), langLabel);
+    rendered.replace(QStringLiteral("{{CONTEXT_NOTES}}"), contextNotes);
+    rendered.replace(QStringLiteral("{{SLIDES_INDEX}}"), slidesIndex);
+    rendered.replace(QStringLiteral("{{CHAT}}"), flatChat);
+    rendered.replace(QStringLiteral("{{TRANSCRIPT}}"), flatTranscript);
+    rendered.replace(QStringLiteral("{{STUDY_PACK}}"), studyMarkdown);
+
+    if (!referencesMaterial) {
+        rendered = collapseExcessBlankLines(rendered);
+        rendered.append(QStringLiteral("\n\n---\n\n<lecture_material>\n"));
+        rendered.append(studyMarkdown.trimmed());
+        rendered.append(QStringLiteral("\n</lecture_material>"));
+        res.appendedFallbackMaterial = true;
+    } else {
+        rendered = collapseExcessBlankLines(rendered);
+    }
+
+    res.text = rendered;
+    res.instructionOnly = buildFileAttachmentPrompt(body, input, QString());
+    res.charCount = static_cast<int>(res.text.size());
+    res.wordCount = countPromptWords(res.text);
+    res.estimatedTokens = estimatePromptTokens(res.text);
+    return res;
+}
+
+QString buildFileAttachmentPrompt(const QString &templateBody,
+                                  const StudyExportInput &input,
+                                  const QString &savedFileName)
+{
+    const bool en = isEnglishLanguage(input.language);
+    const QString title = sanitizeClassTitle(input.classTitle, en);
+    const QString durationStr = (std::isfinite(input.totalDurationSec) && input.totalDurationSec > 0.0)
+                                    ? formatStudyTimestamp(input.totalDurationSec)
+                                    : (en ? QStringLiteral("Unknown") : QStringLiteral("نامشخص"));
+    const QString flatTranscript = formatTranscriptBody(input.segments, input.includeTimestamps);
+    const QString slidesIndex = formatSlidesIndexBody(input, en);
+    const QString contextNotes = buildDynamicContextNotes(input, en);
+    const QString companionPdf = input.companionPdfFileName.trimmed();
+    const QString wordCountStr = QString::number(countPromptWords(flatTranscript));
+    const QString langLabel = en ? QStringLiteral("English") : QStringLiteral("فارسی");
+
+    QString body = templateBody.trimmed();
+    if (body.isEmpty()) {
+        body = defaultAiPromptTemplate(QStringLiteral("notes"), input.language);
+    }
+
+    const QString cleanFile = savedFileName.trimmed();
+    const QString attachmentPointer = en
+        ? (cleanFile.isEmpty()
+               ? QStringLiteral("[Full lecture transcript, slides, and class chat are provided in the attached Markdown file.]")
+               : QStringLiteral("[Full lecture transcript, slides, and class chat are provided in the attached file `%1`. Read the attached file carefully and follow all instructions above.]").arg(cleanFile))
+        : (cleanFile.isEmpty()
+               ? QStringLiteral("[متن کامل گفتار جلسه، فهرست اسلایدها و چت کلاس در فایل Markdown پیوست‌شده قرار دارد.]")
+               : QStringLiteral("[متن کامل گفتار جلسه، فهرست اسلایدها و چت کلاس در فایل پیوست‌شده `%1` قرار دارد. لطفاً فایل پیوست‌شده را کامل بخوان و دقیقاً طبق دستورالعمل بالا عمل کن.]").arg(cleanFile));
+
+    // Remove enclosing <lecture_material>...</lecture_material> wrapper if it only wraps {{STUDY_PACK}} or {{TRANSCRIPT}}
+    static const QRegularExpression wrappedMaterialRe(
+        QStringLiteral(R"(<lecture_material>\s*\{\{(?:STUDY_PACK|TRANSCRIPT)\}\}\s*</lecture_material>)"));
+    QString out = body;
+    bool replacedMaterial = false;
+    if (wrappedMaterialRe.match(out).hasMatch()) {
+        out.replace(wrappedMaterialRe, attachmentPointer);
+        replacedMaterial = true;
+    }
+
+    if (out.contains(QStringLiteral("{{STUDY_PACK}}"))) {
+        out.replace(QStringLiteral("{{STUDY_PACK}}"), attachmentPointer);
+        replacedMaterial = true;
+    }
+    if (out.contains(QStringLiteral("{{TRANSCRIPT}}"))) {
+        out.replace(QStringLiteral("{{TRANSCRIPT}}"), attachmentPointer);
+        replacedMaterial = true;
+    }
+    out.replace(QStringLiteral("{{CHAT}}"), QString());
+    out.replace(QStringLiteral("{{SLIDES_INDEX}}"), slidesIndex);
+    out.replace(QStringLiteral("{{TITLE}}"), title);
+    out.replace(QStringLiteral("{{DURATION}}"), durationStr);
+    out.replace(QStringLiteral("{{COMPANION_PDF}}"), companionPdf);
+    out.replace(QStringLiteral("{{WORD_COUNT}}"), wordCountStr);
+    out.replace(QStringLiteral("{{LANGUAGE}}"), langLabel);
+    out.replace(QStringLiteral("{{CONTEXT_NOTES}}"), contextNotes);
+
+    out = collapseExcessBlankLines(out);
+    if (!replacedMaterial) {
+        out.append(QStringLiteral("\n\n"));
+        out.append(attachmentPointer);
+    }
     return out;
+}
+
+QString buildAiStudyPrompt(const QString &presetId, const StudyExportInput &input)
+{
+    const QString tmpl = defaultAiPromptTemplate(presetId, input.language);
+    return renderAiPromptTemplate(tmpl, input).text;
 }
 
 } // namespace LibreConnect

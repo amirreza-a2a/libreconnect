@@ -15,6 +15,7 @@ Rectangle {
     property bool feedbackIsError: false
 
     signal closed()
+    signal managePromptsRequested()
 
     function showFeedback(msg, isError) {
         root.feedbackText = msg
@@ -207,6 +208,30 @@ Rectangle {
                         deepFilterManager: root.deepFilterManager
                         tinyAsrManager: root.tinyAsrManager
                         onFeedbackRequested: (msg, isError) => root.showFeedback(msg, isError)
+                    }
+
+                    SettingsSectionCard {
+                        heading: qsTr("AI Study Prompts")
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Customize built-in study presets, create reusable prompt templates, set output language, and configure auto-file threshold.")
+                                color: "#cbd5e1"
+                                font.pixelSize: 12
+                                wrapMode: Text.Wrap
+                            }
+
+                            AppButton {
+                                compact: true
+                                primary: true
+                                text: qsTr("Manage Prompts...")
+                                onClicked: root.managePromptsRequested()
+                            }
+                        }
                     }
 
                     SettingsServerSection {
