@@ -1543,42 +1543,42 @@
 <context>
     <name>FormatUtils</name>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="323"/>
+        <location filename="../src/core/FormatUtils.cpp" line="352"/>
         <source>Name cannot be empty.</source>
         <translation>نام نمی‌تواند خالی باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="326"/>
+        <location filename="../src/core/FormatUtils.cpp" line="355"/>
         <source>The entered name is invalid.</source>
         <translation>نام واردشده معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="329"/>
+        <location filename="../src/core/FormatUtils.cpp" line="358"/>
         <source>Name must not contain path separators (/ or \).</source>
         <translation>نام نباید شامل جداکنندهٔ مسیر (⁦/⁩ یا ⁦\⁩) باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="335"/>
+        <location filename="../src/core/FormatUtils.cpp" line="364"/>
         <source>Name contains invalid control characters.</source>
         <translation>نام شامل کاراکترهای کنترلی نامعتبر است.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="341"/>
+        <location filename="../src/core/FormatUtils.cpp" line="370"/>
         <source>Name must not contain illegal characters (&lt; &gt; : &quot; | ? *).</source>
         <translation>نام نباید شامل کاراکترهای غیرمجاز (⁦&lt; &gt; : &quot; | ? *⁩) باشد.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="345"/>
+        <location filename="../src/core/FormatUtils.cpp" line="374"/>
         <source>Name must not end with a period.</source>
         <translation>نام نباید به نقطه ختم شود.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="352"/>
+        <location filename="../src/core/FormatUtils.cpp" line="381"/>
         <source>This name is reserved by the operating system.</source>
         <translation>این نام جزو نام‌های رزروشدهٔ سیستم‌عامل است.</translation>
     </message>
     <message>
-        <location filename="../src/core/FormatUtils.cpp" line="356"/>
+        <location filename="../src/core/FormatUtils.cpp" line="385"/>
         <source>Name cannot exceed 120 characters.</source>
         <translation>طول نام بیش از ۱۲۰ کاراکتر است.</translation>
     </message>
@@ -2597,8 +2597,8 @@
         <translation>جلسه</translation>
     </message>
     <message>
-        <location filename="../qml/LiveClassView.qml" line="756"/>
-        <location filename="../qml/LiveClassView.qml" line="842"/>
+        <location filename="../qml/LiveClassView.qml" line="780"/>
+        <location filename="../qml/LiveClassView.qml" line="866"/>
         <source>Flash page detected. Switching to HTML5 automatically...</source>
         <translation>صفحهٔ ⁦Flash⁩ شناسایی شد؛ انتقال خودکار به ⁦HTML5⁩...</translation>
     </message>

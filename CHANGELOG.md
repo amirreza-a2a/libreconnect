@@ -6,6 +6,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
+### Added
+
+- **Full screen-reader & keyboard accessibility (#9):** Added `AccessibilityAnnouncer` (`QAccessibleAnnouncementEvent` on Qt 6.8+ with live-region fallback on Qt 6.4–6.7), `F6`/`Shift+F6` landmark cycling, `Alt+1`/`Alt+2` tab shortcuts, `Alt+S` status readout, keyboard-accessible sliders/toggles/dialogs, visible focus rings, and an automated QML accessibility audit (`cmake/check_qml_a11y.py`) in CI.
+- **Automatic screenshare slide detection & post-processing (#4, #12):** Added `ScreenshareSlideDetector`, interactive ROI crop picker (`SlideCropDialog.qml`), and zero-dependency `SlidePostProcessor` (non-content/`Stop Sharing` filtering, `Original`/`CrispDocument`/`PrintBw` enhancement with colored-ink and dark-mode protection, bidirectional scroll stitching, revisit suppression, and whitespace-aware PDF re-pagination).
+- **Slide-aligned Study Pack & companion PDF export (#5, #13):** Aligned transcript segments with slide transitions (including contiguous non-overlapping slide ranges and revisit spans), added companion PDF study pack export, and upgraded AI prompts to reference slide numbers.
+- **Offline instructor webcam playback (#14, #17):** Extracted separate `webcamSegments()` from `cameraVoip_*.flv` streams in `TimelineEngine`, added video-only synchronized follower playback in `MpvItem`, and built lazy-loaded `WebcamStageOverlay.qml` with main-stage fallback and top-right PiP/expand/hide controls.
+- **Cross-session transcript search & batch offline transcription (#6, #18):** Added library-wide transcript search (`LibraryTranscriptSearchModel`, `LibraryTranscriptSearchView.qml`) with Persian query normalization, background batch transcription queue (`BatchTranscriptQueue`, `LibraryBatchBar.qml`), resilient multi-track FLV transcription with per-segment checkpoints, and automatic transcript cache migration on rename/move.
+- **Smart silence skipping, export range trim & audio review preset (#7, #19):** Added opt-in `SilenceSkipper` (`2.0x`–`4.0x` silence speed + hybrid Soft Jump for silences >5 s, reusing TinyASR word timestamps or on-demand FFmpeg `silencedetect`), start/end range trimming across all export modes with shifted Chat/Speech SRT subtitles, and the compact `audio_review` pre-exam podcast preset (`48k` mono M4A + `silenceremove`).
+- **Custom AI prompt templates & organized exports (#20, #23):** Added persistent `AiPromptStore` and `PromptManagerDialog.qml` with 7 editable built-in presets (including **Quarto / XeLaTeX `.qmd`** and **Bilingual Study** with factory Reset), user template CRUD, JSON import/export, `{{...}}` smart placeholders, independent prompt language (`auto`/`fa`/`en`), script-aware token estimation with configurable auto-file fallback (`Exports/Study/*_study_pack.md`), centralized `ExportPathUtils` (`Exports/Media`, `Exports/Slides`, `Exports/Study`), and cross-platform `revealInFileManager()`.
+
+### Fixed
+
+- **Speech subtitle drift on Adobe Connect FLV streams (#15, #16):** Decoded `cameraVoip_*.flv` tracks with `-af aresample=16000:async=1:first_pts=0` in `TranscriptEngine::buildFfmpegDecodeArgs()` (bumping cache format to `v2`) to eliminate PTS-gap and late-start subtitle drift.
+- **All-letter Adobe Connect recording slugs (#24):** Updated `FormatUtils::extractRecordingSlug()` and `LiveClassView.qml` to recognize 11–13 character all-letter `p`-slugs containing zero digits (e.g., `pdsqglsqcmqv`, `pjfhvhbmbtwi`, `pefsqjuyxqtg`) on non-portal hosts without false-positiving on common English UI paths.
+
 ## [0.9.3] - 2026-12-28
 
 ### Added
@@ -128,7 +145,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Auto-submitted `downloadForm` interstitials and delegated PDF downloads to the persistent `QtWebEngine` profile.
 - Fixed `PKGBUILD` formatting, Windows FFmpeg download mirror, AppImage `qtserialport` dependency, `qmake` discovery in AppImage builds, and local source building in the Arch release job.
 
-[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/amirreza-a2a/libreconnect/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/amirreza-a2a/libreconnect/compare/v0.9.0...v0.9.1
