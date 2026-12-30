@@ -464,13 +464,53 @@ LibreConnect::ParsedWhiteboardData WhiteboardEngine::parseFromDirectory(const QS
         parseContentCatalog(dir.filePath(QStringLiteral("mainstream.xml")), out.catalog);
     }
 
-    const QStringList ftFiles = dir.entryList({QStringLiteral("ftcontent*.xml")}, QDir::Files, QDir::Size);
+    // Parse ALL ftcontent*.xml files in chronological order: when an instructor pauses and
+    // resumes recording in Adobe Connect, each recording segment produces its own ftcontentN.xml.
+    const QStringList ftFiles = dir.entryList({QStringLiteral("ftcontent*.xml")}, QDir::Files);
     if (!ftFiles.isEmpty()) {
-        parseFtContentXml(dir.filePath(ftFiles.first()),
-                          globalT0,
-                          out.events,
-                          out.pdfEventCount,
-                          out.whiteboardEventCount);
+        struct FtEntry {
+            QString path;
+            QDateTime startTime;
+            int numericSuffix = 0;
+            QString fileName;
+        };
+        QVector<FtEntry> ordered;
+        ordered.reserve(ftFiles.size());
+        static const QRegularExpression suffixRe(QStringLiteral(R"((\d+)\.xml$)"));
+        for (const QString &fileName : ftFiles) {
+            FtEntry entry;
+            entry.path = dir.filePath(fileName);
+            entry.startTime = parseStartTime(entry.path);
+            entry.fileName = fileName;
+            const auto m = suffixRe.match(fileName);
+            if (m.hasMatch()) {
+                entry.numericSuffix = m.captured(1).toInt();
+            }
+            ordered.push_back(std::move(entry));
+        }
+        std::stable_sort(ordered.begin(), ordered.end(), [](const FtEntry &a, const FtEntry &b) {
+            if (a.startTime.isValid() && b.startTime.isValid() && a.startTime != b.startTime) {
+                return a.startTime < b.startTime;
+            }
+            if (a.startTime.isValid() != b.startTime.isValid()) {
+                return a.startTime.isValid();
+            }
+            if (a.numericSuffix != b.numericSuffix) {
+                return a.numericSuffix < b.numericSuffix;
+            }
+            return a.fileName < b.fileName;
+        });
+
+        for (const FtEntry &entry : ordered) {
+            parseFtContentXml(entry.path,
+                              globalT0,
+                              out.events,
+                              out.pdfEventCount,
+                              out.whiteboardEventCount);
+        }
+        std::stable_sort(out.events.begin(), out.events.end(), [](const auto &a, const auto &b) {
+            return a.timeSec < b.timeSec;
+        });
     }
 
     int lastSectionCt = -999;
@@ -918,7 +958,9 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
     const QDateTime streamStart = parseStartTime(xmlPath);
     double streamBaseOffset = 0.0;
     if (globalT0.isValid() && streamStart.isValid()) {
-        streamBaseOffset = std::max(0.0, static_cast<double>(globalT0.msecsTo(streamStart)) / 1000.0);
+        // Preserve negative offsets so a content stream opened slightly before globalT0
+        // aligns subsequent slide transitions accurately instead of shifting them late.
+        streamBaseOffset = static_cast<double>(globalT0.msecsTo(streamStart)) / 1000.0;
     }
 
     QXmlStreamReader xml(&file);
@@ -930,7 +972,8 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
             continue;
         }
 
-        const double msgTimeSec = streamBaseOffset + xml.attributes().value(QLatin1String("time")).toDouble() / 1000.0;
+        const double msgTimeSec =
+            std::max(0.0, streamBaseOffset + xml.attributes().value(QLatin1String("time")).toDouble() / 1000.0);
         QString method;
         QString eventName;
 
@@ -1219,10 +1262,6 @@ void WhiteboardEngine::parseFtContentXml(const QString &xmlPath,
     if (xml.hasError()) {
         qWarning() << "Content XML parse error in" << xmlPath << ":" << xml.errorString();
     }
-
-    std::stable_sort(eventsOut.begin(), eventsOut.end(), [](const auto &a, const auto &b) {
-        return a.timeSec < b.timeSec;
-    });
 }
 
 void WhiteboardEngine::updatePosition(double positionSec)

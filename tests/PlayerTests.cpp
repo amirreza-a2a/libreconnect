@@ -314,6 +314,74 @@ void PlayerTests::testWhiteboardEngineParsing()
     QVERIFY(qAbs(wb.pointerPercent().x() - 42.5) < 0.01);
     QVERIFY(qAbs(wb.pointerPercent().y() - 67.25) < 0.01);
 
+    // 1b) Multi-ftcontent*.xml across recording pause/resume (smaller pre-pause + larger post-pause)
+    const QDir pauseDir(QDir(tmpDir.path()).filePath(QStringLiteral("pause_resume")));
+    QVERIFY(pauseDir.mkpath(QStringLiteral(".")));
+    {
+        QFile cat(pauseDir.filePath(QStringLiteral("indexstream.xml")));
+        QVERIFY(cat.open(QIODevice::WriteOnly | QIODevice::Text));
+        cat.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Object><ctID>20</ctID><theName>اسلاید مدار.pdf</theName><theType>pdf2swf</theType>"
+            "<downloadUrl>/_a7/p20/source/madar.pdf</downloadUrl></Object>\n"
+            "</root>\n");
+    }
+    {
+        // Pre-pause stream (smaller, started 10s before globalT0 = 2024-12-16 10:00:00)
+        QFile ft4(pauseDir.filePath(QStringLiteral("ftcontent4.xml")));
+        QVERIFY(ft4.open(QIODevice::WriteOnly | QIODevice::Text));
+        ft4.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 09:59:50 2024</Date></Message>\n"
+            "  <Message time=\"0\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>20</newValue></Object></Array></Message>\n"
+            "  <Message time=\"1000\"><Method>playEvent</Method><String>setPdfContentSo</String>"
+            "<Array><Object><name>memento</name><newValue>tPgNum-0|bPgNum-0|tPgPct-0|bPgPct-1|AR-1.333|zmR-1.0</newValue></Object></Array></Message>\n"
+            "  <Message time=\"40000\"><Method>playEvent</Method><String>setPdfContentSo</String>"
+            "<Array><Object><name>memento</name><newValue>tPgNum-1|bPgNum-1|tPgPct-0|bPgPct-1|AR-1.333|zmR-1.0</newValue></Object></Array></Message>\n"
+            "</root>\n");
+    }
+    {
+        // Post-pause stream (larger, started 200s after globalT0)
+        QFile ft9(pauseDir.filePath(QStringLiteral("ftcontent9.xml")));
+        QVERIFY(ft9.open(QIODevice::WriteOnly | QIODevice::Text));
+        QByteArray postXml(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 10:03:20 2024</Date></Message>\n"
+            "  <Message time=\"0\"><Method>playEvent</Method><String>setContentSo</String>"
+            "<Array><Object><name>ctID</name><newValue>20</newValue></Object></Array></Message>\n");
+        for (int i = 0; i < 6; ++i) {
+            postXml.append(
+                QStringLiteral(
+                    "  <Message time=\"%1\"><Method>playEvent</Method><String>setPdfContentSo</String>"
+                    "<Array><Object><name>memento</name><newValue>tPgNum-%2|bPgNum-%2|tPgPct-0|bPgPct-1|AR-1.333|zmR-1.0</newValue></Object></Array></Message>\n")
+                    .arg((i + 1) * 5000)
+                    .arg(i + 2)
+                    .toUtf8());
+        }
+        postXml.append("</root>\n");
+        ft9.write(postXml);
+    }
+    {
+        auto pauseParsed = WhiteboardEngine::parseFromDirectory(pauseDir.path(), globalT0);
+        WhiteboardEngine pauseWb;
+        pauseWb.applyParsedData(std::move(pauseParsed), pauseDir.path());
+        // Before pause (t=5s): pre-pause ftcontent4.xml page 1 (0-based 0) MUST be visible
+        pauseWb.updatePosition(5.0);
+        QCOMPARE(pauseWb.currentCtId(), 20);
+        QVERIFY(pauseWb.currentContentIsPdf());
+        QCOMPARE(pauseWb.currentPdfPage(), 1);
+        // Negative offset preserved: time=40000ms - 10s = 30s -> at t=31s page 2 (0-based 1) is active
+        pauseWb.updatePosition(31.0);
+        QCOMPARE(pauseWb.currentPdfPage(), 2);
+        // After pause/resume (t=212s): post-pause ftcontent9.xml page 4 (0-based 3) is active
+        pauseWb.updatePosition(212.0);
+        QCOMPARE(pauseWb.currentPdfPage(), 4);
+    }
+
     // 2) Malformed / truncated XML resilience (must not crash)
     const QDir badDir(QDir(tmpDir.path()).filePath(QStringLiteral("malformed")));
     QVERIFY(badDir.mkpath(QStringLiteral(".")));
