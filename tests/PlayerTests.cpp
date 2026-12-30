@@ -1524,6 +1524,15 @@ void PlayerTests::testOfflineWebcamSegmentsAndFollowerSync()
     follower.syncExternalClock(cam1Off + 10.0, true, 1.25, true);
     QVERIFY(!follower.videoActive());
 
+    // Loading directly at a resumed position & 4x speed avoids opening at 0s and dropping an early seek
+    follower.loadWebcamFromTimeline(&tl, cam1Off + 2.0, true, 4.0);
+    QVERIFY(qAbs(follower.position() - (cam1Off + 2.0)) < 0.01);
+    QVERIFY(follower.playing());
+    QVERIFY(qAbs(follower.speed() - 4.0) < 0.01);
+    if (follower.mpvHandle()) {
+        QVERIFY(follower.videoActive());
+    }
+
     // Stop cleanly
     follower.stop();
     QVERIFY(!follower.videoActive());

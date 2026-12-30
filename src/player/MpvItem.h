@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QQuickFramebufferObject>
 #include <QString>
 #include <QStringList>
@@ -100,7 +101,10 @@ public:
     void setVideoOnlyFollower(bool follower);
 
     Q_INVOKABLE void loadFromTimeline(TimelineEngine *engine);
-    Q_INVOKABLE void loadWebcamFromTimeline(TimelineEngine *engine);
+    Q_INVOKABLE void loadWebcamFromTimeline(TimelineEngine *engine,
+                                            double initialPositionSec = 0.0,
+                                            bool initialPlaying = false,
+                                            double initialSpeed = 1.0);
     Q_INVOKABLE void syncExternalClock(double positionSec, bool playing, double speed, bool forceSeek = false);
     Q_INVOKABLE void loadLiveVideo(const QString &url);
     Q_INVOKABLE void syncLiveAudioUrls(const QStringList &urls);
@@ -146,6 +150,8 @@ protected:
 
 private slots:
     void onMasterTick();
+    void onVideoMpvWakeup();
+    void onRenderContextReady();
     void doUpdate();
 
 private:
@@ -164,7 +170,19 @@ private:
         bool filterApplied = false;
     };
 
+    struct WakeupContext {
+        WakeupContext(MpvItem *it, std::shared_ptr<std::atomic<bool>> al)
+            : item(it)
+            , alive(std::move(al))
+        {
+        }
+        QPointer<MpvItem> item;
+        std::shared_ptr<std::atomic<bool>> alive;
+        std::atomic<bool> pending{false};
+    };
+
     static void onMpvRenderUpdate(void *ctx);
+    static void onMpvWakeup(void *ctx);
     void drainMpvEvents(mpv_handle *h, bool isAudioHandle = false);
     static void applyLiveOptions(mpv_handle *h);
     UniqueMpvHandle createHeadlessAudioMpv(bool live = false) const;
@@ -198,9 +216,11 @@ private:
     void loadHandleAt(mpv_handle *h, const QString &path, double startSec, bool paused);
     void seekHandle(mpv_handle *h, double sec);
 
-    // Declared before mpv handles so handles are always destroyed before temp dir is released
+    // Declared before mpv handles so handles are always destroyed before temp dir & wakeup context
     std::shared_ptr<QTemporaryDir> m_tempDir;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> m_renderContextReady = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<WakeupContext> m_videoWakeupCtx;
     std::shared_ptr<mpv_handle> m_videoMpv;
 
     QTimer m_tickTimer;
@@ -211,6 +231,9 @@ private:
     QVector<LibreConnect::MediaSegment> m_videoSegments;
     int m_activeVideoIndex = -1;
     bool m_videoPaused = true;
+    bool m_videoFileLoaded = false;
+    bool m_hasPendingVideoSeek = false;
+    bool m_pendingVideoLoad = false;
     qint64 m_lastVideoSeekMs = 0;
     double m_videoAppliedSpeed = 1.0;
     bool m_videoSpeedNudged = false;

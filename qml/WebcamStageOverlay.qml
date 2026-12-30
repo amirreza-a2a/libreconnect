@@ -29,10 +29,11 @@ Item {
     signal hideRequested()
 
     function reloadFromTimeline() {
-        webcamMpv.loadWebcamFromTimeline(root.timelineEngine)
-        if (root.webcamVisible) {
-            webcamMpv.syncExternalClock(root.masterPosition, root.masterPlaying, root.masterSpeed, true)
-        }
+        webcamMpv.loadWebcamFromTimeline(
+            root.timelineEngine,
+            root.masterPosition,
+            root.webcamVisible && root.masterPlaying,
+            root.masterSpeed)
     }
 
     function syncClock(positionSec, playing, speed, forceSeek) {
