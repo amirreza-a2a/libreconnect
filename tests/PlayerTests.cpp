@@ -630,6 +630,60 @@ void PlayerTests::testChatXmlAndChatModelSync()
     model.clear();
     QCOMPARE(model.totalCount(), 0);
     QCOMPARE(model.activeIndex(), -1);
+
+    // Multi-ftchat*.xml pause/resume deduplication:
+    // ftchat8.xml replays all prior ftchat3.xml messages via setHistory6 at time=0, plus a message
+    // sent during the pause and new live sendMessage6 entries after resume.
+    const QDir pauseChatDir(QDir(tmpDir.path()).filePath(QStringLiteral("pause_chat")));
+    QVERIFY(pauseChatDir.mkpath(QStringLiteral(".")));
+    {
+        QFile ft3(pauseChatDir.filePath(QStringLiteral("ftchat3.xml")));
+        QVERIFY(ft3.open(QIODevice::WriteOnly | QIODevice::Text));
+        ft3.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 10:00:00 2024</Date></Message>\n"
+            "  <Message time=\"0\"><String>setHistory6</String><Object>"
+            "<fromName>استاد</fromName><text>سلام به همه</text></Object></Message>\n"
+            "  <Message time=\"10000\"><String>sendMessage6</String><Object>"
+            "<fromName>سارا</fromName><text>+</text></Object></Message>\n"
+            "  <Message time=\"20000\"><String>sendMessage6</String><Object>"
+            "<fromName>سارا</fromName><text>+</text></Object></Message>\n"
+            "</root>\n");
+    }
+    {
+        QFile ft8(pauseChatDir.filePath(QStringLiteral("ftchat8.xml")));
+        QVERIFY(ft8.open(QIODevice::WriteOnly | QIODevice::Text));
+        ft8.write(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<root>\n"
+            "  <Message time=\"0\"><Date>Mon Dec 16 10:05:00 2024</Date></Message>\n"
+            "  <Message time=\"0\"><String>setHistory6</String>"
+            "<Object><fromName>استاد</fromName><text>سلام به همه</text></Object>"
+            "<Object><fromName>سارا</fromName><text>+</text></Object>"
+            "<Object><fromName>سارا</fromName><text>+</text></Object>"
+            "<Object><fromName>علی</fromName><text>پیام حین توقف</text></Object>"
+            "</Message>\n"
+            "  <Message time=\"15000\"><String>sendMessage6</String><Object>"
+            "<fromName>سارا</fromName><text>+</text></Object></Message>\n"
+            "</root>\n");
+    }
+    const QVector<LibreConnect::ChatEntry> mergedChats =
+        TimelineEngine::parseChatFromDirectory(pauseChatDir.path(), globalT0);
+    // Expected 5 unique entries: 3 from ftchat3 + 1 during-pause history + 1 post-resume live
+    QCOMPARE(mergedChats.size(), 5);
+    QCOMPARE(mergedChats.at(0).text, QStringLiteral("سلام به همه"));
+    QVERIFY(qAbs(mergedChats.at(0).recordingTimeSec - 0.0) < 0.01);
+    QCOMPARE(mergedChats.at(1).text, QStringLiteral("+"));
+    QVERIFY(qAbs(mergedChats.at(1).recordingTimeSec - 10.0) < 0.01);
+    QCOMPARE(mergedChats.at(2).text, QStringLiteral("+"));
+    QVERIFY(qAbs(mergedChats.at(2).recordingTimeSec - 20.0) < 0.01);
+    QCOMPARE(mergedChats.at(3).sender, QStringLiteral("علی"));
+    QCOMPARE(mergedChats.at(3).text, QStringLiteral("پیام حین توقف"));
+    QVERIFY(qAbs(mergedChats.at(3).recordingTimeSec - 300.0) < 0.01);
+    QCOMPARE(mergedChats.at(4).sender, QStringLiteral("سارا"));
+    QCOMPARE(mergedChats.at(4).text, QStringLiteral("+"));
+    QVERIFY(qAbs(mergedChats.at(4).recordingTimeSec - 315.0) < 0.01);
 }
 
 void PlayerTests::testUnicodePersianZipPathExtraction()

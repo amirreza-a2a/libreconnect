@@ -14,14 +14,15 @@ jobs:
   build-linux:
     name: Ubuntu 24.04 (Qt 6 + Ninja)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Qt 6 & libmpv dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config shellcheck \
             qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
             qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -90,14 +91,15 @@ jobs:
   build-linux-sanitizers:
     name: Ubuntu 24.04 (ASAN + UBSAN)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Qt 6 & libmpv dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
             qt6-base-dev qt6-declarative-dev qt6-tools-dev qt6-webengine-dev qt6-pdf-dev qt6-websockets-dev \
             qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -124,6 +126,7 @@ jobs:
   build-windows:
     name: Windows x64 (MSVC 2022 + Qt 6.8)
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

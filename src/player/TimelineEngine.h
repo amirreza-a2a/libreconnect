@@ -80,6 +80,7 @@ public:
     static double probeDuration(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
     static double probeFlvNative(const QString &flvPath, bool &hasAudioOut, bool &hasVideoOut);
     static QVector<LibreConnect::ChatEntry> parseChatXml(const QString &xmlPath, const QDateTime &t0);
+    static QVector<LibreConnect::ChatEntry> parseChatFromDirectory(const QString &extractedDir, const QDateTime &t0);
 
 signals:
     void loadingChanged();
