@@ -21,6 +21,11 @@
   <url type="homepage">https://github.com/amirreza-a2a/libreconnect</url>
   <url type="bugtracker">https://github.com/amirreza-a2a/libreconnect/issues</url>
   <releases>
+    <release version="0.10.2" date="2026-12-31">
+      <description>
+        <p>Fixes FFmpeg export failures on recordings where the instructor enables their webcam (missing/stub or late-starting audio streams), and adds full instructor webcam export support: configurable Picture-in-Picture corner overlay for screenshare and whiteboard/PDF classes, plus automatic full-frame main-stage export for webcam-only sessions.</p>
+      </description>
+    </release>
     <release version="0.10.1" date="2026-12-30">
       <description>
         <p>Hotfix release fixing missing pre-pause slides and duplicate chat history replays in Adobe Connect recordings where the instructor paused and resumed recording mid-class, plus CI timeout and apt retry hardening.</p>

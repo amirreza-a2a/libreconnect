@@ -24,7 +24,7 @@
 Q_IMPORT_QML_PLUGIN(LibreConnectPlugin)
 
 #ifndef LIBRECONNECT_VERSION
-#define LIBRECONNECT_VERSION "0.10.1"
+#define LIBRECONNECT_VERSION "0.10.2"
 #endif
 
 int main(int argc, char *argv[])
