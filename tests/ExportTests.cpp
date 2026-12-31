@@ -141,6 +141,7 @@ private slots:
 
     void testFfmpegPlanBuilderVoiceModes();
     void testFfmpegPlanBuilderTrimAndAudioReviewPreset();
+    void testWebcamExportPipMainStageAndDeduplication();
     void testDeepFilterExportPrepassPlan();
     void testSrtSubtitleWriterAndFfmpegProgressParser();
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
@@ -1888,6 +1889,175 @@ void ExportTests::testFfmpegPlanBuilderTrimAndAudioReviewPreset()
     const int wbTIdx = wbPlan.arguments.indexOf(QStringLiteral("-t"));
     QVERIFY(wbTIdx >= 0 && wbTIdx + 1 < wbPlan.arguments.size());
     QCOMPARE(wbPlan.arguments.at(wbTIdx + 1), QStringLiteral("40.000"));
+}
+
+void ExportTests::testWebcamExportPipMainStageAndDeduplication()
+{
+    using namespace LibreConnect;
+
+    // 1) Layout parser
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("off")), WebcamExportLayout::Off);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("pip_br")), WebcamExportLayout::PipBottomRight);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("auto")), WebcamExportLayout::PipBottomRight);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("pip_tr")), WebcamExportLayout::PipTopRight);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("pip_bl")), WebcamExportLayout::PipBottomLeft);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("pip_tl")), WebcamExportLayout::PipTopLeft);
+    QCOMPARE(parseWebcamExportLayout(QStringLiteral("unknown")), WebcamExportLayout::Off);
+
+    MediaSegment screenSeg;
+    screenSeg.filePath = QStringLiteral("/tmp/screenshare_0.flv");
+    screenSeg.recordingOffsetSec = 0.0;
+    screenSeg.durationSec = 120.0;
+
+    MediaSegment camAvSeg;
+    camAvSeg.filePath = QStringLiteral("/tmp/cameraVoip_av.flv");
+    camAvSeg.recordingOffsetSec = 10.0;
+    camAvSeg.durationSec = 40.0;
+
+    MediaSegment camVideoOnlySeg;
+    camVideoOnlySeg.filePath = QStringLiteral("/tmp/cameraVoip_vonly.flv");
+    camVideoOnlySeg.recordingOffsetSec = 60.0;
+    camVideoOnlySeg.durationSec = 30.0;
+
+    // 2) Screenshare + Webcam PiP: shared A+V file must be deduplicated (single -i),
+    //    video-only webcam adds one -i, PiP overlays appear before [vtrimmed]
+    {
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = true;
+        in.webcamLayout = WebcamExportLayout::PipBottomRight;
+        in.totalDuration = 120.0;
+        in.trimStartSec = 5.0;
+        in.trimEndSec = 100.0;
+        in.videoSegments = {screenSeg};
+        in.audioSegments = {camAvSeg};
+        in.webcamSegments = {camAvSeg, camVideoOnlySeg};
+        in.outputPath = QStringLiteral("/tmp/screen_pip.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::Screenshare);
+        QCOMPARE(plan.arguments.count(camAvSeg.filePath), 1);
+        QCOMPARE(plan.arguments.count(camVideoOnlySeg.filePath), 1);
+
+        const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+        // Input 0: screenshare, Input 1: camAvSeg (shared by audio + webcam0), Input 2: camVideoOnlySeg (webcam1)
+        QVERIFY(fc.contains(QStringLiteral("[1:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+10.000/TB[wc0]")));
+        QVERIFY(fc.contains(QStringLiteral("[base1][wc0]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,10.000,50.000)'[wcbase1]")));
+        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+60.000/TB[wc1]")));
+        QVERIFY(fc.contains(QStringLiteral("[wcbase1][wc1]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,60.000,90.000)'[wcbase2]")));
+        QVERIFY(fc.contains(QStringLiteral("[wcbase2]trim=start=5.000:end=100.000,setpts=PTS-STARTPTS[vtrimmed]")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("-tune")));
+    }
+
+    // 3) All 4 PiP corners on HD preset (1920x1080 -> margin 24)
+    {
+        auto checkCorner = [&](WebcamExportLayout layout, const QString &expectedCoords) {
+            ExportPlanInput in;
+            in.preset = ExportPreset::Hd;
+            in.hasScreenshare = true;
+            in.webcamLayout = layout;
+            in.totalDuration = 120.0;
+            in.videoSegments = {screenSeg};
+            in.audioSegments = {camAvSeg};
+            in.webcamSegments = {camAvSeg};
+            in.outputPath = QStringLiteral("/tmp/corner.mp4");
+            const FfmpegPlan plan = buildFfmpegPlan(in);
+            const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+            QVERIFY2(fc.contains(expectedCoords), qPrintable(fc));
+        };
+        checkCorner(WebcamExportLayout::PipBottomRight, QStringLiteral("overlay=x=W-w-24:y=H-h-24:"));
+        checkCorner(WebcamExportLayout::PipTopRight, QStringLiteral("overlay=x=W-w-24:y=24:"));
+        checkCorner(WebcamExportLayout::PipBottomLeft, QStringLiteral("overlay=x=24:y=H-h-24:"));
+        checkCorner(WebcamExportLayout::PipTopLeft, QStringLiteral("overlay=x=24:y=24:"));
+    }
+
+    // 4) WhiteboardPipe + Webcam PiP with trim: culls out-of-range webcam, clips straddling webcam, shifts offsets
+    {
+        MediaSegment camBefore;
+        camBefore.filePath = QStringLiteral("/tmp/cam_before.flv");
+        camBefore.recordingOffsetSec = 0.0;
+        camBefore.durationSec = 5.0;
+
+        MediaSegment camStraddle;
+        camStraddle.filePath = QStringLiteral("/tmp/cam_straddle.flv");
+        camStraddle.recordingOffsetSec = 5.0;
+        camStraddle.durationSec = 20.0; // 5..25 -> overlaps [10,40] as clip 5..20 at rel 0..15
+
+        MediaSegment camInside;
+        camInside.filePath = QStringLiteral("/tmp/cam_inside.flv");
+        camInside.recordingOffsetSec = 20.0;
+        camInside.durationSec = 10.0; // 20..30 -> rel 10..20
+
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = false;
+        in.hasWhiteboard = true;
+        in.webcamLayout = WebcamExportLayout::PipTopLeft;
+        in.totalDuration = 60.0;
+        in.trimStartSec = 10.0;
+        in.trimEndSec = 40.0;
+        in.audioSegments = {camStraddle};
+        in.webcamSegments = {camBefore, camStraddle, camInside};
+        in.outputPath = QStringLiteral("/tmp/wb_pip.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::WhiteboardPipe);
+        QCOMPARE(plan.arguments.count(camBefore.filePath), 0);
+        QCOMPARE(plan.arguments.count(camStraddle.filePath), 1);
+        QCOMPARE(plan.arguments.count(camInside.filePath), 1);
+
+        const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+        // Input 0: pipe:0, Input 1: camStraddle (audio+webcam0), Input 2: camInside (webcam1)
+        QVERIFY(fc.contains(QStringLiteral("[1:v]trim=start=5.000:end=20.000,scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+0.000/TB[wc0]")));
+        QVERIFY(fc.contains(QStringLiteral("[0:v][wc0]overlay=x=16:y=16:eof_action=pass:enable='between(t,0.000,15.000)'[wcbase1]")));
+        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+10.000/TB[wc1]")));
+        QVERIFY(fc.contains(QStringLiteral("[wcbase1][wc1]overlay=x=16:y=16:eof_action=pass:enable='between(t,10.000,20.000)'[wcbase2]")));
+
+        const int mapIdx = plan.arguments.indexOf(QStringLiteral("-map"));
+        QVERIFY(mapIdx >= 0 && mapIdx + 1 < plan.arguments.size());
+        QCOMPARE(plan.arguments.at(mapIdx + 1), QStringLiteral("[wcbase2]"));
+    }
+
+    // 5) Webcam-only class (no screenshare, no whiteboard) promotes to main-stage FFmpeg pipeline without -tune stillimage
+    {
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = false;
+        in.hasWhiteboard = false;
+        in.webcamLayout = WebcamExportLayout::PipBottomRight;
+        in.totalDuration = 120.0;
+        in.audioSegments = {camAvSeg};
+        in.webcamSegments = {camAvSeg};
+        in.outputPath = QStringLiteral("/tmp/webcam_only.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::Screenshare);
+        QCOMPARE(plan.fps, 15);
+        QCOMPARE(plan.arguments.count(camAvSeg.filePath), 1);
+        QVERIFY(!plan.arguments.contains(QStringLiteral("-tune")));
+        const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+        QVERIFY(fc.contains(QStringLiteral("[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=#0b0e14,fps=15,setpts=PTS-STARTPTS+10.000/TB[wc0]")));
+        QVERIFY(fc.contains(QStringLiteral("[base0][wc0]overlay=eof_action=pass:enable='between(t,10.000,50.000)'[base1]")));
+    }
+
+    // 6) WebcamExportLayout::Off omits webcam completely
+    {
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = false;
+        in.hasWhiteboard = true;
+        in.webcamLayout = WebcamExportLayout::Off;
+        in.totalDuration = 120.0;
+        in.audioSegments = {camAvSeg};
+        in.webcamSegments = {camVideoOnlySeg};
+        in.outputPath = QStringLiteral("/tmp/wb_nowebcam.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::WhiteboardPipe);
+        QCOMPARE(plan.arguments.count(camVideoOnlySeg.filePath), 0);
+        const int mapIdx = plan.arguments.indexOf(QStringLiteral("-map"));
+        QCOMPARE(plan.arguments.at(mapIdx + 1), QStringLiteral("0:v"));
+    }
 }
 
 QTEST_MAIN(ExportTests)

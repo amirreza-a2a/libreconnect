@@ -62,7 +62,8 @@ public:
                                  TranscriptEngine *transcriptEngine = nullptr,
                                  double trimStartSec = 0.0,
                                  double trimEndSec = 0.0,
-                                 bool trimSilence = false);
+                                 bool trimSilence = false,
+                                 const QString &webcamLayout = QStringLiteral("pip_br"));
     Q_INVOKABLE void cancelExport();
     Q_INVOKABLE QString urlToLocalPath(const QString &pathOrUrl) const;
     Q_INVOKABLE double parseTimestampText(const QString &text) const;

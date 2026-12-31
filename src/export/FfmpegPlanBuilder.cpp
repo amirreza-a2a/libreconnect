@@ -1,6 +1,8 @@
 #include "FfmpegPlanBuilder.h"
 #include "FfmpegLocator.h"
 
+#include <QHash>
+
 #include <algorithm>
 #include <cmath>
 
@@ -21,6 +23,30 @@ ExportPreset parseExportPreset(QStringView id)
         return ExportPreset::Audio;
     }
     return ExportPreset::Telegram;
+}
+
+WebcamExportLayout parseWebcamExportLayout(QStringView id)
+{
+    const QStringView trimmed = id.trimmed();
+    if (trimmed.compare(QLatin1String("pip_tr"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("top_right"), Qt::CaseInsensitive) == 0) {
+        return WebcamExportLayout::PipTopRight;
+    }
+    if (trimmed.compare(QLatin1String("pip_bl"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("bottom_left"), Qt::CaseInsensitive) == 0) {
+        return WebcamExportLayout::PipBottomLeft;
+    }
+    if (trimmed.compare(QLatin1String("pip_tl"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("top_left"), Qt::CaseInsensitive) == 0) {
+        return WebcamExportLayout::PipTopLeft;
+    }
+    if (trimmed.compare(QLatin1String("pip_br"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("bottom_right"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0
+        || trimmed.compare(QLatin1String("pip"), Qt::CaseInsensitive) == 0) {
+        return WebcamExportLayout::PipBottomRight;
+    }
+    return WebcamExportLayout::Off;
 }
 
 bool isAudioOnlyPreset(ExportPreset preset)
@@ -331,21 +357,40 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
     plan.videoEncoder = input.videoEncoder;
 
     const bool isAudioOnly = isAudioOnlyPreset(input.preset);
+    const ExportTrimRange trim = normalizeTrimRange(input.trimStartSec, input.trimEndSec, input.totalDuration);
+    const QString durStr = QString::number(trim.durationSec, 'f', 3);
+    const QString canvasDurStr = QString::number(trim.endSec, 'f', 3);
+    const bool effectiveTrimSilence = isAudioOnly && (input.trimSilence || input.preset == ExportPreset::AudioReview);
+
+    QVector<MediaSegment> activeWebcamSegments;
+    if (!isAudioOnly && input.webcamLayout != WebcamExportLayout::Off && !input.webcamSegments.isEmpty()) {
+        activeWebcamSegments.reserve(input.webcamSegments.size());
+        for (const MediaSegment &wc : input.webcamSegments) {
+            if (wc.filePath.isEmpty()) {
+                continue;
+            }
+            if (wc.endSec() <= trim.startSec + 0.05 || wc.recordingOffsetSec >= trim.endSec - 0.05) {
+                continue;
+            }
+            activeWebcamSegments.push_back(wc);
+        }
+    }
+
+    const bool isWebcamMainStage = !isAudioOnly
+                                   && !input.hasScreenshare
+                                   && !input.hasWhiteboard
+                                   && !activeWebcamSegments.isEmpty();
+
     if (isAudioOnly) {
         plan.pipeline = ExportPipelineKind::AudioOnly;
         plan.fps = plan.spec.screenshareFps;
-    } else if (input.hasScreenshare) {
+    } else if (input.hasScreenshare || isWebcamMainStage) {
         plan.pipeline = ExportPipelineKind::Screenshare;
         plan.fps = plan.spec.screenshareFps;
     } else {
         plan.pipeline = ExportPipelineKind::WhiteboardPipe;
         plan.fps = plan.spec.wbFps;
     }
-
-    const ExportTrimRange trim = normalizeTrimRange(input.trimStartSec, input.trimEndSec, input.totalDuration);
-    const QString durStr = QString::number(trim.durationSec, 'f', 3);
-    const QString canvasDurStr = QString::number(trim.endSec, 'f', 3);
-    const bool effectiveTrimSilence = isAudioOnly && (input.trimSilence || input.preset == ExportPreset::AudioReview);
 
     QStringList &args = plan.arguments;
     args << QStringLiteral("-y")
@@ -358,8 +403,20 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
     }
 
     int nextInputIdx = 0;
-    const int firstVideoIdx = nextInputIdx;
+    QHash<QString, int> mediaInputIndexByPath;
+    auto addOrReuseMediaInput = [&](const QString &filePath) -> int {
+        if (const auto it = mediaInputIndexByPath.constFind(filePath); it != mediaInputIndexByPath.cend()) {
+            return it.value();
+        }
+        const int idx = nextInputIdx++;
+        args << QStringLiteral("-analyzeduration") << QStringLiteral("20M")
+             << QStringLiteral("-probesize") << QStringLiteral("20M")
+             << QStringLiteral("-i") << filePath;
+        mediaInputIndexByPath.insert(filePath, idx);
+        return idx;
+    };
 
+    QVector<int> videoInputIndices;
     if (plan.pipeline == ExportPipelineKind::WhiteboardPipe) {
         args << QStringLiteral("-f") << QStringLiteral("rawvideo")
              << QStringLiteral("-pix_fmt") << QStringLiteral("bgra")
@@ -367,21 +424,30 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
              << QStringLiteral("-r") << QString::number(plan.fps)
              << QStringLiteral("-i") << QStringLiteral("pipe:0");
         ++nextInputIdx;
-    } else if (plan.pipeline == ExportPipelineKind::Screenshare) {
+    } else if (input.hasScreenshare) {
+        videoInputIndices.reserve(input.videoSegments.size());
         for (const MediaSegment &v : input.videoSegments) {
-            args << QStringLiteral("-analyzeduration") << QStringLiteral("20M")
-                 << QStringLiteral("-probesize") << QStringLiteral("20M")
-                 << QStringLiteral("-i") << v.filePath;
-            ++nextInputIdx;
+            videoInputIndices.push_back(addOrReuseMediaInput(v.filePath));
         }
     }
 
     const int firstAudioIdx = nextInputIdx;
     for (const MediaSegment &a : input.audioSegments) {
+        const int idx = nextInputIdx++;
         args << QStringLiteral("-analyzeduration") << QStringLiteral("20M")
              << QStringLiteral("-probesize") << QStringLiteral("20M")
              << QStringLiteral("-i") << a.filePath;
-        ++nextInputIdx;
+        if (!mediaInputIndexByPath.contains(a.filePath)) {
+            mediaInputIndexByPath.insert(a.filePath, idx);
+        }
+    }
+
+    QVector<int> webcamInputIndices;
+    if (!activeWebcamSegments.isEmpty()) {
+        webcamInputIndices.reserve(activeWebcamSegments.size());
+        for (const MediaSegment &wc : activeWebcamSegments) {
+            webcamInputIndices.push_back(addOrReuseMediaInput(wc.filePath));
+        }
     }
 
     int srtInputIdx = -1;
@@ -400,10 +466,67 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         ++nextInputIdx;
     }
 
+    auto pipOverlayCoords = [&](WebcamExportLayout layout) -> QString {
+        const int margin = std::max(12, plan.spec.width / 80);
+        switch (layout) {
+        case WebcamExportLayout::PipTopRight:
+            return QStringLiteral("x=W-w-%1:y=%1").arg(margin);
+        case WebcamExportLayout::PipBottomLeft:
+            return QStringLiteral("x=%1:y=H-h-%1").arg(margin);
+        case WebcamExportLayout::PipTopLeft:
+            return QStringLiteral("x=%1:y=%1").arg(margin);
+        case WebcamExportLayout::PipBottomRight:
+        case WebcamExportLayout::Off:
+        default:
+            return QStringLiteral("x=W-w-%1:y=H-h-%1").arg(margin);
+        }
+    };
+
+    const int pipWidth = std::max(160, ((plan.spec.width * 22 / 100) / 2) * 2);
+    const int pipHeight = std::max(120, ((pipWidth * 3 / 4) / 2) * 2);
+    const QString pipCoords = pipOverlayCoords(input.webcamLayout);
+
     QStringList filterParts;
     QString videoMapLabel;
 
-    if (plan.pipeline == ExportPipelineKind::Screenshare) {
+    if (isWebcamMainStage) {
+        filterParts << QStringLiteral("color=c=#0b0e14:s=%1x%2:r=%3:d=%4[base0]")
+                           .arg(plan.spec.width)
+                           .arg(plan.spec.height)
+                           .arg(plan.fps)
+                           .arg(canvasDurStr);
+
+        const int wcCount = static_cast<int>(activeWebcamSegments.size());
+        for (int k = 0; k < wcCount; ++k) {
+            const MediaSegment &wc = activeWebcamSegments.at(k);
+            const QString offStr = QString::number(std::max(0.0, wc.recordingOffsetSec), 'f', 3);
+            const QString endStr = QString::number(std::max(wc.recordingOffsetSec + 0.1, wc.endSec()), 'f', 3);
+            filterParts << QStringLiteral("[%1:v]scale=%2:%3:force_original_aspect_ratio=decrease,"
+                                          "pad=%2:%3:(ow-iw)/2:(oh-ih)/2:color=#0b0e14,"
+                                          "fps=%4,setpts=PTS-STARTPTS+%5/TB[wc%6]")
+                               .arg(webcamInputIndices.at(k))
+                               .arg(plan.spec.width)
+                               .arg(plan.spec.height)
+                               .arg(plan.fps)
+                               .arg(offStr)
+                               .arg(k);
+            filterParts << QStringLiteral("[base%1][wc%2]overlay=eof_action=pass:enable='between(t,%3,%4)'[base%5]")
+                               .arg(k)
+                               .arg(k)
+                               .arg(offStr)
+                               .arg(endStr)
+                               .arg(k + 1);
+        }
+        if (trim.isTrimmed) {
+            filterParts << QStringLiteral("[base%1]trim=start=%2:end=%3,setpts=PTS-STARTPTS[vtrimmed]")
+                               .arg(wcCount)
+                               .arg(QString::number(trim.startSec, 'f', 3))
+                               .arg(QString::number(trim.endSec, 'f', 3));
+            videoMapLabel = QStringLiteral("[vtrimmed]");
+        } else {
+            videoMapLabel = QStringLiteral("[base%1]").arg(wcCount);
+        }
+    } else if (plan.pipeline == ExportPipelineKind::Screenshare) {
         filterParts << QStringLiteral("color=c=#0b0e14:s=%1x%2:r=%3:d=%4[base0]")
                            .arg(plan.spec.width)
                            .arg(plan.spec.height)
@@ -418,7 +541,7 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
             filterParts << QStringLiteral("[%1:v]scale=%2:%3:force_original_aspect_ratio=decrease,"
                                           "pad=%2:%3:(ow-iw)/2:(oh-ih)/2:color=#0b0e14,"
                                           "fps=%4,setpts=PTS-STARTPTS+%5/TB[v%6]")
-                               .arg(firstVideoIdx + k)
+                               .arg(videoInputIndices.at(k))
                                .arg(plan.spec.width)
                                .arg(plan.spec.height)
                                .arg(plan.fps)
@@ -431,17 +554,87 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
                                .arg(endStr)
                                .arg(k + 1);
         }
+
+        QString currentVideoLabel = QStringLiteral("[base%1]").arg(videoCount);
+        for (int k = 0; k < activeWebcamSegments.size(); ++k) {
+            const MediaSegment &wc = activeWebcamSegments.at(k);
+            const QString offStr = QString::number(std::max(0.0, wc.recordingOffsetSec), 'f', 3);
+            const QString endStr = QString::number(std::max(wc.recordingOffsetSec + 0.1, wc.endSec()), 'f', 3);
+            filterParts << QStringLiteral("[%1:v]scale=%2:%3:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                                          "pad=iw+4:ih+4:2:2:color=#1e293b,"
+                                          "fps=%4,setpts=PTS-STARTPTS+%5/TB[wc%6]")
+                               .arg(webcamInputIndices.at(k))
+                               .arg(pipWidth)
+                               .arg(pipHeight)
+                               .arg(plan.fps)
+                               .arg(offStr)
+                               .arg(k);
+            const QString nextLabel = QStringLiteral("[wcbase%1]").arg(k + 1);
+            filterParts << QStringLiteral("%1[wc%2]overlay=%3:eof_action=pass:enable='between(t,%4,%5)'%6")
+                               .arg(currentVideoLabel)
+                               .arg(k)
+                               .arg(pipCoords)
+                               .arg(offStr)
+                               .arg(endStr)
+                               .arg(nextLabel);
+            currentVideoLabel = nextLabel;
+        }
+
         if (trim.isTrimmed) {
-            filterParts << QStringLiteral("[base%1]trim=start=%2:end=%3,setpts=PTS-STARTPTS[vtrimmed]")
-                               .arg(videoCount)
+            filterParts << QStringLiteral("%1trim=start=%2:end=%3,setpts=PTS-STARTPTS[vtrimmed]")
+                               .arg(currentVideoLabel)
                                .arg(QString::number(trim.startSec, 'f', 3))
                                .arg(QString::number(trim.endSec, 'f', 3));
             videoMapLabel = QStringLiteral("[vtrimmed]");
         } else {
-            videoMapLabel = QStringLiteral("[base%1]").arg(videoCount);
+            videoMapLabel = currentVideoLabel;
         }
     } else if (plan.pipeline == ExportPipelineKind::WhiteboardPipe) {
-        videoMapLabel = QStringLiteral("0:v");
+        if (activeWebcamSegments.isEmpty()) {
+            videoMapLabel = QStringLiteral("0:v");
+        } else {
+            QString currentVideoLabel = QStringLiteral("[0:v]");
+            for (int k = 0; k < activeWebcamSegments.size(); ++k) {
+                const MediaSegment &wc = activeWebcamSegments.at(k);
+                const double clipStartInSeg = std::max(0.0, trim.startSec - wc.recordingOffsetSec);
+                const double clipEndInSeg = std::max(
+                    clipStartInSeg + 0.05,
+                    std::min(wc.endSec(), trim.endSec) - wc.recordingOffsetSec);
+                const double relStart = std::max(0.0, wc.recordingOffsetSec - trim.startSec);
+                const double relEnd = std::max(
+                    relStart + 0.05,
+                    std::min(wc.endSec(), trim.endSec) - trim.startSec);
+
+                const QString trimPrefix = (clipStartInSeg > 0.001)
+                                               ? QStringLiteral("trim=start=%1:end=%2,")
+                                                     .arg(QString::number(clipStartInSeg, 'f', 3))
+                                                     .arg(QString::number(clipEndInSeg, 'f', 3))
+                                               : QString();
+                const QString relStartStr = QString::number(relStart, 'f', 3);
+                const QString relEndStr = QString::number(relEnd, 'f', 3);
+
+                filterParts << QStringLiteral("[%1:v]%2scale=%3:%4:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                                              "pad=iw+4:ih+4:2:2:color=#1e293b,"
+                                              "fps=%5,setpts=PTS-STARTPTS+%6/TB[wc%7]")
+                                   .arg(webcamInputIndices.at(k))
+                                   .arg(trimPrefix)
+                                   .arg(pipWidth)
+                                   .arg(pipHeight)
+                                   .arg(plan.fps)
+                                   .arg(relStartStr)
+                                   .arg(k);
+                const QString nextLabel = QStringLiteral("[wcbase%1]").arg(k + 1);
+                filterParts << QStringLiteral("%1[wc%2]overlay=%3:eof_action=pass:enable='between(t,%4,%5)'%6")
+                                   .arg(currentVideoLabel)
+                                   .arg(k)
+                                   .arg(pipCoords)
+                                   .arg(relStartStr)
+                                   .arg(relEndStr)
+                                   .arg(nextLabel);
+                currentVideoLabel = nextLabel;
+            }
+            videoMapLabel = currentVideoLabel;
+        }
     }
 
     filterParts << buildAudioFilterGraph(firstAudioIdx,
@@ -460,9 +653,11 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         switch (input.videoEncoder) {
         case VideoEncoderKind::Libx264:
             args << QStringLiteral("-c:v") << QStringLiteral("libx264")
-                 << QStringLiteral("-preset") << QStringLiteral("veryfast")
-                 << QStringLiteral("-tune") << QStringLiteral("stillimage")
-                 << QStringLiteral("-crf") << QString::number(plan.spec.crf)
+                 << QStringLiteral("-preset") << QStringLiteral("veryfast");
+            if (!isWebcamMainStage) {
+                args << QStringLiteral("-tune") << QStringLiteral("stillimage");
+            }
+            args << QStringLiteral("-crf") << QString::number(plan.spec.crf)
                  << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
             break;
         case VideoEncoderKind::Libopenh264:

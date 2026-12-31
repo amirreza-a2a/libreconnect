@@ -31,6 +31,14 @@ enum class VideoEncoderKind {
     Mpeg4
 };
 
+enum class WebcamExportLayout {
+    Off = 0,
+    PipBottomRight = 1,
+    PipTopRight = 2,
+    PipBottomLeft = 3,
+    PipTopLeft = 4
+};
+
 struct PresetSpec {
     int width = 1280;
     int height = 720;
@@ -49,6 +57,8 @@ struct ExportPlanInput {
     ExportPreset preset = ExportPreset::Telegram;
     VideoEncoderKind videoEncoder = VideoEncoderKind::Libx264;
     bool hasScreenshare = false;
+    bool hasWhiteboard = false;
+    WebcamExportLayout webcamLayout = WebcamExportLayout::Off;
     VoiceEnhanceMode voiceEnhanceMode = VoiceEnhanceMode::Off;
     QString rnnModelPath;
     bool allowArnndn = true;
@@ -59,6 +69,7 @@ struct ExportPlanInput {
     bool trimSilence = false;
     QVector<MediaSegment> audioSegments;
     QVector<MediaSegment> videoSegments;
+    QVector<MediaSegment> webcamSegments;
     QString srtPath;
     QString speechSrtPath;
     QString outputPath;
@@ -80,6 +91,7 @@ struct FfmpegPlan {
 };
 
 ExportPreset parseExportPreset(QStringView id);
+WebcamExportLayout parseWebcamExportLayout(QStringView id);
 bool isAudioOnlyPreset(ExportPreset preset);
 PresetSpec presetSpec(ExportPreset preset);
 

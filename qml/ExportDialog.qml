@@ -31,6 +31,7 @@ Rectangle {
 
     property bool optDarkBoard: appSettings.defaultDarkBoard
     property bool optFollowPdfZoom: appSettings.defaultFollowPdfZoom
+    property string optWebcamLayout: "pip_br" // "off" | "pip_br" | "pip_tr" | "pip_bl" | "pip_tl"
     property string customOutputPath: ""
 
     // PDF Deck export options
@@ -767,6 +768,93 @@ Rectangle {
                                                 active: root.optVoiceEnhanceMode === modelData.mode
                                                 text: modelData.label
                                                 onClicked: root.optVoiceEnhanceMode = modelData.mode
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                visible: !root.isAudioPreset
+                                         && !root.isPdfPreset
+                                         && Boolean(root.timelineEngine && root.timelineEngine.hasWebcam)
+                                implicitHeight: webcamCardCol.implicitHeight + 20
+                                radius: 10
+                                color: "#0b111b"
+                                border.width: 1
+                                border.color: "#1e293b"
+
+                                ColumnLayout {
+                                    id: webcamCardCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 12
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: qsTr("Instructor webcam in exported video")
+                                                color: "#e2e8f0"
+                                                font.pixelSize: 12
+                                                font.weight: Font.Medium
+                                                wrapMode: Text.Wrap
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: root.optWebcamLayout === "off"
+                                                      ? qsTr("Exclude instructor webcam from exported video")
+                                                      : ((!root.timelineEngine.hasScreenshare && !root.hasNativeSlides)
+                                                         ? qsTr("Webcam-only session — instructor video fills the main frame")
+                                                         : qsTr("Overlay instructor webcam as picture-in-picture when active"))
+                                                color: "#94a3b8"
+                                                font.pixelSize: 11
+                                                wrapMode: Text.Wrap
+                                            }
+                                        }
+                                    }
+
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        enabled: !root.anyExporting
+
+                                        Repeater {
+                                            model: (!root.timelineEngine.hasScreenshare && !root.hasNativeSlides)
+                                                   ? [
+                                                       { id: "off", label: qsTr("Off"), a11y: qsTr("Exclude instructor webcam") },
+                                                       { id: "pip_br", label: qsTr("Full Frame"), a11y: qsTr("Show instructor webcam full frame") }
+                                                   ]
+                                                   : [
+                                                       { id: "off", label: qsTr("Off"), a11y: qsTr("Exclude instructor webcam") },
+                                                       { id: "pip_br", label: qsTr("Bottom-Right"), a11y: qsTr("Picture-in-picture at bottom-right") },
+                                                       { id: "pip_tr", label: qsTr("Top-Right"), a11y: qsTr("Picture-in-picture at top-right") },
+                                                       { id: "pip_bl", label: qsTr("Bottom-Left"), a11y: qsTr("Picture-in-picture at bottom-left") },
+                                                       { id: "pip_tl", label: qsTr("Top-Left"), a11y: qsTr("Picture-in-picture at top-left") }
+                                                   ]
+
+                                            AppButton {
+                                                required property var modelData
+                                                compact: true
+                                                active: (root.optWebcamLayout === modelData.id)
+                                                        || (modelData.id === "pip_br"
+                                                            && root.optWebcamLayout !== "off"
+                                                            && !root.timelineEngine.hasScreenshare
+                                                            && !root.hasNativeSlides)
+                                                text: modelData.label
+                                                Accessible.name: modelData.a11y
+                                                Accessible.checked: active
+                                                onClicked: root.optWebcamLayout = modelData.id
                                             }
                                         }
                                     }
@@ -2057,7 +2145,8 @@ Rectangle {
                                     root.transcriptEngine,
                                     root.optTrimRange ? root.parsedTrimStartSec : 0.0,
                                     root.optTrimRange ? root.parsedTrimEndSec : 0.0,
-                                    root.isAudioPreset && (root.selectedPreset === "audio_review" || root.optTrimSilence)
+                                    root.isAudioPreset && (root.selectedPreset === "audio_review" || root.optTrimSilence),
+                                    root.isAudioPreset ? "off" : root.optWebcamLayout
                                 )
                             }
                         }

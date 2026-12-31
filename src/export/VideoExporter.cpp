@@ -62,9 +62,11 @@ struct ExportJob {
     bool trimSilence = false;
     bool hasScreenshare = false;
     bool hasWhiteboard = false;
+    LibreConnect::WebcamExportLayout webcamLayout = LibreConnect::WebcamExportLayout::Off;
 
     QVector<LibreConnect::MediaSegment> audioSegments;
     QVector<LibreConnect::MediaSegment> videoSegments;
+    QVector<LibreConnect::MediaSegment> webcamSegments;
     QVector<LibreConnect::ChatEntry> chatMessages;
     LibreConnect::WhiteboardExportSnapshot wbSnapshot;
     std::shared_ptr<QTemporaryDir> sourceTempDir; // Keeps extracted FLV/PNG files alive even if user switches ZIP
@@ -490,7 +492,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                 TranscriptEngine *transcriptEngine,
                                 double trimStartSec,
                                 double trimEndSec,
-                                bool trimSilence)
+                                bool trimSilence,
+                                const QString &webcamLayout)
 {
     if (m_exporting) {
         return;
@@ -571,8 +574,11 @@ void VideoExporter::startExport(TimelineEngine *engine,
     job->trimSilence = trimSilence || (preset == LibreConnect::ExportPreset::AudioReview);
     job->hasScreenshare = engine->hasScreenshare();
     job->hasWhiteboard = wbEngine && wbEngine->hasContent();
+    job->webcamLayout = audioOnly ? LibreConnect::WebcamExportLayout::Off
+                                  : LibreConnect::parseWebcamExportLayout(webcamLayout);
     job->audioSegments = engine->audioSegments();
     job->videoSegments = engine->videoSegments();
+    job->webcamSegments = engine->webcamSegments();
     job->chatMessages = chatModel ? chatModel->messages() : QVector<LibreConnect::ChatEntry>{};
     if (!job->hasScreenshare && job->hasWhiteboard && !audioOnly && wbEngine) {
         job->wbSnapshot = wbEngine->createExportSnapshot();
@@ -685,6 +691,21 @@ void VideoExporter::startExport(TimelineEngine *engine,
             job->hasScreenshare
                 ? filterSegmentsWithDecodableStream(job->ffmpegExe, job->videoSegments, /*wantAudio=*/false, isCancelled)
                 : job->videoSegments;
+        QVector<LibreConnect::MediaSegment> decodableWebcamSegments;
+        if (!LibreConnect::isAudioOnlyPreset(job->preset)
+            && job->webcamLayout != LibreConnect::WebcamExportLayout::Off
+            && !job->webcamSegments.isEmpty()) {
+            QVector<LibreConnect::MediaSegment> inRangeWebcams;
+            inRangeWebcams.reserve(job->webcamSegments.size());
+            for (const auto &wc : job->webcamSegments) {
+                if (wc.endSec() <= trimRange.startSec + 0.05 || wc.recordingOffsetSec >= trimRange.endSec - 0.05) {
+                    continue;
+                }
+                inRangeWebcams.push_back(wc);
+            }
+            decodableWebcamSegments = filterSegmentsWithDecodableStream(
+                job->ffmpegExe, inRangeWebcams, /*wantAudio=*/false, isCancelled);
+        }
         QVector<LibreConnect::MediaSegment> effectiveAudioSegments = decodableAudioSegments;
         bool skipDenoiserStage = false;
 
@@ -726,6 +747,8 @@ void VideoExporter::startExport(TimelineEngine *engine,
                                      ? LibreConnect::VideoEncoderKind::Libx264
                                      : LibreConnect::selectVideoEncoderFromOutput(encodersOut);
         planInput.hasScreenshare = job->hasScreenshare && !decodableVideoSegments.isEmpty();
+        planInput.hasWhiteboard = job->hasWhiteboard;
+        planInput.webcamLayout = job->webcamLayout;
         planInput.voiceEnhanceMode = enhanceMode;
         planInput.rnnModelPath = rnnModelPath;
         planInput.allowArnndn = allowArnndn;
@@ -736,6 +759,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.trimSilence = job->trimSilence;
         planInput.audioSegments = effectiveAudioSegments;
         planInput.videoSegments = decodableVideoSegments;
+        planInput.webcamSegments = decodableWebcamSegments;
         planInput.srtPath = srtPath;
         planInput.speechSrtPath = speechSrtPath;
         planInput.outputPath = stagedPath;
