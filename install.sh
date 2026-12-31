@@ -332,7 +332,7 @@ run_sudo() {
     elif [ -r /dev/tty ]; then
       SUDO_PROMPTED=1
       stty sane </dev/tty 2>/dev/null || true
-      sudo -v </dev/tty
+      sudo -v </dev/tty || err "sudo authentication failed."
       sudo "$@" </dev/tty
     else
       err "Root privileges are required for method '${METHOD}', and no interactive terminal (/dev/tty) is available for sudo. Run 'sudo -v' first or use --method appimage."
@@ -348,7 +348,9 @@ case "$METHOD" in
     download_file "${BASE_URL}/${ASSET}" "$TMP_DIR/${ASSET}"
     verify_checksum "$TMP_DIR/${ASSET}"
     info "Installing native Debian/Ubuntu package via apt..."
-    run_sudo apt-get update
+    if ! run_sudo apt-get update; then
+      warn "apt-get update reported errors (for example, an unreachable third-party repository); continuing with package installation..."
+    fi
     run_sudo apt-get install -y "$TMP_DIR/${ASSET}"
     ok "$APP_NAME ${VERSION} installed successfully! Launch it from your app menu or run: libreconnect"
     ;;
