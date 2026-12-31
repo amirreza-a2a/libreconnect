@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -166,6 +167,63 @@ void paintAudioOnlyTitleCard(QImage &img, const QString &archiveName, double tot
     p.drawText(cardRect.adjusted(36, cardRect.height() - 88, -36, -24),
                Qt::AlignCenter,
                QStringLiteral("LibreConnect  •  %1").arg(durStr));
+}
+
+bool probeFfmpegHasDecodableStream(const QString &ffmpegExe, const QString &filePath, bool wantAudio)
+{
+    if (ffmpegExe.isEmpty() || filePath.isEmpty()) {
+        return true;
+    }
+    ScopedFfmpegProcess scoped;
+    QProcess &proc = scoped.process();
+    proc.start(ffmpegExe,
+               {QStringLiteral("-hide_banner"),
+                QStringLiteral("-analyzeduration"),
+                QStringLiteral("20M"),
+                QStringLiteral("-probesize"),
+                QStringLiteral("20M"),
+                QStringLiteral("-i"),
+                filePath});
+    if (!proc.waitForStarted(3000)
+        || !proc.waitForFinished(10000)
+        || proc.exitStatus() != QProcess::NormalExit) {
+        scoped.terminateNow();
+        return true; // Fail open on transient probe timeout; let main FFmpeg pass decide.
+    }
+    const QString errText = QString::fromUtf8(proc.readAllStandardError());
+    static const QRegularExpression audioRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Audio:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression videoRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Video:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return wantAudio ? audioRe.match(errText).hasMatch() : videoRe.match(errText).hasMatch();
+}
+
+template <typename CancelFn>
+QVector<LibreConnect::MediaSegment> filterSegmentsWithDecodableStream(
+    const QString &ffmpegExe,
+    const QVector<LibreConnect::MediaSegment> &segments,
+    bool wantAudio,
+    CancelFn &&isCancelled)
+{
+    if (segments.isEmpty() || ffmpegExe.isEmpty()) {
+        return segments;
+    }
+    QVector<LibreConnect::MediaSegment> valid;
+    valid.reserve(segments.size());
+    for (const auto &seg : segments) {
+        if (isCancelled()) {
+            break;
+        }
+        if (probeFfmpegHasDecodableStream(ffmpegExe, seg.filePath, wantAudio)) {
+            valid.push_back(seg);
+        } else {
+            qWarning() << "[VideoExporter] Skipping segment without decodable"
+                       << (wantAudio ? "audio" : "video") << "stream:" << seg.fileName;
+        }
+    }
+    return valid;
 }
 
 template <typename ProgressFn, typename CancelFn>
@@ -621,7 +679,13 @@ void VideoExporter::startExport(TimelineEngine *engine,
         QFile::remove(stagedPath);
 
         const LibreConnect::VoiceEnhanceMode enhanceMode = LibreConnect::clampVoiceEnhanceMode(job->voiceEnhanceMode);
-        QVector<LibreConnect::MediaSegment> effectiveAudioSegments = job->audioSegments;
+        const QVector<LibreConnect::MediaSegment> decodableAudioSegments =
+            filterSegmentsWithDecodableStream(job->ffmpegExe, job->audioSegments, /*wantAudio=*/true, isCancelled);
+        const QVector<LibreConnect::MediaSegment> decodableVideoSegments =
+            job->hasScreenshare
+                ? filterSegmentsWithDecodableStream(job->ffmpegExe, job->videoSegments, /*wantAudio=*/false, isCancelled)
+                : job->videoSegments;
+        QVector<LibreConnect::MediaSegment> effectiveAudioSegments = decodableAudioSegments;
         bool skipDenoiserStage = false;
 
         if (enhanceMode == LibreConnect::VoiceEnhanceMode::Studio
@@ -639,7 +703,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 cancelled);
             if (!cancelled && !skipDenoiserStage) {
                 qWarning() << "[VideoExporter] DeepFilterNet3 CLI pre-pass failed; falling back to Layer 1 denoiser";
-                effectiveAudioSegments = job->audioSegments;
+                effectiveAudioSegments = decodableAudioSegments;
             }
         }
 
@@ -661,7 +725,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.videoEncoder = isAudioPreset
                                      ? LibreConnect::VideoEncoderKind::Libx264
                                      : LibreConnect::selectVideoEncoderFromOutput(encodersOut);
-        planInput.hasScreenshare = job->hasScreenshare;
+        planInput.hasScreenshare = job->hasScreenshare && !decodableVideoSegments.isEmpty();
         planInput.voiceEnhanceMode = enhanceMode;
         planInput.rnnModelPath = rnnModelPath;
         planInput.allowArnndn = allowArnndn;
@@ -671,7 +735,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.trimEndSec = trimRange.isTrimmed ? trimRange.endSec : 0.0;
         planInput.trimSilence = job->trimSilence;
         planInput.audioSegments = effectiveAudioSegments;
-        planInput.videoSegments = job->videoSegments;
+        planInput.videoSegments = decodableVideoSegments;
         planInput.srtPath = srtPath;
         planInput.speechSrtPath = speechSrtPath;
         planInput.outputPath = stagedPath;

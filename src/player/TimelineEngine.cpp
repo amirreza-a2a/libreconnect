@@ -83,10 +83,14 @@ double probeWithFfprobe(const QString &ffprobeExe, const QString &flvPath, bool 
     proc.start(ffprobeExe,
                {QStringLiteral("-v"),
                 QStringLiteral("error"),
+                QStringLiteral("-analyzeduration"),
+                QStringLiteral("20M"),
+                QStringLiteral("-probesize"),
+                QStringLiteral("20M"),
                 QStringLiteral("-show_entries"),
-                QStringLiteral("format=duration:stream=codec_type"),
+                QStringLiteral("format=duration:stream=codec_type,codec_name,channels,sample_rate"),
                 QStringLiteral("-of"),
-                QStringLiteral("default=noprint_wrappers=1"),
+                QStringLiteral("default=noprint_wrappers=0"),
                 flvPath});
     if (!proc.waitForStarted(3000)
         || !proc.waitForFinished(15000)
@@ -97,20 +101,62 @@ double probeWithFfprobe(const QString &ffprobeExe, const QString &flvPath, bool 
     }
 
     double duration = 0.0;
+    bool inStream = false;
+    QString codecType;
+    QString codecName;
+    int channels = 0;
+    int sampleRate = 0;
+
+    auto flushStream = [&]() {
+        const bool validCodec = !codecName.isEmpty()
+            && codecName.compare(QLatin1String("none"), Qt::CaseInsensitive) != 0
+            && codecName.compare(QLatin1String("unknown"), Qt::CaseInsensitive) != 0;
+        if (codecType == QLatin1String("audio") && validCodec && (channels > 0 || sampleRate > 0)) {
+            hasAudioOut = true;
+        } else if (codecType == QLatin1String("video") && validCodec) {
+            hasVideoOut = true;
+        }
+        codecType.clear();
+        codecName.clear();
+        channels = 0;
+        sampleRate = 0;
+    };
+
     const QString output = QString::fromUtf8(proc.readAllStandardOutput());
     const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    for (const QString &line : lines) {
-        if (line.startsWith(QStringLiteral("codec_type=audio"))) {
-            hasAudioOut = true;
-        } else if (line.startsWith(QStringLiteral("codec_type=video"))) {
-            hasVideoOut = true;
-        } else if (line.startsWith(QStringLiteral("duration="))) {
+    for (const QString &rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line == QLatin1String("[STREAM]")) {
+            inStream = true;
+            codecType.clear();
+            codecName.clear();
+            channels = 0;
+            sampleRate = 0;
+        } else if (line == QLatin1String("[/STREAM]")) {
+            if (inStream) {
+                flushStream();
+                inStream = false;
+            }
+        } else if (inStream) {
+            if (line.startsWith(QLatin1String("codec_type="))) {
+                codecType = line.mid(11).trimmed();
+            } else if (line.startsWith(QLatin1String("codec_name="))) {
+                codecName = line.mid(11).trimmed();
+            } else if (line.startsWith(QLatin1String("channels="))) {
+                channels = line.mid(9).trimmed().toInt();
+            } else if (line.startsWith(QLatin1String("sample_rate="))) {
+                sampleRate = line.mid(12).trimmed().toInt();
+            }
+        } else if (line.startsWith(QLatin1String("duration="))) {
             bool ok = false;
             const double val = line.mid(9).trimmed().toDouble(&ok);
             if (ok && val > 0.0) {
                 duration = val;
             }
         }
+    }
+    if (inStream) {
+        flushStream();
     }
     return duration;
 }
@@ -124,6 +170,10 @@ double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &h
     QProcess &proc = scoped.process();
     proc.start(ffmpegExe,
                {QStringLiteral("-hide_banner"),
+                QStringLiteral("-analyzeduration"),
+                QStringLiteral("20M"),
+                QStringLiteral("-probesize"),
+                QStringLiteral("20M"),
                 QStringLiteral("-i"),
                 flvPath});
     // `ffmpeg -i <file>` without an output file normally exits with code 1 after printing stream info to stderr.
@@ -146,8 +196,12 @@ double probeWithFfmpeg(const QString &ffmpegExe, const QString &flvPath, bool &h
         duration = hours * 3600.0 + mins * 60.0 + secs;
     }
 
-    static const QRegularExpression audioRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Audio:)"));
-    static const QRegularExpression videoRe(QStringLiteral(R"(Stream\s+#\d+:\d+.*:\s*Video:)"));
+    static const QRegularExpression audioRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Audio:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression videoRe(
+        QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Video:\s*(?!none\b|unknown\b)\S+)"),
+        QRegularExpression::CaseInsensitiveOption);
     hasAudioOut = audioRe.match(errText).hasMatch();
     hasVideoOut = videoRe.match(errText).hasMatch();
     return duration;
@@ -840,7 +894,7 @@ double TimelineEngine::probeFlvNative(const QString &flvPath, bool &hasAudioOut,
         const quint32 tsExt = static_cast<quint32>(tag[7]);
         const quint32 tsMs = (tsExt << 24) | ts24;
 
-        if (tagType == 0x08U) {
+        if (tagType == 0x08U && dataSize > 1U) {
             seenAudioTag = true;
             minTs = std::min(minTs, tsMs);
             maxTs = std::max(maxTs, tsMs);

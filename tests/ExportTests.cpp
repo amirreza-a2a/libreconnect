@@ -227,6 +227,35 @@ void ExportTests::testFfmpegPlanBuilderVoiceModes()
     QVERIFY(arIdx >= 0 && arIdx + 1 < audioPlan.arguments.size());
     QCOMPARE(audioPlan.arguments.at(arIdx + 1), QStringLiteral("44100"));
 
+    // Verify extended probe limits precede media -i inputs so late-audio webcam FLVs are not misprobed
+    const int audioInputIdx = audioPlan.arguments.indexOf(twoSegs.at(0).filePath);
+    QVERIFY(audioInputIdx >= 5);
+    QCOMPARE(audioPlan.arguments.at(audioInputIdx - 1), QStringLiteral("-i"));
+    QCOMPARE(audioPlan.arguments.at(audioInputIdx - 3), QStringLiteral("-probesize"));
+    QCOMPARE(audioPlan.arguments.at(audioInputIdx - 2), QStringLiteral("20M"));
+    QCOMPARE(audioPlan.arguments.at(audioInputIdx - 5), QStringLiteral("-analyzeduration"));
+    QCOMPARE(audioPlan.arguments.at(audioInputIdx - 4), QStringLiteral("20M"));
+
+    ExportPlanInput screenIn;
+    screenIn.preset = ExportPreset::Telegram;
+    screenIn.hasScreenshare = true;
+    screenIn.totalDuration = 60.0;
+    MediaSegment v0;
+    v0.filePath = QStringLiteral("/tmp/screen0.flv");
+    v0.recordingOffsetSec = 0.0;
+    v0.durationSec = 60.0;
+    screenIn.videoSegments = {v0};
+    screenIn.audioSegments = twoSegs.mid(0, 1);
+    screenIn.outputPath = tmpDir.filePath(QStringLiteral("screen.mp4"));
+    const FfmpegPlan screenPlan = buildFfmpegPlan(screenIn);
+    const int videoInputIdx = screenPlan.arguments.indexOf(v0.filePath);
+    QVERIFY(videoInputIdx >= 5);
+    QCOMPARE(screenPlan.arguments.at(videoInputIdx - 1), QStringLiteral("-i"));
+    QCOMPARE(screenPlan.arguments.at(videoInputIdx - 3), QStringLiteral("-probesize"));
+    QCOMPARE(screenPlan.arguments.at(videoInputIdx - 2), QStringLiteral("20M"));
+    QCOMPARE(screenPlan.arguments.at(videoInputIdx - 5), QStringLiteral("-analyzeduration"));
+    QCOMPARE(screenPlan.arguments.at(videoInputIdx - 4), QStringLiteral("20M"));
+
     // 5) Studio with allowArnndn=false -> afftdn fallback + loudnorm
     const QString fallbackGraph = buildAudioFilterGraph(0, twoSegs.mid(0, 1), VoiceEnhanceMode::Studio, modelPath, false);
     QVERIFY(fallbackGraph.contains(QStringLiteral("afftdn=nr=12:nf=-35:tn=1,lowpass=f=10000,")));

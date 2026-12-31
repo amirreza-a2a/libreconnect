@@ -369,14 +369,18 @@ FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input)
         ++nextInputIdx;
     } else if (plan.pipeline == ExportPipelineKind::Screenshare) {
         for (const MediaSegment &v : input.videoSegments) {
-            args << QStringLiteral("-i") << v.filePath;
+            args << QStringLiteral("-analyzeduration") << QStringLiteral("20M")
+                 << QStringLiteral("-probesize") << QStringLiteral("20M")
+                 << QStringLiteral("-i") << v.filePath;
             ++nextInputIdx;
         }
     }
 
     const int firstAudioIdx = nextInputIdx;
     for (const MediaSegment &a : input.audioSegments) {
-        args << QStringLiteral("-i") << a.filePath;
+        args << QStringLiteral("-analyzeduration") << QStringLiteral("20M")
+             << QStringLiteral("-probesize") << QStringLiteral("20M")
+             << QStringLiteral("-i") << a.filePath;
         ++nextInputIdx;
     }
 

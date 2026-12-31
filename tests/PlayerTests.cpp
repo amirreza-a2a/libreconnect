@@ -143,6 +143,26 @@ void PlayerTests::testFlvNativeProbeAndNestedZipOpen()
         QVERIFY(qAbs(extDur - 6.0) < 0.001);
     }
 
+    // 1c) Webcam-only FLV with 1-byte 0x08 audio stub tag must not be misclassified as having decodable audio
+    {
+        QByteArray camStubFlv = LibreConnect::LiveFlvMuxer::flvHeader(true, true);
+        camStubFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x08, 0, QByteArrayLiteral("\xAF")));
+        camStubFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 0, QByteArrayLiteral("\x17\x00\x00\x00\x00")));
+        camStubFlv.append(LibreConnect::LiveFlvMuxer::encodeFlvTag(0x09, 5000, QByteArrayLiteral("\x27\x01\x00\x00\x00")));
+        const QString camStubPath = QDir(tmpDir.path()).filePath(QStringLiteral("cam_audio_stub.flv"));
+        QFile cf(camStubPath);
+        QVERIFY(cf.open(QIODevice::WriteOnly));
+        QCOMPARE(cf.write(camStubFlv), camStubFlv.size());
+        cf.close();
+
+        bool camAudio = true;
+        bool camVideo = false;
+        const double camDur = TimelineEngine::probeFlvNative(camStubPath, camAudio, camVideo);
+        QVERIFY(!camAudio);
+        QVERIFY(camVideo);
+        QVERIFY(qAbs(camDur - 5.0) < 0.001);
+    }
+
     // 2) Simulate a Windows/Linux machine with neither ffprobe nor ffmpeg in PATH
     {
         const QByteArray oldPath = qgetenv("PATH");
