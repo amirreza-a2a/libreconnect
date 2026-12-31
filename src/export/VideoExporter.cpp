@@ -20,7 +20,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
+#include <QHash>
 #include <QImage>
+#include <QSet>
+#include <QThread>
 #include <QMetaObject>
 #include <QPainter>
 #include <QPointer>
@@ -35,6 +38,8 @@
 #include <filesystem>
 #include <memory>
 #include <system_error>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -171,26 +176,104 @@ void paintAudioOnlyTitleCard(QImage &img, const QString &archiveName, double tot
                QStringLiteral("LibreConnect  •  %1").arg(durStr));
 }
 
-bool probeFfmpegHasDecodableStream(const QString &ffmpegExe, const QString &filePath, bool wantAudio)
+struct StreamProbeFlags {
+    bool hasAudio = true;
+    bool hasVideo = true;
+};
+
+QString resolveFfprobeExecutable(const QString &ffmpegExe)
 {
-    if (ffmpegExe.isEmpty() || filePath.isEmpty()) {
-        return true;
+    if (ffmpegExe.isEmpty()) {
+        return {};
     }
+    const QFileInfo fi(ffmpegExe);
+    if (fi.isAbsolute() || ffmpegExe.contains(QLatin1Char('/')) || ffmpegExe.contains(QLatin1Char('\\'))) {
+        const QString baseName = fi.suffix().isEmpty()
+                                     ? QStringLiteral("ffprobe")
+                                     : QStringLiteral("ffprobe.%1").arg(fi.suffix());
+        const QString sibling = fi.dir().filePath(baseName);
+        if (QFileInfo::exists(sibling)) {
+            return sibling;
+        }
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
+}
+
+StreamProbeFlags probeMediaStreams(const QString &ffmpegExe,
+                                   const QString &ffprobeExe,
+                                   const QString &filePath)
+{
+    StreamProbeFlags flags;
+    if (filePath.isEmpty()) {
+        return flags;
+    }
+
+    if (!ffprobeExe.isEmpty()) {
+        ScopedFfmpegProcess scoped;
+        QProcess &proc = scoped.process();
+        proc.start(ffprobeExe,
+                   {QStringLiteral("-v"), QStringLiteral("error"),
+                    QStringLiteral("-analyzeduration"), QStringLiteral("20M"),
+                    QStringLiteral("-probesize"), QStringLiteral("20M"),
+                    QStringLiteral("-show_entries"), QStringLiteral("stream=codec_type,codec_name"),
+                    QStringLiteral("-of"), QStringLiteral("csv=p=0"),
+                    filePath});
+        if (proc.waitForStarted(3000)
+            && proc.waitForFinished(10000)
+            && proc.exitStatus() == QProcess::NormalExit
+            && proc.exitCode() == 0) {
+            flags.hasAudio = false;
+            flags.hasVideo = false;
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput());
+            const QStringList lines = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &rawLine : lines) {
+                const QStringList cols = rawLine.trimmed().split(QLatin1Char(','), Qt::SkipEmptyParts);
+                if (cols.size() < 2) {
+                    continue;
+                }
+                QString codecType;
+                QString codecName;
+                if (cols.at(0).compare(QLatin1String("audio"), Qt::CaseInsensitive) == 0
+                    || cols.at(0).compare(QLatin1String("video"), Qt::CaseInsensitive) == 0) {
+                    codecType = cols.at(0).toLower();
+                    codecName = cols.at(1).trimmed().toLower();
+                } else if (cols.at(1).compare(QLatin1String("audio"), Qt::CaseInsensitive) == 0
+                           || cols.at(1).compare(QLatin1String("video"), Qt::CaseInsensitive) == 0) {
+                    codecType = cols.at(1).toLower();
+                    codecName = cols.at(0).trimmed().toLower();
+                } else {
+                    continue;
+                }
+                if (codecName.isEmpty() || codecName == QLatin1String("none") || codecName == QLatin1String("unknown")) {
+                    continue;
+                }
+                if (codecType == QLatin1String("audio")) {
+                    flags.hasAudio = true;
+                } else if (codecType == QLatin1String("video")) {
+                    flags.hasVideo = true;
+                }
+            }
+            return flags;
+        }
+        scoped.terminateNow();
+    }
+
+    if (ffmpegExe.isEmpty()) {
+        return flags;
+    }
+
     ScopedFfmpegProcess scoped;
     QProcess &proc = scoped.process();
     proc.start(ffmpegExe,
                {QStringLiteral("-hide_banner"),
-                QStringLiteral("-analyzeduration"),
-                QStringLiteral("20M"),
-                QStringLiteral("-probesize"),
-                QStringLiteral("20M"),
-                QStringLiteral("-i"),
-                filePath});
+                QStringLiteral("-analyzeduration"), QStringLiteral("20M"),
+                QStringLiteral("-probesize"), QStringLiteral("20M"),
+                QStringLiteral("-i"), filePath});
     if (!proc.waitForStarted(3000)
         || !proc.waitForFinished(10000)
         || proc.exitStatus() != QProcess::NormalExit) {
         scoped.terminateNow();
-        return true; // Fail open on transient probe timeout; let main FFmpeg pass decide.
+        return flags; // Fail open on transient probe timeout; let main FFmpeg pass decide.
     }
     const QString errText = QString::fromUtf8(proc.readAllStandardError());
     static const QRegularExpression audioRe(
@@ -199,26 +282,81 @@ bool probeFfmpegHasDecodableStream(const QString &ffmpegExe, const QString &file
     static const QRegularExpression videoRe(
         QStringLiteral(R"(Stream\s+#\d+:\d+[^:\n]*:\s*Video:\s*(?!none\b|unknown\b)\S+)"),
         QRegularExpression::CaseInsensitiveOption);
-    return wantAudio ? audioRe.match(errText).hasMatch() : videoRe.match(errText).hasMatch();
+    flags.hasAudio = audioRe.match(errText).hasMatch();
+    flags.hasVideo = videoRe.match(errText).hasMatch();
+    return flags;
 }
 
 template <typename CancelFn>
-QVector<LibreConnect::MediaSegment> filterSegmentsWithDecodableStream(
+QHash<QString, StreamProbeFlags> probeUniquePathsParallel(
     const QString &ffmpegExe,
-    const QVector<LibreConnect::MediaSegment> &segments,
-    bool wantAudio,
+    const QVector<QString> &uniquePaths,
     CancelFn &&isCancelled)
 {
-    if (segments.isEmpty() || ffmpegExe.isEmpty()) {
+    QHash<QString, StreamProbeFlags> cache;
+    if (uniquePaths.isEmpty() || ffmpegExe.isEmpty()) {
+        return cache;
+    }
+    const QString ffprobeExe = resolveFfprobeExecutable(ffmpegExe);
+    const size_t total = static_cast<size_t>(uniquePaths.size());
+    QVector<StreamProbeFlags> results(uniquePaths.size());
+
+    const int hwThreads = std::clamp(QThread::idealThreadCount(), 2, 8);
+    const size_t workerCount = std::min<size_t>(total, static_cast<size_t>(hwThreads));
+    std::atomic<size_t> nextIndex{0};
+
+    auto workerLoop = [&]() {
+        while (true) {
+            if (isCancelled()) {
+                break;
+            }
+            const size_t idx = nextIndex.fetch_add(1, std::memory_order_relaxed);
+            if (idx >= total) {
+                break;
+            }
+            results[static_cast<qsizetype>(idx)] = probeMediaStreams(
+                ffmpegExe, ffprobeExe, uniquePaths.at(static_cast<qsizetype>(idx)));
+        }
+    };
+
+    if (workerCount <= 1) {
+        workerLoop();
+    } else {
+        std::vector<std::thread> threads;
+        threads.reserve(workerCount);
+        for (size_t t = 0; t < workerCount; ++t) {
+            threads.emplace_back(workerLoop);
+        }
+        for (auto &th : threads) {
+            if (th.joinable()) {
+                th.join();
+            }
+        }
+    }
+
+    cache.reserve(uniquePaths.size());
+    for (qsizetype i = 0; i < uniquePaths.size(); ++i) {
+        cache.insert(uniquePaths.at(i), results.at(i));
+    }
+    return cache;
+}
+
+QVector<LibreConnect::MediaSegment> filterSegmentsByProbeCache(
+    const QVector<LibreConnect::MediaSegment> &segments,
+    const QHash<QString, StreamProbeFlags> &probeCache,
+    bool wantAudio)
+{
+    if (segments.isEmpty() || probeCache.isEmpty()) {
         return segments;
     }
     QVector<LibreConnect::MediaSegment> valid;
     valid.reserve(segments.size());
     for (const auto &seg : segments) {
-        if (isCancelled()) {
-            break;
-        }
-        if (probeFfmpegHasDecodableStream(ffmpegExe, seg.filePath, wantAudio)) {
+        const auto it = probeCache.constFind(seg.filePath);
+        const bool ok = (it == probeCache.cend())
+                            ? true
+                            : (wantAudio ? it.value().hasAudio : it.value().hasVideo);
+        if (ok) {
             valid.push_back(seg);
         } else {
             qWarning() << "[VideoExporter] Skipping segment without decodable"
@@ -685,17 +823,10 @@ void VideoExporter::startExport(TimelineEngine *engine,
         QFile::remove(stagedPath);
 
         const LibreConnect::VoiceEnhanceMode enhanceMode = LibreConnect::clampVoiceEnhanceMode(job->voiceEnhanceMode);
-        const QVector<LibreConnect::MediaSegment> decodableAudioSegments =
-            filterSegmentsWithDecodableStream(job->ffmpegExe, job->audioSegments, /*wantAudio=*/true, isCancelled);
-        const QVector<LibreConnect::MediaSegment> decodableVideoSegments =
-            job->hasScreenshare
-                ? filterSegmentsWithDecodableStream(job->ffmpegExe, job->videoSegments, /*wantAudio=*/false, isCancelled)
-                : job->videoSegments;
-        QVector<LibreConnect::MediaSegment> decodableWebcamSegments;
+        QVector<LibreConnect::MediaSegment> inRangeWebcams;
         if (!LibreConnect::isAudioOnlyPreset(job->preset)
             && job->webcamLayout != LibreConnect::WebcamExportLayout::Off
             && !job->webcamSegments.isEmpty()) {
-            QVector<LibreConnect::MediaSegment> inRangeWebcams;
             inRangeWebcams.reserve(job->webcamSegments.size());
             for (const auto &wc : job->webcamSegments) {
                 if (wc.endSec() <= trimRange.startSec + 0.05 || wc.recordingOffsetSec >= trimRange.endSec - 0.05) {
@@ -703,9 +834,35 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 }
                 inRangeWebcams.push_back(wc);
             }
-            decodableWebcamSegments = filterSegmentsWithDecodableStream(
-                job->ffmpegExe, inRangeWebcams, /*wantAudio=*/false, isCancelled);
         }
+
+        // Deduplicated parallel pre-flight probe across audio, screenshare, and active webcam segments.
+        QVector<QString> uniqueProbePaths;
+        QSet<QString> seenProbePaths;
+        auto collectPaths = [&](const QVector<LibreConnect::MediaSegment> &segs) {
+            for (const auto &seg : segs) {
+                if (!seg.filePath.isEmpty() && !seenProbePaths.contains(seg.filePath)) {
+                    seenProbePaths.insert(seg.filePath);
+                    uniqueProbePaths.push_back(seg.filePath);
+                }
+            }
+        };
+        collectPaths(job->audioSegments);
+        if (job->hasScreenshare) {
+            collectPaths(job->videoSegments);
+        }
+        collectPaths(inRangeWebcams);
+
+        const QHash<QString, StreamProbeFlags> probeCache =
+            probeUniquePathsParallel(job->ffmpegExe, uniqueProbePaths, isCancelled);
+        const QVector<LibreConnect::MediaSegment> decodableAudioSegments =
+            filterSegmentsByProbeCache(job->audioSegments, probeCache, /*wantAudio=*/true);
+        const QVector<LibreConnect::MediaSegment> decodableVideoSegments =
+            job->hasScreenshare
+                ? filterSegmentsByProbeCache(job->videoSegments, probeCache, /*wantAudio=*/false)
+                : job->videoSegments;
+        const QVector<LibreConnect::MediaSegment> decodableWebcamSegments =
+            filterSegmentsByProbeCache(inRangeWebcams, probeCache, /*wantAudio=*/false);
         QVector<LibreConnect::MediaSegment> effectiveAudioSegments = decodableAudioSegments;
         bool skipDenoiserStage = false;
 
@@ -764,6 +921,109 @@ void VideoExporter::startExport(TimelineEngine *engine,
         planInput.speechSrtPath = speechSrtPath;
         planInput.outputPath = stagedPath;
 
+        const bool willBeWebcamMainStage = !isAudioPreset
+                                           && !planInput.hasScreenshare
+                                           && !planInput.hasWhiteboard
+                                           && !decodableWebcamSegments.isEmpty();
+        if (!isAudioPreset
+            && !planInput.hasScreenshare
+            && !willBeWebcamMainStage
+            && decodableWebcamSegments.isEmpty()
+            && workTemp.isValid()) {
+            const LibreConnect::PresetSpec wbSpec = LibreConnect::presetSpec(job->preset);
+            QVector<double> eventTimes;
+            if (job->hasWhiteboard) {
+                eventTimes.reserve(job->wbSnapshot.events.size());
+                for (const auto &ev : job->wbSnapshot.events) {
+                    eventTimes.push_back(ev.timeSec);
+                }
+            }
+            const QVector<LibreConnect::WhiteboardKeyframeSpan> spans =
+                LibreConnect::buildWhiteboardKeyframeSpans(
+                    eventTimes, trimRange.startSec, trimRange.endSec, wbSpec.wbFps);
+
+            const QString kfDir = QDir(workTemp.path()).filePath(QStringLiteral("wb_keyframes"));
+            if (!spans.isEmpty() && QDir().mkpath(kfDir)) {
+                WhiteboardEngine localWb;
+                if (job->hasWhiteboard) {
+                    localWb.loadFromExportSnapshot(job->wbSnapshot);
+                }
+                QImage frameImg(wbSpec.width, wbSpec.height, QImage::Format_ARGB32);
+                if (!job->hasWhiteboard) {
+                    paintAudioOnlyTitleCard(frameImg, job->archiveName, trimRange.durationSec);
+                }
+
+                QVector<LibreConnect::WhiteboardConcatEntry> concatEntries;
+                concatEntries.reserve(spans.size());
+                int lastAppliedIdx = -999999;
+                int savedCount = 0;
+                bool kfOk = true;
+                QElapsedTimer kfThrottle;
+                kfThrottle.start();
+
+                for (qsizetype i = 0; i < spans.size(); ++i) {
+                    if (isCancelled()) {
+                        cancelled = true;
+                        kfOk = false;
+                        break;
+                    }
+                    const auto &span = spans.at(i);
+                    bool needRender = (i == 0);
+                    if (job->hasWhiteboard) {
+                        localWb.updatePosition(span.sampleTimeSec);
+                        if (i == 0 || localWb.appliedIndex() != lastAppliedIdx) {
+                            lastAppliedIdx = localWb.appliedIndex();
+                            needRender = true;
+                        }
+                    }
+
+                    if (!needRender && !concatEntries.isEmpty()) {
+                        concatEntries.last().durationSec += span.durationSec;
+                    } else {
+                        if (job->hasWhiteboard) {
+                            QPainter painter(&frameImg);
+                            WhiteboardRenderer::paintFrame(
+                                &painter,
+                                QRectF(0.0, 0.0, static_cast<double>(wbSpec.width), static_cast<double>(wbSpec.height)),
+                                &localWb,
+                                job->darkBoard,
+                                job->followPdfZoom);
+                        }
+                        const QString imgPath = QDir(kfDir).filePath(
+                            QStringLiteral("kf_%1.png").arg(savedCount++, 6, 10, QLatin1Char('0')));
+                        // PNG quality=100 selects fastest zlib compression in Qt for high throughput.
+                        if (!frameImg.save(imgPath, "PNG", 100)) {
+                            kfOk = false;
+                            break;
+                        }
+                        concatEntries.push_back(LibreConnect::WhiteboardConcatEntry{imgPath, span.durationSec});
+                    }
+
+                    if (kfThrottle.elapsed() >= 200) {
+                        kfThrottle.restart();
+                        const double frac = 0.01 + 0.34 * (static_cast<double>(i + 1) / static_cast<double>(spans.size()));
+                        postProgress(frac,
+                                     VideoExporter::tr("Rendering whiteboard and PDF frames..."),
+                                     QString(),
+                                     QString());
+                    }
+                }
+
+                if (kfOk && !concatEntries.isEmpty()) {
+                    const QString concatPath = QDir(workTemp.path()).filePath(QStringLiteral("slides.ffconcat"));
+                    QFile concatFile(concatPath);
+                    if (concatFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                        const QByteArray manifest = LibreConnect::formatFfconcatManifest(concatEntries).toUtf8();
+                        if (concatFile.write(manifest) == manifest.size()) {
+                            concatFile.close();
+                            planInput.whiteboardConcatPath = concatPath;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!cancelled) {
         LibreConnect::FfmpegPlan plan = LibreConnect::buildFfmpegPlan(planInput);
 
         QElapsedTimer wallClock;
@@ -798,12 +1058,17 @@ void VideoExporter::startExport(TimelineEngine *engine,
         };
 
         if (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly
-            || plan.pipeline == LibreConnect::ExportPipelineKind::Screenshare) {
+            || plan.pipeline == LibreConnect::ExportPipelineKind::Screenshare
+            || plan.pipeline == LibreConnect::ExportPipelineKind::WhiteboardConcat) {
             const bool isAudioOnly = (plan.pipeline == LibreConnect::ExportPipelineKind::AudioOnly);
-            postProgress(0.02,
+            const bool isWbConcat = (plan.pipeline == LibreConnect::ExportPipelineKind::WhiteboardConcat);
+            const double progressFloor = isWbConcat ? 0.35 : 0.02;
+            postProgress(progressFloor,
                          isAudioOnly
                              ? VideoExporter::tr("Mixing and building audio file...")
-                             : VideoExporter::tr("Rendering screen-share video with FFmpeg..."),
+                             : (isWbConcat
+                                    ? VideoExporter::tr("Rendering video...")
+                                    : VideoExporter::tr("Rendering screen-share video with FFmpeg...")),
                          QString(),
                          QString());
 
@@ -837,7 +1102,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                             progressParser.outTimeSec(),
                             trimRange.durationSec,
                             elapsedSec,
-                            0.02,
+                            progressFloor,
                             0.98);
                         postProgress(est.fraction,
                                      isAudioOnly
@@ -1033,6 +1298,7 @@ void VideoExporter::startExport(TimelineEngine *engine,
                 }
             }
         }
+        } // if (!cancelled) after whiteboard keyframe pre-render
         }
 
         if (ok) {

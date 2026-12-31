@@ -142,6 +142,7 @@ private slots:
     void testFfmpegPlanBuilderVoiceModes();
     void testFfmpegPlanBuilderTrimAndAudioReviewPreset();
     void testWebcamExportPipMainStageAndDeduplication();
+    void testFastExportVfrConcatAndWhiteboardKeyframes();
     void testDeepFilterExportPrepassPlan();
     void testSrtSubtitleWriterAndFfmpegProgressParser();
     void testSrtSubtitleWriterRapidBurstGroupingAndNonOverlap();
@@ -1850,7 +1851,7 @@ void ExportTests::testFfmpegPlanBuilderTrimAndAudioReviewPreset()
     QVERIFY(trimAudioTIdx >= 0 && trimAudioTIdx + 1 < trimAudioPlan.arguments.size());
     QCOMPARE(trimAudioPlan.arguments.at(trimAudioTIdx + 1), QStringLiteral("60.000"));
 
-    // 6) Trimmed Screenshare pipeline -> [vtrimmed] + audio atrim + -t 60.000
+    // 6) Trimmed Screenshare pipeline -> direct trimmed VFR [v0] (no overlay/fps dup) + audio atrim + -t 60.000
     ExportPlanInput screenIn;
     screenIn.preset = ExportPreset::Telegram;
     screenIn.hasScreenshare = true;
@@ -1864,10 +1865,12 @@ void ExportTests::testFfmpegPlanBuilderTrimAndAudioReviewPreset()
     const FfmpegPlan screenPlan = buildFfmpegPlan(screenIn);
     QCOMPARE(screenPlan.pipeline, ExportPipelineKind::Screenshare);
     const QString screenFc = screenPlan.arguments.at(screenPlan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
-    QVERIFY(screenFc.contains(QStringLiteral("d=80.000")));
-    QVERIFY(screenFc.contains(QStringLiteral("trim=start=20.000:end=80.000,setpts=PTS-STARTPTS[vtrimmed]")));
+    QVERIFY(screenFc.contains(QStringLiteral("[0:v]trim=start=20.000:end=80.000,scale=1280:720:force_original_aspect_ratio=decrease:flags=fast_bilinear")));
+    QVERIFY(!screenFc.contains(QStringLiteral("overlay=")));
     QVERIFY(screenFc.contains(QStringLiteral("atrim=start=20.000:end=80.000,asetpts=PTS-STARTPTS")));
-    QVERIFY(screenPlan.arguments.contains(QStringLiteral("[vtrimmed]")));
+    QVERIFY(screenPlan.arguments.contains(QStringLiteral("[v0]")));
+    QVERIFY(screenPlan.arguments.contains(QStringLiteral("-vsync")));
+    QVERIFY(screenPlan.arguments.contains(QStringLiteral("vfr")));
     const int screenTIdx = screenPlan.arguments.indexOf(QStringLiteral("-t"));
     QVERIFY(screenTIdx >= 0 && screenTIdx + 1 < screenPlan.arguments.size());
     QCOMPARE(screenPlan.arguments.at(screenTIdx + 1), QStringLiteral("60.000"));
@@ -1940,12 +1943,14 @@ void ExportTests::testWebcamExportPipMainStageAndDeduplication()
         QCOMPARE(plan.arguments.count(camVideoOnlySeg.filePath), 1);
 
         const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
-        // Input 0: screenshare, Input 1: camAvSeg (shared by audio + webcam0), Input 2: camVideoOnlySeg (webcam1)
-        QVERIFY(fc.contains(QStringLiteral("[1:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+10.000/TB[wc0]")));
-        QVERIFY(fc.contains(QStringLiteral("[base1][wc0]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,10.000,50.000)'[wcbase1]")));
-        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+60.000/TB[wc1]")));
-        QVERIFY(fc.contains(QStringLiteral("[wcbase1][wc1]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,60.000,90.000)'[wcbase2]")));
-        QVERIFY(fc.contains(QStringLiteral("[wcbase2]trim=start=5.000:end=100.000,setpts=PTS-STARTPTS[vtrimmed]")));
+        // Input 0: screenshare (trimmed 5..100 -> [v0] -> [vpipbase]), Input 1: camAvSeg (rel 5..45), Input 2: camVideoOnlySeg (rel 55..85)
+        QVERIFY(fc.contains(QStringLiteral("[0:v]trim=start=5.000:end=100.000,scale=1280:720:force_original_aspect_ratio=decrease:flags=fast_bilinear")));
+        QVERIFY(fc.contains(QStringLiteral("[v0]fps=15[vpipbase]")));
+        QVERIFY(fc.contains(QStringLiteral("[1:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+5.000/TB[wc0]")));
+        QVERIFY(fc.contains(QStringLiteral("[vpipbase][wc0]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,5.000,45.000)'[wcbase1]")));
+        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,pad=iw+4:ih+4:2:2:color=#1e293b,fps=15,setpts=PTS-STARTPTS+55.000/TB[wc1]")));
+        QVERIFY(fc.contains(QStringLiteral("[wcbase1][wc1]overlay=x=W-w-16:y=H-h-16:eof_action=pass:enable='between(t,55.000,85.000)'[wcbase2]")));
+        QVERIFY(!plan.arguments.contains(QStringLiteral("-vsync")));
         QVERIFY(plan.arguments.contains(QStringLiteral("-tune")));
     }
 
@@ -2008,9 +2013,9 @@ void ExportTests::testWebcamExportPipMainStageAndDeduplication()
 
         const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
         // Input 0: pipe:0, Input 1: camStraddle (audio+webcam0), Input 2: camInside (webcam1)
-        QVERIFY(fc.contains(QStringLiteral("[1:v]trim=start=5.000:end=20.000,scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+0.000/TB[wc0]")));
+        QVERIFY(fc.contains(QStringLiteral("[1:v]trim=start=5.000:end=20.000,scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+0.000/TB[wc0]")));
         QVERIFY(fc.contains(QStringLiteral("[0:v][wc0]overlay=x=16:y=16:eof_action=pass:enable='between(t,0.000,15.000)'[wcbase1]")));
-        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+10.000/TB[wc1]")));
+        QVERIFY(fc.contains(QStringLiteral("[2:v]scale=280:210:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,pad=iw+4:ih+4:2:2:color=#1e293b,fps=10,setpts=PTS-STARTPTS+10.000/TB[wc1]")));
         QVERIFY(fc.contains(QStringLiteral("[wcbase1][wc1]overlay=x=16:y=16:eof_action=pass:enable='between(t,10.000,20.000)'[wcbase2]")));
 
         const int mapIdx = plan.arguments.indexOf(QStringLiteral("-map"));
@@ -2057,6 +2062,126 @@ void ExportTests::testWebcamExportPipMainStageAndDeduplication()
         QCOMPARE(plan.arguments.count(camVideoOnlySeg.filePath), 0);
         const int mapIdx = plan.arguments.indexOf(QStringLiteral("-map"));
         QCOMPARE(plan.arguments.at(mapIdx + 1), QStringLiteral("0:v"));
+    }
+}
+
+
+void ExportTests::testFastExportVfrConcatAndWhiteboardKeyframes()
+{
+    using namespace LibreConnect;
+
+    // 1) Multi-segment screenshare with lead gap, middle gap, overlap, and out-of-range segment:
+    //    uses concat=n=M:v=1:a=0 + r=1 gap fills + -vsync vfr, zero overlay filters, and culls out-of-range inputs.
+    {
+        MediaSegment beforeTrim{QStringLiteral("/tmp/ss_before.flv"), QStringLiteral("ss_before.flv"), true, QDateTime(), 0.0, 5.0};
+        MediaSegment segA{QStringLiteral("/tmp/ss_a.flv"), QStringLiteral("ss_a.flv"), true, QDateTime(), 15.0, 25.0}; // 15..40
+        MediaSegment segOverlap{QStringLiteral("/tmp/ss_overlap.flv"), QStringLiteral("ss_overlap.flv"), true, QDateTime(), 35.0, 15.0}; // overlaps 35..40 -> clamped 40..50
+        MediaSegment segB{QStringLiteral("/tmp/ss_b.flv"), QStringLiteral("ss_b.flv"), true, QDateTime(), 60.0, 30.0}; // 60..90 -> clipped to 80
+        MediaSegment audioSeg{QStringLiteral("/tmp/a0.flv"), QStringLiteral("a0.flv"), false, QDateTime(), 0.0, 100.0};
+
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = true;
+        in.totalDuration = 100.0;
+        in.trimStartSec = 10.0;
+        in.trimEndSec = 80.0;
+        in.videoSegments = {segB, beforeTrim, segOverlap, segA}; // intentionally unsorted
+        in.audioSegments = {audioSeg};
+        in.outputPath = QStringLiteral("/tmp/fast_ss.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::Screenshare);
+        QCOMPARE(plan.arguments.count(beforeTrim.filePath), 0); // culled before opening -i
+        QCOMPARE(plan.arguments.count(segA.filePath), 1);
+        QCOMPARE(plan.arguments.count(segOverlap.filePath), 1);
+        QCOMPARE(plan.arguments.count(segB.filePath), 1);
+        QVERIFY(plan.arguments.contains(QStringLiteral("-vsync")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("vfr")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("-g")));
+
+        const QString fc = plan.arguments.at(plan.arguments.indexOf(QStringLiteral("-filter_complex")) + 1);
+        // Slots: gap(10..15=5s), segA(15..40), segOverlap(40..50, trim 5..15), gap(50..60=10s), segB(60..80, trim 0..20) => 5 slots
+        QVERIFY2(fc.contains(QStringLiteral("color=c=#0b0e14:s=1280x720:r=1:d=5.000")), qPrintable(fc));
+        QVERIFY2(fc.contains(QStringLiteral("trim=start=5.000:end=15.000,scale=1280:720")), qPrintable(fc));
+        QVERIFY2(fc.contains(QStringLiteral("color=c=#0b0e14:s=1280x720:r=1:d=10.000")), qPrintable(fc));
+        QVERIFY2(fc.contains(QStringLiteral("trim=start=0.000:end=20.000,scale=1280:720")), qPrintable(fc));
+        QVERIFY2(fc.contains(QStringLiteral("[v0][v1][v2][v3][v4]concat=n=5:v=1:a=0[vmain]")), qPrintable(fc));
+        QVERIFY(!fc.contains(QStringLiteral("overlay=")));
+        QVERIFY(!fc.contains(QStringLiteral("fps=15")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("[vmain]")));
+    }
+
+    // 2) WhiteboardConcat pipeline when whiteboardConcatPath is provided (no webcam PiP)
+    {
+        MediaSegment audioSeg{QStringLiteral("/tmp/a0.flv"), QStringLiteral("a0.flv"), false, QDateTime(), 0.0, 60.0};
+        ExportPlanInput in;
+        in.preset = ExportPreset::Telegram;
+        in.hasScreenshare = false;
+        in.hasWhiteboard = true;
+        in.totalDuration = 60.0;
+        in.trimStartSec = 5.0;
+        in.trimEndSec = 45.0;
+        in.whiteboardConcatPath = QStringLiteral("/tmp/slides.ffconcat");
+        in.audioSegments = {audioSeg};
+        in.outputPath = QStringLiteral("/tmp/wb_fast.mp4");
+
+        const FfmpegPlan plan = buildFfmpegPlan(in);
+        QCOMPARE(plan.pipeline, ExportPipelineKind::WhiteboardConcat);
+        QVERIFY(plan.arguments.contains(QStringLiteral("-f")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("concat")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("-safe")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("/tmp/slides.ffconcat")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("-progress")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("-vsync")));
+        QVERIFY(plan.arguments.contains(QStringLiteral("vfr")));
+        const int mapIdx = plan.arguments.indexOf(QStringLiteral("-map"));
+        QCOMPARE(plan.arguments.at(mapIdx + 1), QStringLiteral("0:v"));
+    }
+
+    // 3) buildWhiteboardKeyframeSpans: empty events (Audio Title Card) -> 1 span
+    {
+        const auto spans = buildWhiteboardKeyframeSpans({}, 10.0, 70.0, 10);
+        QCOMPARE(spans.size(), 1);
+        QVERIFY(qAbs(spans.at(0).sampleTimeSec - 10.0) < 1e-6);
+        QVERIFY(qAbs(spans.at(0).durationSec - 60.0) < 1e-6);
+    }
+
+    // 4) buildWhiteboardKeyframeSpans: rapid pen-stroke burst coalescing preserves final stroke & exact duration
+    {
+        QVector<double> events = {2.0, 100.0}; // outside [10, 50]
+        for (int i = 0; i < 20; ++i) {
+            events.push_back(20.0 + i * 0.0125); // 20 events in 0.2375s
+        }
+        events.push_back(35.0);
+        const auto spans = buildWhiteboardKeyframeSpans(events, 10.0, 50.0, 10);
+        QVERIFY(spans.size() >= 4 && spans.size() <= 6);
+        QVERIFY(qAbs(spans.first().sampleTimeSec - 10.0) < 1e-6);
+        double totalDur = 0.0;
+        for (const auto &sp : spans) {
+            QVERIFY(sp.durationSec > 0.0);
+            totalDur += sp.durationSec;
+        }
+        QVERIFY(qAbs(totalDur - 40.0) < 1e-4);
+        // Final stroke in the burst (20.2375s) must be captured before the 35.0s slide change
+        bool hasBurstEnd = false;
+        for (const auto &sp : spans) {
+            if (qAbs(sp.sampleTimeSec - 20.2375) < 1e-3) {
+                hasBurstEnd = true;
+            }
+        }
+        QVERIFY(hasBurstEnd);
+    }
+
+    // 5) formatFfconcatManifest: escapes single quotes, normalizes Windows separators, repeats last file
+    {
+        const QVector<WhiteboardConcatEntry> entries = {
+            {QStringLiteral("C:\\tmp\\O'Reilly\\kf_000000.png"), 12.5},
+            {QStringLiteral("/tmp/kf_000001.png"), 47.5}
+        };
+        const QString manifest = formatFfconcatManifest(entries);
+        QVERIFY(manifest.startsWith(QStringLiteral("ffconcat version 1.0\n")));
+        QVERIFY(manifest.contains(QStringLiteral("file 'C:/tmp/O'\\''Reilly/kf_000000.png'\nduration 12.500\n")));
+        QVERIFY(manifest.endsWith(QStringLiteral("file '/tmp/kf_000001.png'\nduration 47.500\nfile '/tmp/kf_000001.png'\n")));
     }
 }
 

@@ -6098,119 +6098,121 @@
 <context>
     <name>VideoExporter</name>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="276"/>
+        <location filename="../src/export/VideoExporter.cpp" line="414"/>
         <source>DeepFilterNet3 studio denoising (part %1 of %2)...</source>
         <translation>حذف نویز استودیویی ⁦DeepFilterNet3⁩ (بخش %1 از %2)...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="442"/>
+        <location filename="../src/export/VideoExporter.cpp" line="580"/>
         <source>Canceling export...</source>
         <translation>در حال لغو خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="512"/>
+        <location filename="../src/export/VideoExporter.cpp" line="650"/>
         <source>FFmpeg was not found on your system. Install it with: winget install Gyan.FFmpeg — or place ffmpeg.exe on PATH or next to libreconnect.exe.</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را با دستور ⁦winget install Gyan.FFmpeg⁩ نصب کنید، یا فایل ⁦ffmpeg.exe⁩ را در مسیر ⁦PATH⁩ یا کنار ⁦libreconnect.exe⁩ قرار دهید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="514"/>
+        <location filename="../src/export/VideoExporter.cpp" line="652"/>
         <source>FFmpeg was not found on your system. Install it via your package manager (e.g. sudo apt install ffmpeg, sudo dnf install ffmpeg, or sudo pacman -S ffmpeg).</source>
         <translation>ابزار ⁦FFmpeg⁩ روی سیستم پیدا نشد. آن را از طریق مدیر بسته نصب کنید (مثلاً ⁦sudo apt install ffmpeg⁩، ⁦sudo dnf install ffmpeg⁩ یا ⁦sudo pacman -S ffmpeg⁩).</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="522"/>
+        <location filename="../src/export/VideoExporter.cpp" line="660"/>
         <source>Open a session ZIP file in the player first.</source>
         <translation>ابتدا فایل ⁦ZIP⁩ جلسه را در پخش‌کننده باز کنید.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="530"/>
+        <location filename="../src/export/VideoExporter.cpp" line="668"/>
         <source>Output file path is not set.</source>
         <translation>مسیر فایل خروجی مشخص نشده است.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="545"/>
+        <location filename="../src/export/VideoExporter.cpp" line="683"/>
         <source>Failed to create output directory: %1</source>
         <translation>ساخت پوشهٔ خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="592"/>
+        <location filename="../src/export/VideoExporter.cpp" line="730"/>
         <source>Preparing export...</source>
         <translation>در حال آماده‌سازی خروجی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="805"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1068"/>
         <source>Mixing and building audio file...</source>
         <translation>در حال ترکیب و ساخت فایل صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="806"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1071"/>
         <source>Rendering screen-share video with FFmpeg...</source>
         <translation>در حال رندر ویدیوی اسکرین‌شیر با ⁦FFmpeg⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="816"/>
-        <location filename="../src/export/VideoExporter.cpp" line="893"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1081"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1158"/>
         <source>Failed to start FFmpeg: %1</source>
         <translation>اجرای ⁦FFmpeg⁩ ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="844"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1109"/>
         <source>Exporting audio...</source>
         <translation>در حال ساخت خروجی صوتی...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="845"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1070"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1110"/>
         <source>Rendering video...</source>
         <translation>در حال رندر ویدیو...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="860"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1125"/>
         <source>FFmpeg export stopped with exit code %1.</source>
         <translation>خروجی ⁦FFmpeg⁩ با کد خروج %1 متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="861"/>
-        <location filename="../src/export/VideoExporter.cpp" line="1020"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1126"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1285"/>
         <source>FFmpeg error: %1</source>
         <translation>خطای ⁦FFmpeg⁩: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="885"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1150"/>
         <source>Starting whiteboard and PDF renderer...</source>
         <translation>در حال راه‌اندازی موتور رندر وایت‌برد و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="991"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1006"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1256"/>
         <source>Rendering whiteboard and PDF frames...</source>
         <translation>در حال رندر فریم‌های تخته و ⁦PDF⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="999"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1264"/>
         <source>Finalizing MP4 file (FastStart)...</source>
         <translation>در حال نهایی‌سازی فایل ⁦MP4 (FastStart)⁩...</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1019"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1284"/>
         <source>Video render stopped with FFmpeg error (code %1).</source>
         <translation>رندر ویدیو با خطای ⁦FFmpeg⁩ (کد %1) متوقف شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1046"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1312"/>
         <source>Failed to move final export file: %1</source>
         <translation>انتقال فایل نهایی خروجی ناموفق بود: %1</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1050"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1316"/>
         <source>The output file was not created or its size is invalid.</source>
         <translation>فایل خروجی ساخته نشد یا حجم آن معتبر نیست.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1070"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1336"/>
         <source>Export completed successfully.</source>
         <translation>خروجی با موفقیت ساخته شد.</translation>
     </message>
     <message>
-        <location filename="../src/export/VideoExporter.cpp" line="1081"/>
+        <location filename="../src/export/VideoExporter.cpp" line="1347"/>
         <source>Export canceled.</source>
         <translation>خروجی لغو شد.</translation>
     </message>

@@ -22,7 +22,8 @@ enum class ExportPreset {
 enum class ExportPipelineKind {
     AudioOnly,
     Screenshare,
-    WhiteboardPipe
+    WhiteboardPipe,
+    WhiteboardConcat
 };
 
 enum class VideoEncoderKind {
@@ -70,9 +71,20 @@ struct ExportPlanInput {
     QVector<MediaSegment> audioSegments;
     QVector<MediaSegment> videoSegments;
     QVector<MediaSegment> webcamSegments;
+    QString whiteboardConcatPath;
     QString srtPath;
     QString speechSrtPath;
     QString outputPath;
+};
+
+struct WhiteboardKeyframeSpan {
+    double sampleTimeSec = 0.0;
+    double durationSec = 0.0;
+};
+
+struct WhiteboardConcatEntry {
+    QString imagePath;
+    double durationSec = 0.0;
 };
 
 struct ExportTrimRange {
@@ -113,6 +125,12 @@ QString buildAudioFilterGraph(int firstAudioInputIdx,
                               double trimStartSec = 0.0,
                               double trimEndSec = 0.0,
                               bool trimSilence = false);
+
+QVector<WhiteboardKeyframeSpan> buildWhiteboardKeyframeSpans(const QVector<double> &eventTimesSec,
+                                                             double trimStartSec,
+                                                             double trimEndSec,
+                                                             int maxFps);
+QString formatFfconcatManifest(const QVector<WhiteboardConcatEntry> &entries);
 
 FfmpegPlan buildFfmpegPlan(const ExportPlanInput &input);
 QStringList buildDeepFilterCliArgs(const QString &inputWavPath, const QString &outputDir);
